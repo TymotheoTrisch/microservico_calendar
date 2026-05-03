@@ -1,0 +1,2944 @@
+openapi: 3.0.3
+info:
+  title: Calendar Integration Service API
+  version: 1.1.0
+  description: >
+    Especificacao OpenAPI canonica do microservico de integracao de calendarios.
+    Documenta o modelo owner_email first, bootstrap automatico de calendar_accounts
+    e autenticacao server-to-server baseada em Bearer JWT emitido pelo Microsoft Entra ID.
+    Apos autenticar o consumer por appid/azp, aplica autorizacao por recurso persistida em banco
+    por owner, equipe, setor, origem e operacao. INTERNAL_AUTH_CONSUMERS_JSON e bootstrap/fallback.
+servers:
+  - url: /
+    description: Servidor local, relativo. Configure o host e esquema no cliente HTTP conforme necessario.
+tags:
+  - name: Health
+  - name: Events
+  - name: Calendar View
+  - name: Sync
+security:
+  - bearerAuth: []
+paths:
+  /api/health/live:
+    get:
+      tags: [Health]
+      summary: Health check de liveness
+      description: Endpoint publico. Nao exige autenticacao.
+      security: []
+      responses:
+        '200':
+          description: Aplicacao respondendo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthLiveResponse'
+              examples:
+                default:
+                  value:
+                    success: true
+                    status: ok
+                    service: calendar-integration-service
+  /api/health/ready:
+    get:
+      tags: [Health]
+      summary: Health check de readiness
+      description: Endpoint publico. Valida prontidao das dependencias essenciais.
+      security: []
+      responses:
+        '200':
+          description: Dependencias prontas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReadyResponse'
+              examples:
+                ready:
+                  value:
+                    success: true
+                    status: ready
+                    service: calendar-integration-service
+                    checks:
+                      database:
+                        status: up
+                      redis:
+                        status: up
+        '503':
+          description: Dependencia essencial indisponivel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+              examples:
+                notReady:
+                  value:
+                    success: false
+                    message: Service is not ready.
+                    error_code: SERVICE_NOT_READY
+                    request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                    details:
+                      - dependency: redis
+                        status: down
+                        message: Redis ping failed
+  /api/events:
+    get:
+      tags: [Events]
+      summary: Listar eventos canonicos
+      description: >
+        Requer scope `events.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Alem dos filtros informados pelo caller, a API aplica automaticamente os grants do consumer
+        autenticado (`allowed_owner_emails`, `allowed_team_codes`, `allowed_sector_codes`,
+        `allowed_event_sources`). Esses filtros sao sempre restritivos; omitir query string nao amplia
+        o escopo do consumer.
+        `owner_email` e a referencia externa principal para filtro local. Em GET, quando um email
+        valido e informado e a conta ainda nao existe, a API nao faz bootstrap de `calendar_account`,
+        nao chama Microsoft Graph/Entra ID e retorna lista vazia. `team_code` e `sector_code`
+        filtram diretamente o snapshot local
+        persistido, sem depender de lookup online no Graph. Para Calendar Global, o snapshot e
+        resolvido no bootstrap e nos syncs full/incremental/range a partir dos grupos Entra ID
+        do usuario, classificados por regra configuravel. `team_code` e `sector_code` usam IDs
+        estaveis dos grupos Microsoft Entra ID, salvos em lowercase; consultas aceitam
+        maiusculas/minusculas porque a entrada e normalizada. Os nomes amigaveis ficam em
+        `team_name` e `sector_name`. Quando combinados, os filtros usam AND.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/SourceSystemQuery'
+        - $ref: '#/components/parameters/EventTypeQuery'
+        - $ref: '#/components/parameters/EventStatusQuery'
+        - $ref: '#/components/parameters/CalendarAccountIdQuery'
+        - $ref: '#/components/parameters/OwnerEmailQuery'
+        - $ref: '#/components/parameters/TeamCodeQuery'
+        - $ref: '#/components/parameters/SectorCodeQuery'
+        - $ref: '#/components/parameters/StartsAtQuery'
+        - $ref: '#/components/parameters/EndsAtQuery'
+      responses:
+        '200':
+          description: Lista local de eventos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarEventCollectionEnvelope'
+              examples:
+                byOwnerEmail:
+                  value:
+                    success: true
+                    data:
+                      items:
+                        - id: 22222222-2222-4222-8222-222222222222
+                          calendar_account_id: 11111111-1111-4111-8111-111111111111
+                          owner_email: calendar.owner@example.test
+                          team_code: 2a5177bd-5739-4702-8e48-7a6d2455c08b
+                          team_name: Equipe A
+                          sector_code: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
+                          sector_name: Setor Suporte
+                          leader_email: leader@example.test
+                          organization_resolution_status: resolved
+                          event_type: personal_event
+                          authority: microsoft_graph_precedence
+                          source_system: calendar_global
+                          title: Reuniao trimestral
+                          description: "<p>Discussao trimestral com convidados</p>"
+                          description_format: html
+                          response_requested: true
+                          allow_new_time_proposals: true
+                          hide_attendees: false
+                          importance: high
+                          sensitivity: confidential
+                          show_as: busy
+                          starts_at: 2026-04-08T10:00:00-03:00
+                          ends_at: 2026-04-08T11:30:00-03:00
+                          timezone: America/Sao_Paulo
+                          is_all_day: false
+                          status: active
+                          idempotency_key: calendar-global-event-calendar.owner@example.test-2026-04-08T10:00:00-03:00
+                          external_reference: agenda-global:reuniao:123456
+                          metadata:
+                            source: global-calendar
+                            requested_by: calendar_global
+                          location:
+                            display_name: Sala de Reuniao 1
+                            address:
+                              street: Rua Central, 100
+                              city: Sao Paulo
+                              state: SP
+                              postal_code: 01000-000
+                              country_or_region: Brazil
+                          locations:
+                            - display_name: Sala de Reuniao 1
+                            - display_name: Link Teams
+                          attendees:
+                            - email: convidado1@example.com
+                              name: Convidado 1
+                              type: required
+                            - email: convidado2@example.com
+                              name: Convidado 2
+                              type: optional
+                          is_online_meeting: true
+                          online_meeting_provider: teams_for_business
+                          online_meeting:
+                            join_url: https://teams.microsoft.com/l/meetup-join/example
+                          recurrence:
+                            pattern:
+                              type: weekly
+                              interval: 1
+                              days_of_week: [wednesday]
+                            range:
+                              type: end_date
+                              start_date: 2026-04-08
+                              end_date: 2026-05-27
+                          response_status:
+                            response: accepted
+                            time: 2026-04-01T12:00:00+00:00
+                          organizer:
+                            email: calendar.owner@example.test
+                            name: Tymotheo Oliveira
+                          is_organizer: true
+                          publication:
+                            provider: microsoft_graph
+                            provider_event_id: AAMkAG...
+                            status: linked
+                            last_synced_at: 2026-04-06T22:10:18-03:00
+                          publication_diagnostics:
+                            state: linked
+                            graph_link_status: linked
+                            provider_event_id: AAMkAG...
+                            last_job_id: 88888888-8888-4888-8888-888888888888
+                            last_job_type: graph_calendar_global_create
+                            last_job_status: completed
+                            last_attempted_at: 2026-04-06T22:10:18-03:00
+                            last_success_at: 2026-04-06T22:10:18-03:00
+                            retry_count: 0
+                            error_code: null
+                            error_message: null
+                            retryable: null
+                            sync_history_count: 1
+                            operation_state: null
+                            operation_type: graph_calendar_global_create
+                            operation_job_id: 88888888-8888-4888-8888-888888888888
+                            operation_job_status: completed
+                            operation_last_attempted_at: 2026-04-06T22:10:18-03:00
+                            operation_error_code: null
+                            operation_error_message: null
+                            operation_retryable: null
+                            flags: []
+                          created_at: 2026-04-06T22:07:20-03:00
+                          updated_at: 2026-04-06T22:10:18-03:00
+                          deleted_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+    post:
+      tags: [Events]
+      summary: Criar evento canonico
+      description: >
+        Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        `owner_email` e a entrada principal. `calendar_account_id` continua suportado como fallback
+        interno/admin. Quando um email valido e informado e a conta nao existe, a API cria
+        automaticamente a `calendar_account` com UUID tecnico interno. Consumidores com
+        `capabilities.organization_override=true` podem enviar `organization` para sobrepor
+        o snapshot organizacional com contexto confiavel. Para Calendar Global, envie
+        `X-Source-System: calendar_global` e use `event_type=personal_event`.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCalendarEventRequest'
+            examples:
+              ownerEmailFirst:
+                value:
+                  owner_email: employee@example.com
+                  event_type: home_office
+                  title: Home office day
+                  description: Wednesday remote work
+                  starts_at: 2026-04-01T09:00:00+00:00
+                  ends_at: 2026-04-01T18:00:00+00:00
+                  timezone: UTC
+                  is_all_day: false
+                  external_reference: home-office-2026-04-01
+                  idempotency_key: home-office-2026-04-01
+                  metadata:
+                    source: manual-test
+                  organization:
+                    team_code: 2a5177bd-5739-4702-8e48-7a6d2455c08b
+                    team_name: Equipe A
+                    sector_code: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
+                    sector_name: Setor Suporte
+                    leader_email: leader@example.com
+                    external_identifiers:
+                      employee_id: EMP-001
+              calendarGlobalWrite:
+                value:
+                  owner_email: calendar.owner@example.test
+                  event_type: personal_event
+                  title: Reuniao de planejamento
+                  description: "<p>Discussao trimestral com participantes remotos.</p>"
+                  description_format: html
+                  response_requested: true
+                  allow_new_time_proposals: true
+                  hide_attendees: false
+                  importance: high
+                  sensitivity: confidential
+                  show_as: busy
+                  starts_at: 2026-04-08T10:00:00-03:00
+                  ends_at: 2026-04-08T11:30:00-03:00
+                  timezone: America/Sao_Paulo
+                  is_all_day: false
+                  is_online_meeting: true
+                  online_meeting_provider: teams_for_business
+                  external_reference: agenda-global:reuniao:123456
+                  idempotency_key: calendar-global-event-calendar.owner@example.test-2026-04-08T10:00:00-03:00
+                  metadata:
+                    source: global-calendar
+                    requested_by: calendar_global
+                  location:
+                    display_name: Sala de Reuniao 1
+                    address:
+                      street: Rua Central, 100
+                      city: Sao Paulo
+                      state: SP
+                      postal_code: 01000-000
+                      country_or_region: Brazil
+                  locations:
+                    - display_name: Sala de Reuniao 1
+                    - display_name: Link Teams
+                  attendees:
+                    - email: convidado1@example.com
+                      name: Convidado 1
+                      type: required
+                    - email: convidado2@example.com
+                      name: Convidado 2
+                      type: optional
+                  recurrence:
+                    pattern:
+                      type: weekly
+                      interval: 1
+                      days_of_week: [wednesday]
+                    range:
+                      type: end_date
+                      start_date: 2026-04-08
+                      end_date: 2026-05-27
+              adminFallback:
+                value:
+                  calendar_account_id: 11111111-1111-4111-8111-111111111111
+                  owner_email: employee@example.com
+                  event_type: blackout_period
+                  title: Office closed
+                  starts_at: 2026-12-24T00:00:00+00:00
+                  ends_at: 2026-12-25T00:00:00+00:00
+                  timezone: UTC
+                  is_all_day: true
+      responses:
+        '201':
+          description: Evento criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanonicalCalendarEventEnvelope'
+              examples:
+                created:
+                  value:
+                    success: true
+                    data:
+                      id: 22222222-2222-4222-8222-222222222222
+                      calendar_account_id: 11111111-1111-4111-8111-111111111111
+                      owner_email: employee@example.com
+                      team_code: 2a5177bd-5739-4702-8e48-7a6d2455c08b
+                      team_name: Equipe A
+                      sector_code: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
+                      sector_name: Setor Suporte
+                      leader_email: leader@example.com
+                      organization_resolution_status: resolved
+                      event_type: home_office
+                      authority: internal_system
+                      source_system: home_office
+                      title: Home office day
+                      description: Wednesday remote work
+                      starts_at: 2026-04-01T09:00:00+00:00
+                      ends_at: 2026-04-01T18:00:00+00:00
+                      timezone: UTC
+                      is_all_day: false
+                      status: active
+                      idempotency_key: home-office-2026-04-01
+                      external_reference: home-office-2026-04-01
+                      metadata:
+                        source: manual-test
+                      created_at: 2026-03-31T12:00:00+00:00
+                      updated_at: 2026-03-31T12:00:00+00:00
+                      deleted_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/events/{eventId}:
+    get:
+      tags: [Events]
+      summary: Ler evento canonico por id
+      description: >
+        Requer scope `events.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Retorna o evento canonico completo, incluindo `publication` e os campos avancados herdados do Graph.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+      responses:
+        '200':
+          description: Evento localizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanonicalCalendarEventEnvelope'
+              examples:
+                calendarGlobalEvent:
+                  value:
+                    success: true
+                    data:
+                      id: 22222222-2222-4222-8222-222222222222
+                      calendar_account_id: 11111111-1111-4111-8111-111111111111
+                      owner_email: calendar.owner@example.test
+                      team_code: 2a5177bd-5739-4702-8e48-7a6d2455c08b
+                      team_name: Equipe A
+                      sector_code: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
+                      sector_name: Setor Suporte
+                      leader_email: leader@example.test
+                      organization_resolution_status: resolved
+                      event_type: personal_event
+                      authority: microsoft_graph_precedence
+                      source_system: calendar_global
+                      title: Reuniao trimestral
+                      description: "<p>Discussao trimestral com convidados</p>"
+                      description_format: html
+                      response_requested: true
+                      allow_new_time_proposals: true
+                      hide_attendees: false
+                      importance: high
+                      sensitivity: confidential
+                      show_as: busy
+                      starts_at: 2026-04-08T10:00:00-03:00
+                      ends_at: 2026-04-08T11:30:00-03:00
+                      timezone: America/Sao_Paulo
+                      is_all_day: false
+                      status: active
+                      idempotency_key: calendar-global-event-calendar.owner@example.test-2026-04-08T10:00:00-03:00
+                      external_reference: agenda-global:reuniao:123456
+                      metadata:
+                        source: global-calendar
+                        requested_by: calendar_global
+                      location:
+                        display_name: Sala de Reuniao 1
+                      locations:
+                        - display_name: Sala de Reuniao 1
+                        - display_name: Link Teams
+                      attendees:
+                        - email: convidado1@example.com
+                          name: Convidado 1
+                          type: required
+                      is_online_meeting: true
+                      online_meeting_provider: teams_for_business
+                      online_meeting:
+                        join_url: https://teams.microsoft.com/l/meetup-join/example
+                      recurrence:
+                        pattern:
+                          type: weekly
+                          interval: 1
+                          days_of_week: [wednesday]
+                        range:
+                          type: end_date
+                          start_date: 2026-04-08
+                          end_date: 2026-05-27
+                      response_status:
+                        response: accepted
+                        time: 2026-04-01T12:00:00+00:00
+                      organizer:
+                        email: calendar.owner@example.test
+                        name: Tymotheo Oliveira
+                      is_organizer: true
+                      publication:
+                        provider: microsoft_graph
+                        provider_event_id: AAMkAG...
+                        status: linked
+                        last_synced_at: 2026-04-06T22:10:18-03:00
+                      publication_diagnostics:
+                        state: linked
+                        graph_link_status: linked
+                        provider_event_id: AAMkAG...
+                        last_job_id: 88888888-8888-4888-8888-888888888888
+                        last_job_type: graph_calendar_global_create
+                        last_job_status: completed
+                        last_attempted_at: 2026-04-06T22:10:18-03:00
+                        last_success_at: 2026-04-06T22:10:18-03:00
+                        retry_count: 0
+                        error_code: null
+                        error_message: null
+                        retryable: null
+                        sync_history_count: 1
+                        operation_state: null
+                        operation_type: graph_calendar_global_create
+                        operation_job_id: 88888888-8888-4888-8888-888888888888
+                        operation_job_status: completed
+                        operation_last_attempted_at: 2026-04-06T22:10:18-03:00
+                        operation_error_code: null
+                        operation_error_message: null
+                        operation_retryable: null
+                        flags: []
+                      created_at: 2026-04-06T22:07:20-03:00
+                      updated_at: 2026-04-06T22:10:18-03:00
+                      deleted_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+    patch:
+      tags: [Events]
+      summary: Atualizar evento canonico
+      description: >
+        Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        O consumidor autenticado so pode atualizar eventos cujo `source_system` seja igual
+        ao seu `X-Source-System`; conhecer o `eventId` nao autoriza mutacao cross-source.
+        Para eventos `source_system=calendar_global`, o PATCH exige `event_link` Microsoft
+        Graph ativo antes de persistir a alteracao local. Se o vinculo estiver ausente ou
+        deletado, consulte `publication_diagnostics` e repare/publique o evento antes de
+        tentar novamente.
+        `organization` e aceito para consumidores com `capabilities.organization_override=true`
+        e atualiza o snapshot organizacional persistido da conta vinculada.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCalendarEventRequest'
+            examples:
+              updateTitle:
+                value:
+                  title: Updated holiday event
+                  event_type: holiday
+                  metadata:
+                    reason: public_holiday
+              refreshOrganization:
+                value:
+                  organization:
+                    team_code: 2a5177bd-5739-4702-8e48-7a6d2455c08b
+                    team_name: Equipe A
+                    sector_code: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
+                    sector_name: Setor Suporte
+                    leader_email: leader@example.com
+                    external_identifiers:
+                      employee_id: EMP-001
+              calendarGlobalUpdate:
+                value:
+                  title: Reuniao de planejamento atualizada
+                  description_format: html
+                  importance: normal
+                  show_as: tentative
+                  allow_new_time_proposals: true
+                  locations:
+                    - display_name: Sala de Reuniao 2
+                    - display_name: Link Teams atualizado
+                  location:
+                    display_name: Sala de Reuniao 2
+                  attendees:
+                    - email: convidado3@example.com
+                      name: Convidado 3
+                      type: required
+                  is_online_meeting: true
+                  online_meeting_provider: teams_for_business
+                  recurrence:
+                    pattern:
+                      type: weekly
+                      interval: 2
+                      days_of_week: [wednesday]
+                    range:
+                      type: end_date
+                      start_date: 2026-04-08
+                      end_date: 2026-06-03
+      responses:
+        '200':
+          description: Evento atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanonicalCalendarEventEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+    delete:
+      tags: [Events]
+      summary: Remover evento canonico
+      description: >
+        Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        O consumidor autenticado so pode excluir eventos cujo `source_system` seja igual
+        ao seu `X-Source-System`; conhecer o `eventId` nao autoriza mutacao cross-source.
+        Para eventos sem publicacao Graph pendente/aplicavel, executa soft delete local.
+        Para `source_system=calendar_global` com `event_link` Microsoft Graph ativo,
+        a API agenda `graph_calendar_global_delete` e retorna `202` sem ocultar o
+        evento localmente; o soft delete local so ocorre depois que o worker confirma
+        a exclusao no Microsoft Graph. Enquanto isso, acompanhe `publication_diagnostics`
+        no detalhe/listagem do evento. Esta operacao representa remocao/exclusao, nao
+        cancelamento de reuniao no Outlook. Eventos organizados pela conta dona com
+        participantes exigem confirmacao explicita com `force_delete=true`; use
+        `POST /api/events/{eventId}/cancel` para cancelar a reuniao com semantica
+        Outlook e notificar participantes via Microsoft Graph. `force_delete=true`
+        nao ignora a seguranca de `event_link`: eventos Calendar Global com historico
+        de Graph e link ausente/inconsistente sao bloqueados para reconciliacao manual.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+        - name: force_delete
+          in: query
+          required: false
+          description: >
+            Confirmacao explicita para exclusao direta de evento
+            `source_system=calendar_global` organizado pela conta dona e com participantes.
+            Quando omitido ou `false`, a API rejeita esse caso e orienta usar `/cancel`
+            para cancelamento Outlook ou reenviar o DELETE com `force_delete=true`.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '202':
+          description: Exclusao Graph agendada para evento Calendar Global com link ativo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                calendarGlobalDeletePending:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 77777777-7777-4777-8777-777777777777
+                      operation: graph_calendar_global_delete
+                      status: pending
+        '204':
+          description: Evento removido localmente sem operacao Graph pendente
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/events/{eventId}/telemetry:
+    get:
+      tags: [Events]
+      summary: Telemetria operacional local de evento Calendar Global
+      description: >
+        Requer consumidor `calendar_global` e scope `sync.read`. Endpoint voltado
+        a painel administrativo/observabilidade. A leitura e 100% local: nao cria
+        `calendar_account`, nao consulta Microsoft Graph/Entra ID e tambem funciona
+        para evento Calendar Global soft-deletado. Eventos inexistentes, inacessiveis
+        ou de outro `source_system` retornam 404 para evitar vazamento indevido.
+        Payloads, mensagens de erro e metadados sao sanitizados antes da resposta.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          description: Limite aplicado a sync_jobs, integration_errors e audit_logs.
+        - name: include_payload
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: Quando true, retorna payload/contexto sanitizado completo. Quando false, retorna apenas resumo seguro.
+        - name: include_audit
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+          description: Inclui audit logs relacionados ao evento.
+        - name: include_errors
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+          description: Inclui integration_errors relacionados ao evento.
+      responses:
+        '200':
+          description: Telemetria operacional local do evento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventTelemetryEnvelope'
+              examples:
+                pendingDelete:
+                  value:
+                    success: true
+                    data:
+                      event:
+                        id: 22222222-2222-4222-8222-222222222222
+                        source_system: calendar_global
+                        event_type: personal_event
+                        status: active
+                        owner_email: calendar.owner@example.test
+                        calendar_account_id: 11111111-1111-4111-8111-111111111111
+                        title: Reuniao trimestral
+                        starts_at: 2026-04-08T10:00:00-03:00
+                        ends_at: 2026-04-08T11:30:00-03:00
+                        timezone: America/Sao_Paulo
+                        created_at: 2026-04-06T22:07:20-03:00
+                        updated_at: 2026-04-06T22:10:18-03:00
+                        deleted_at: null
+                      publication:
+                        provider: microsoft_graph
+                        status: linked
+                        provider_event_id: AAMkAGExampleGraphEventId
+                        last_synced_at: 2026-04-06T22:10:18-03:00
+                      publication_diagnostics:
+                        state: linked
+                        graph_link_status: linked
+                        operation_state: pending
+                        operation_type: graph_calendar_global_delete
+                        flags: [pending_operation]
+                      event_link:
+                        provider: microsoft_graph
+                        provider_event_id: AAMkAGExampleGraphEventId
+                        link_status: linked
+                        last_synced_at: 2026-04-06T22:10:18-03:00
+                      sync_jobs:
+                        - id: 77777777-7777-4777-8777-777777777777
+                          job_type: graph_calendar_global_delete
+                          status: pending
+                          queue: null
+                          attempts: null
+                          error_code: null
+                          error_message: null
+                          payload:
+                            event_id: 22222222-2222-4222-8222-222222222222
+                      integration_errors: []
+                      audit_logs: []
+                      timeline:
+                        - timestamp: 2026-04-06T22:10:18-03:00
+                          type: graph_job_created
+                          severity: info
+                          title: Graph job created
+                          description: graph_calendar_global_delete
+                          reference_id: 77777777-7777-4777-8777-777777777777
+                          metadata: {}
+                      summary:
+                        current_state: pending
+                        has_active_graph_link: true
+                        has_pending_operation: true
+                        has_failed_operation: false
+                        last_success_at: 2026-04-06T22:10:18-03:00
+                        last_failure_at: null
+                        recommended_action: wait_for_worker
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/events/{eventId}/respond:
+    post:
+      tags: [Events]
+      summary: Responder convite de evento no Graph
+      description: >
+        Requer scope `events.respond`. Consumidor permitido: `calendar_global`.
+        Use esta rota para `accept`, `decline` ou `tentative` em convites do Microsoft Graph.
+        O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
+        `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
+        A conta dona do evento deve ser participante: `organizer.email` bloqueia
+        `/respond`, `attendees[].email` permite continuar, e mailbox sem relacao
+        com organizer/attendees e rejeitada. Eventos sem participantes ou com `response_requested=false` sao
+        rejeitados antes de criar job. `proposed_new_time` so e aceito para `decline`
+        e `tentative`, exige `allow_new_time_proposals=true` no evento e deve conter
+        horario final posterior ao inicial com timezone IANA valido.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RespondToCalendarEventRequest'
+            examples:
+              acceptInvitation:
+                value:
+                  owner_email: action.owner@example.test
+                  action: accept
+                  comment: Confirmado.
+                  send_response: true
+              tentativeWithProposal:
+                value:
+                  action: tentative
+                  comment: Posso participar, mas talvez precise ajustar.
+                  send_response: true
+                  proposed_new_time:
+                    starts_at: 2026-04-09T15:00:00-03:00
+                    ends_at: 2026-04-09T16:00:00-03:00
+                    timezone: America/Sao_Paulo
+              declineInvitation:
+                value:
+                  action: decline
+                  comment: Nao conseguirei participar.
+                  send_response: true
+      responses:
+        '202':
+          description: Solicitacao aceita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 88888888-8888-4888-8888-888888888888
+                      operation: graph_calendar_global_respond
+                      status: pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/events/{eventId}/cancel:
+    post:
+      tags: [Events]
+      summary: Cancelar evento no Graph
+      description: >
+        Requer scope `events.cancel`. Consumidor permitido: `calendar_global`.
+        Use quando a conta dona do evento for a organizadora efetiva da reuniao.
+        O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
+        `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelCalendarEventRequest'
+            examples:
+              cancelMeeting:
+                value:
+                  owner_email: action.owner@example.test
+                  comment: Evento cancelado por conflito de agenda.
+      responses:
+        '202':
+          description: Solicitacao aceita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 99999999-9999-4999-8999-999999999999
+                      operation: graph_calendar_global_cancel
+                      status: pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/events/{eventId}/forward:
+    post:
+      tags: [Events]
+      summary: Encaminhar convite de evento no Graph
+      description: >
+        Requer scope `events.forward`. Consumidor permitido: `calendar_global`.
+        Encaminha o convite de um evento existente para destinatarios no Microsoft Graph/Outlook.
+        Esta operacao nao adiciona participantes ao evento canonico: nao altera `attendees`
+        localmente e nao reprojeta o read model como mudanca de participantes. Para adicionar
+        participantes, use `PATCH /api/events/{eventId}` alterando `attendees`.
+        O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
+        `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
+        A mailbox dona precisa ser participante do evento, como organizer ou attendee. Eventos
+        sem organizer e sem attendees sao rejeitados por falta de contexto de participacao.
+        Recipients devem ser emails validos, nao vazios, sem duplicidade e diferentes do
+        `owner_email` da conta dona.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/EventIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForwardCalendarEventRequest'
+            examples:
+              forwardInvitation:
+                value:
+                  owner_email: action.owner@example.test
+                  comment: Encaminhando convite pelo Outlook.
+                  recipients:
+                    - email: encaminhado@example.com
+                      name: Destinatario Encaminhado
+                    - email: observador@example.com
+                      name: Observador
+      responses:
+        '202':
+          description: Solicitacao aceita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                      operation: graph_calendar_global_forward
+                      status: pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          $ref: '#/components/responses/CalendarEventNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/calendar-view:
+    get:
+      tags: [Calendar View]
+      summary: Ler visao consolidada local
+      description: >
+        Requer scope `events.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Alem dos filtros informados pelo caller, a API aplica automaticamente os grants do consumer
+        autenticado (`allowed_owner_emails`, `allowed_team_codes`, `allowed_sector_codes`,
+        `allowed_event_sources`). Consumidor sem grant e sem `allow_all_accounts` recebe janela vazia.
+        Leitura 100% local do read model. Em GET, `owner_email` filtra apenas contas ja existentes;
+        se a conta nao existir, a rota nao faz bootstrap, nao chama Microsoft Graph/Entra ID e retorna
+        lista vazia. Filtros organizacionais funcionam com `team_code`, `sector_code` ou ambos,
+        sem exigir email.
+        Para Calendar Global, esses codes sao IDs de grupos Entra ID resolvidos por snapshot
+        local durante bootstrap/sync. A combinacao usa AND.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/StartsAtRequiredQuery'
+        - $ref: '#/components/parameters/EndsAtRequiredQuery'
+        - $ref: '#/components/parameters/CalendarAccountIdQuery'
+        - $ref: '#/components/parameters/OwnerEmailQuery'
+        - $ref: '#/components/parameters/TeamCodeQuery'
+        - $ref: '#/components/parameters/SectorCodeQuery'
+      responses:
+        '200':
+          description: Janela consolidada local
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarViewEnvelope'
+              examples:
+                emptyWindow:
+                  value:
+                    success: true
+                    data:
+                      starts_at: 2026-04-01T00:00:00+00:00
+                      ends_at: 2026-04-03T00:00:00+00:00
+                      items: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync-status:
+    get:
+      tags: [Sync]
+      summary: Ler status operacional de sync
+      description: >
+        Requer scope `sync.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Retorna informacao local agregada de jobs, checkpoints e itens reprocessaveis.
+        A resposta e restrita aos grants do consumer autenticado por owner, equipe ou setor.
+        `team_code` e `sector_code` enviados pelo caller sao intersectados com esses grants.
+        Para Calendar Global, esses codes sao IDs estaveis dos grupos Microsoft Entra ID
+        resolvidos dinamicamente pelos grupos do usuario durante bootstrap/sync.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/TeamCodeQuery'
+        - $ref: '#/components/parameters/SectorCodeQuery'
+      responses:
+        '200':
+          description: Status operacional agregado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStatusEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenScope'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync/accounts/{calendarAccountId}/full:
+    post:
+      tags: [Sync]
+      summary: Solicitar full sync por conta
+      description: >
+        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        O path aceita UUID interno ou `owner_email` URL-encoded. Quando um email valido e informado
+        e a conta nao existe, a API faz bootstrap automatico antes de enfileirar o job.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/CalendarAccountReferencePath'
+      responses:
+        '202':
+          description: Solicitacao aceita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 55555555-5555-4555-8555-555555555555
+                      operation: sync_full_account
+                      status: pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          $ref: '#/components/responses/CalendarAccountNotFound'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync/accounts/{calendarAccountId}:
+    delete:
+      tags: [Sync]
+      summary: Arquivar conta de calendario
+      description: >
+        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        O path aceita UUID interno ou `owner_email` URL-encoded.
+        A operacao desativa `sync_enabled` e aplica soft delete na conta para interromper
+        syncs incrementais futuros sem remover o historico operacional.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/CalendarAccountReferencePath'
+      responses:
+        '200':
+          description: Conta arquivada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchivedCalendarAccountEnvelope'
+              examples:
+                archived:
+                  value:
+                    success: true
+                    data:
+                      calendar_account_id: 55555555-5555-4555-8555-555555555555
+                      owner_email: employee@example.com
+                      sync_enabled: false
+                      status: archived
+                      operation: archive_calendar_account
+                      archived_at: 2026-04-06T03:00:00+00:00
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          $ref: '#/components/responses/CalendarAccountNotFound'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync/accounts/{calendarAccountId}/incremental:
+    post:
+      tags: [Sync]
+      summary: Solicitar incremental sync por conta
+      description: >
+        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        O path aceita UUID interno ou `owner_email` URL-encoded.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/CalendarAccountReferencePath'
+      responses:
+        '202':
+          description: Solicitacao aceita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 66666666-6666-4666-8666-666666666666
+                      operation: sync_incremental_account
+                      status: pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          $ref: '#/components/responses/CalendarAccountNotFound'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync/accounts/{calendarAccountId}/range:
+    post:
+      tags: [Sync]
+      summary: Solicitar sync por intervalo
+      description: >
+        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        O path aceita UUID interno ou `owner_email` URL-encoded.
+        Esta operacao enfileira um job explicito para buscar o calendarView do Microsoft Graph
+        no intervalo informado antes de o cliente consultar `GET /api/calendar-view`.
+        Tambem atualiza o snapshot organizacional da conta Calendar Global a partir dos grupos
+        Entra ID do usuario. Nao altera o checkpoint delta da conta e nao faz chamada Graph
+        dentro do GET de leitura.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/CalendarAccountReferencePath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncRangeRequest'
+            examples:
+              april2026:
+                value:
+                  starts_at: 2026-04-01T00:00:00-03:00
+                  ends_at: 2026-04-30T23:59:59-03:00
+      responses:
+        '202':
+          description: Solicitacao aceita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncRangeOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 66666666-6666-4666-8666-666666666666
+                      operation: sync_range_account
+                      status: pending
+                      starts_at: 2026-04-01T00:00:00-03:00
+                      ends_at: 2026-04-30T23:59:59-03:00
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          $ref: '#/components/responses/CalendarAccountNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync/accounts/{calendarAccountId}/recover:
+    post:
+      tags: [Sync]
+      summary: Recuperar estado operacional de sync da conta
+      description: >
+        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        O path aceita UUID interno ou `owner_email` URL-encoded.
+        Esta operacao nao chama Microsoft Graph e nao apaga eventos, checkpoints
+        ou links. Ela limpa buckets recentes do rate limit interno do Graph e,
+        opcionalmente, marca como failed apenas jobs ativos de full/incremental
+        sync da conta. Use para destravar syncs apos erro operacional como
+        `Internal Graph rate limit reached for the current minute window`.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/CalendarAccountReferencePath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncAccountRecoveryRequest'
+            examples:
+              safeRecovery:
+                summary: Limpeza segura padrao
+                value:
+                  clear_rate_limit: true
+                  fail_active_jobs: true
+                  min_age_seconds: 300
+              forcedRecovery:
+                summary: Encerrar jobs ativos imediatamente
+                value:
+                  clear_rate_limit: true
+                  fail_active_jobs: true
+                  force: true
+      responses:
+        '200':
+          description: Recuperacao aplicada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncAccountRecoveryEnvelope'
+              examples:
+                recovered:
+                  value:
+                    success: true
+                    data:
+                      calendar_account_id: 55555555-5555-4555-8555-555555555555
+                      owner_email: employee@example.com
+                      operation: sync_account_recovery
+                      force: false
+                      min_age_seconds: 300
+                      rate_limit_buckets_cleared: 1
+                      rate_limit_identifiers_cleared:
+                        - employee@example.com
+                      active_sync_jobs_marked_failed: 1
+                      failed_sync_job_ids:
+                        - 66666666-6666-4666-8666-666666666666
+                      active_sync_jobs_remaining: 0
+                      active_sync_job_ids: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          $ref: '#/components/responses/CalendarAccountNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/sync/jobs/{syncJobId}/reprocess:
+    post:
+      tags: [Sync]
+      summary: Solicitar reprocessamento de sync job
+      description: >
+        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/SyncJobIdPath'
+      responses:
+        '202':
+          description: Reprocessamento aceito
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOperationAcceptedEnvelope'
+              examples:
+                accepted:
+                  value:
+                    success: true
+                    data:
+                      sync_job_id: 77777777-7777-4777-8777-777777777777
+                      operation: sync_incremental_account
+                      status: pending
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          $ref: '#/components/responses/SyncJobNotFound'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT Bearer emitido pelo Microsoft Entra ID no fluxo client_credentials. Use o botao Authorize do Swagger para preencher o access_token globalmente.
+  parameters:
+    SourceSystemHeader:
+      name: X-Source-System
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Header contratual auxiliar. A identidade do caller vem do JWT Entra, nao deste header.
+    EventIdPath:
+      name: eventId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SyncJobIdPath:
+      name: syncJobId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CalendarAccountReferencePath:
+      name: calendarAccountId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: UUID interno ou owner_email URL-encoded.
+    SourceSystemQuery:
+      name: source_system
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 100
+    EventTypeQuery:
+      name: event_type
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/EventType'
+    EventStatusQuery:
+      name: status
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/CalendarEventStatus'
+    CalendarAccountIdQuery:
+      name: calendar_account_id
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Fallback interno/admin. Prefira owner_email.
+    OwnerEmailQuery:
+      name: owner_email
+      in: query
+      required: false
+      schema:
+        type: string
+        format: email
+        maxLength: 190
+      description: Chave externa principal da conta.
+    StartsAtQuery:
+      name: starts_at
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+    EndsAtQuery:
+      name: ends_at
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date-time
+    StartsAtRequiredQuery:
+      name: starts_at
+      in: query
+      required: true
+      schema:
+        type: string
+        format: date-time
+    EndsAtRequiredQuery:
+      name: ends_at
+      in: query
+      required: true
+      schema:
+        type: string
+        format: date-time
+    TeamCodeQuery:
+      name: team_code
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 80
+        example: 2a5177bd-5739-4702-8e48-7a6d2455c08b
+      description: ID estavel do grupo Microsoft Entra ID da equipe no snapshot local. Para Calendar Global, o valor e resolvido dinamicamente pelos grupos do usuario durante bootstrap/sync. O valor e salvo em lowercase; a API normaliza maiusculas/minusculas na consulta.
+    SectorCodeQuery:
+      name: sector_code
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 80
+        example: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
+      description: ID estavel do grupo Microsoft Entra ID do setor no snapshot local. Para Calendar Global, o valor e resolvido dinamicamente pelos grupos do usuario durante bootstrap/sync. O valor e salvo em lowercase; a API normaliza maiusculas/minusculas na consulta.
+  responses:
+    Unauthorized:
+      description: Token ausente ou invalido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            missingToken:
+              value:
+                success: false
+                message: Authentication is required for this resource.
+                error_code: INTERNAL_AUTHENTICATION_REQUIRED
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+            invalidToken:
+              value:
+                success: false
+                message: The bearer token application is not mapped to an internal consumer.
+                error_code: ENTRA_JWT_CONSUMER_NOT_MAPPED
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+            malformedAuth:
+              value:
+                success: false
+                message: The authorization header is malformed.
+                error_code: INTERNAL_AUTHENTICATION_MALFORMED
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+            jwtInvalid:
+              value:
+                success: false
+                message: The bearer token signature is invalid.
+                error_code: ENTRA_JWT_INVALID_SIGNATURE
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+    ForbiddenScope:
+      description: Consumidor autenticado sem scope suficiente
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            missingScope:
+              value:
+                success: false
+                message: The authenticated consumer does not have the required scope for this operation.
+                error_code: INTERNAL_AUTHORIZATION_SCOPE_REQUIRED
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+    ForbiddenSyncAdmin:
+      description: Consumidor nao autorizado para operacoes administrativas de sync
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            forbiddenConsumer:
+              value:
+                success: false
+                message: The authenticated consumer is not allowed to execute sync administration operations.
+                error_code: INTERNAL_AUTHORIZATION_FORBIDDEN
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+    ValidationFailed:
+      description: Payload ou combinacao de filtros invalida
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            ownerMismatch:
+              value:
+                success: false
+                message: The request payload is invalid.
+                error_code: VALIDATION_FAILED
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details:
+                  owner_email:
+                    - The informed owner_email does not match the provided calendar_account_id.
+    InternalRateLimited:
+      description: Rate limit interno excedido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            limited:
+              value:
+                success: false
+                message: The internal rate limit was exceeded for this consumer.
+                error_code: INTERNAL_RATE_LIMIT_EXCEEDED
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+    CalendarEventNotFound:
+      description: Evento nao encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            notFound:
+              value:
+                success: false
+                message: The requested calendar event was not found.
+                error_code: CALENDAR_EVENT_NOT_FOUND
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+    CalendarAccountNotFound:
+      description: Conta nao encontrada
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            notFound:
+              value:
+                success: false
+                message: The requested calendar account was not found.
+                error_code: CALENDAR_ACCOUNT_NOT_FOUND
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+    SyncJobNotFound:
+      description: Sync job nao encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+          examples:
+            notFound:
+              value:
+                success: false
+                message: The requested sync job was not found.
+                error_code: SYNC_JOB_NOT_FOUND
+                request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                details: []
+  schemas:
+    EventType:
+      type: string
+      enum: [personal_event, home_office, holiday, blackout_period]
+    OrganizationResolutionStatus:
+      type: string
+      enum: [resolved, pending]
+    EventAuthority:
+      type: string
+      enum: [internal_system, microsoft_graph_precedence, internal_optional_publication, external_source]
+    CalendarEventStatus:
+      type: string
+      enum: [active, cancelled]
+    CreateCalendarEventRequest:
+      type: object
+      required: [event_type, title, starts_at, ends_at, timezone, is_all_day]
+      properties:
+        calendar_account_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Fallback interno/admin.
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+          description: Para home_office, blackout_period e eventos source_system=calendar_global, informe owner_email ou calendar_account_id.
+        event_type:
+          $ref: '#/components/schemas/EventType'
+          description: Tipo de evento do dominio. Nao use o nome do consumidor aqui.
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+          description: Deve ser anterior a `ends_at`.
+        ends_at:
+          type: string
+          format: date-time
+          description: Deve ser posterior a `starts_at`.
+        timezone:
+          type: string
+          maxLength: 80
+          example: America/Sao_Paulo
+          description: "Identificador IANA valido. Exemplo valido: `America/Sao_Paulo`."
+        is_all_day:
+          type: boolean
+          description: Quando true, `starts_at` e `ends_at` devem estar na meia-noite do timezone do evento.
+        external_reference:
+          type: string
+          nullable: true
+          maxLength: 191
+          description: Referencia externa do evento no sistema de origem.
+        idempotency_key:
+          type: string
+          nullable: true
+          maxLength: 191
+          description: Chave estavel para evitar criacao duplicada ao reenviar o mesmo POST.
+        metadata:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Contexto adicional livre, sem impacto na identidade canonica do evento.
+        description_format:
+          $ref: '#/components/schemas/EventDescriptionFormat'
+        response_requested:
+          type: boolean
+        allow_new_time_proposals:
+          type: boolean
+        hide_attendees:
+          type: boolean
+        importance:
+          $ref: '#/components/schemas/EventImportance'
+        sensitivity:
+          $ref: '#/components/schemas/EventSensitivity'
+        show_as:
+          $ref: '#/components/schemas/EventShowAs'
+        location:
+          $ref: '#/components/schemas/EventLocationInput'
+        locations:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/EventLocationInput'
+        attendees:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/EventAttendeeInput'
+        is_online_meeting:
+          type: boolean
+        online_meeting_provider:
+          $ref: '#/components/schemas/EventOnlineMeetingProvider'
+        recurrence:
+          $ref: '#/components/schemas/EventRecurrence'
+        organization:
+          $ref: '#/components/schemas/OrganizationSnapshotInput'
+          description: Envie apenas quando houver contexto organizacional confiavel; se nao houver, omita o campo.
+    UpdateCalendarEventRequest:
+      type: object
+      properties:
+        event_type:
+          $ref: '#/components/schemas/EventType'
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+          description: Quando enviado junto com `ends_at`, deve ser anterior a ele.
+        ends_at:
+          type: string
+          format: date-time
+          description: Quando enviado junto com `starts_at`, deve ser posterior a ele.
+        timezone:
+          type: string
+          maxLength: 80
+          example: America/Sao_Paulo
+          description: "Identificador IANA valido. Exemplo valido: `America/Sao_Paulo`."
+        is_all_day:
+          type: boolean
+          description: Quando true e o payload trouxer datas, elas devem estar na meia-noite do timezone do evento.
+        external_reference:
+          type: string
+          nullable: true
+          maxLength: 191
+        metadata:
+          type: object
+          nullable: true
+          additionalProperties: true
+        description_format:
+          $ref: '#/components/schemas/EventDescriptionFormat'
+        response_requested:
+          type: boolean
+        allow_new_time_proposals:
+          type: boolean
+        hide_attendees:
+          type: boolean
+        importance:
+          $ref: '#/components/schemas/EventImportance'
+        sensitivity:
+          $ref: '#/components/schemas/EventSensitivity'
+        show_as:
+          $ref: '#/components/schemas/EventShowAs'
+        location:
+          $ref: '#/components/schemas/EventLocationInput'
+        locations:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/EventLocationInput'
+        attendees:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/EventAttendeeInput'
+        is_online_meeting:
+          type: boolean
+        online_meeting_provider:
+          $ref: '#/components/schemas/EventOnlineMeetingProvider'
+        recurrence:
+          $ref: '#/components/schemas/EventRecurrence'
+        organization:
+          $ref: '#/components/schemas/OrganizationSnapshotInput'
+    EventLocationInput:
+      type: object
+      nullable: true
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          maxLength: 255
+        address:
+          $ref: '#/components/schemas/EventLocationAddressInput'
+    EventLocationAddressInput:
+      type: object
+      nullable: true
+      properties:
+        street:
+          type: string
+          nullable: true
+        city:
+          type: string
+          nullable: true
+        state:
+          type: string
+          nullable: true
+        postal_code:
+          type: string
+          nullable: true
+        country_or_region:
+          type: string
+          nullable: true
+    EventAttendeeInput:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          nullable: true
+        type:
+          type: string
+          enum: [required, optional]
+    EventDescriptionFormat:
+      type: string
+      enum: [text, html]
+    EventImportance:
+      type: string
+      enum: [low, normal, high]
+    EventSensitivity:
+      type: string
+      enum: [normal, personal, private, confidential]
+    EventShowAs:
+      type: string
+      enum: [free, tentative, busy, oof, working_elsewhere, unknown]
+    EventOnlineMeetingProvider:
+      type: string
+      enum: [teams_for_business, skype_for_business, skype_for_consumer, unknown]
+    EventOnlineMeetingInfo:
+      type: object
+      nullable: true
+      properties:
+        join_url:
+          type: string
+          nullable: true
+    EventRecurrence:
+      type: object
+      nullable: true
+      required: [pattern, range]
+      properties:
+        pattern:
+          $ref: '#/components/schemas/EventRecurrencePattern'
+        range:
+          $ref: '#/components/schemas/EventRecurrenceRange'
+    EventRecurrencePattern:
+      type: object
+      required: [type, interval]
+      properties:
+        type:
+          type: string
+          enum: [daily, weekly, absolute_monthly, relative_monthly, absolute_yearly, relative_yearly]
+        interval:
+          type: integer
+          minimum: 1
+          nullable: true
+        month:
+          type: integer
+          minimum: 1
+          maximum: 12
+          nullable: true
+        day_of_month:
+          type: integer
+          minimum: 1
+          maximum: 31
+          nullable: true
+        days_of_week:
+          type: array
+          nullable: true
+          items:
+            type: string
+            enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+        first_day_of_week:
+          type: string
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+          nullable: true
+        index:
+          type: string
+          enum: [first, second, third, fourth, last]
+          nullable: true
+    EventRecurrenceRange:
+      type: object
+      required: [type, start_date]
+      properties:
+        type:
+          type: string
+          enum: [end_date, no_end, numbered]
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        end_date:
+          type: string
+          format: date
+          nullable: true
+          description: Obrigatorio para range `end_date`; deve ser igual ou posterior a `start_date`.
+        number_of_occurrences:
+          type: integer
+          minimum: 1
+          nullable: true
+        recurrence_time_zone:
+          type: string
+          nullable: true
+          example: America/Sao_Paulo
+          description: Identificador IANA valido quando informado.
+    EventResponseStatus:
+      type: object
+      nullable: true
+      properties:
+        response:
+          type: string
+          nullable: true
+        time:
+          type: string
+          format: date-time
+          nullable: true
+    EventOrganizer:
+      type: object
+      nullable: true
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          nullable: true
+    RespondToCalendarEventRequest:
+      type: object
+      required: [action]
+      properties:
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 190
+          description: Email da mailbox dona do evento. Se informado, deve bater com a calendar_account do evento.
+        action:
+          type: string
+          enum: [accept, decline, tentative]
+        comment:
+          type: string
+          nullable: true
+        send_response:
+          type: boolean
+          default: true
+        proposed_new_time:
+          $ref: '#/components/schemas/EventProposedNewTime'
+          description: >
+            Aceito apenas para `decline` e `tentative` quando o evento permite novas
+            propostas de horario (`allow_new_time_proposals=true`).
+    EventProposedNewTime:
+      type: object
+      nullable: true
+      required: [starts_at, ends_at, timezone]
+      properties:
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+          description: Identificador IANA de timezone.
+    CancelCalendarEventRequest:
+      type: object
+      properties:
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 190
+          description: Email da mailbox dona do evento. Se informado, deve bater com a calendar_account do evento.
+        comment:
+          type: string
+          nullable: true
+    ForwardCalendarEventRequest:
+      type: object
+      required: [recipients]
+      properties:
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 190
+          description: Email da mailbox dona do evento. Se informado, deve bater com a calendar_account do evento.
+        comment:
+          type: string
+          nullable: true
+        recipients:
+          type: array
+          minItems: 1
+          description: >
+            Destinatarios do encaminhamento no Outlook. A operacao forward nao altera
+            `attendees` do evento local nem do read model; use PATCH para adicionar participantes.
+          items:
+            $ref: '#/components/schemas/EventForwardRecipientInput'
+    EventForwardRecipientInput:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 190
+          description: Email do destinatario. Nao pode repetir outro recipient nem ser o owner_email da conta dona.
+        name:
+          type: string
+          nullable: true
+          maxLength: 190
+    EventPublicationStatus:
+      type: object
+      nullable: true
+      description: >
+        Resumo publico do estado de publicacao do evento no Microsoft Graph.
+        Quando `event_links` existe, reflete o vinculo com o Graph. Para
+        eventos Calendar Global sem link, pode refletir o ultimo `sync_job` de
+        publicacao relacionado ao evento, sem expor payload bruto ou
+        credenciais. Para troubleshooting operacional detalhado, use tambem
+        `publication_diagnostics`.
+      properties:
+        provider:
+          type: string
+          example: microsoft_graph
+        provider_event_id:
+          type: string
+          nullable: true
+          description: ID oficial do evento no Microsoft Graph quando ja existe link ativo ou historico.
+        status:
+          type: string
+          enum: [pending, processing, linked, updated, failed, retrying, deleted, not_applicable]
+        last_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_attempted_at:
+          type: string
+          format: date-time
+          nullable: true
+        job_id:
+          type: string
+          format: uuid
+          nullable: true
+        job_type:
+          type: string
+          nullable: true
+          example: graph_calendar_global_create
+        error_code:
+          type: string
+          nullable: true
+          example: GRAPH_PERMANENT_ERROR
+        error_message:
+          type: string
+          nullable: true
+          description: Mensagem sanitizada; tokens, assinaturas e segredos sao mascarados.
+          example: "TimeZoneNotSupportedException: A valid TimeZone value must be specified."
+        retryable:
+          type: boolean
+          nullable: true
+    EventPublicationDiagnostics:
+      type: object
+      nullable: true
+      description: >
+        Telemetria operacional local da publicacao/sincronizacao do evento com o
+        Microsoft Graph. Derivada de `event_links`, `sync_jobs` e
+        `integration_errors`, sem chamada Graph em leitura. `event_links` tem
+        precedencia sobre jobs; jobs antigos sem `payload.event_id` ou
+        `payload.calendar_event_id` podem nao ser correlacionados.
+      properties:
+        state:
+          type: string
+          enum: [pending, processing, linked, updated, deleted, failed, retrying, inconsistent, not_applicable]
+        graph_link_status:
+          type: string
+          nullable: true
+          enum: [linked, updated, deleted, missing, null]
+        provider_event_id:
+          type: string
+          nullable: true
+          description: ID oficial do Graph em `event_links.provider_event_id`, quando existir.
+        last_job_id:
+          type: string
+          format: uuid
+          nullable: true
+        last_job_type:
+          type: string
+          nullable: true
+          example: graph_calendar_global_create
+        last_job_status:
+          type: string
+          nullable: true
+          enum: [pending, processing, completed, failed, null]
+        last_attempted_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_success_at:
+          type: string
+          format: date-time
+          nullable: true
+        retry_count:
+          type: integer
+          minimum: 0
+        error_code:
+          type: string
+          nullable: true
+          example: GRAPH_PERMANENT_ERROR
+        error_message:
+          type: string
+          nullable: true
+          description: Mensagem sanitizada; tokens, assinaturas, headers sensiveis e segredos sao mascarados.
+        retryable:
+          type: boolean
+          nullable: true
+        sync_history_count:
+          type: integer
+          minimum: 0
+        operation_state:
+          type: string
+          nullable: true
+          enum: [pending, processing, failed, retrying, null]
+          description: >
+            Estado da ultima operacao Graph acionavel relacionada ao evento.
+            Fica `null` quando o ultimo job esta completed ou quando nao ha
+            operacao pendente/processando/falhada.
+        operation_type:
+          type: string
+          nullable: true
+          example: graph_calendar_global_update
+        operation_job_id:
+          type: string
+          format: uuid
+          nullable: true
+        operation_job_status:
+          type: string
+          nullable: true
+          enum: [pending, processing, completed, failed, null]
+        operation_last_attempted_at:
+          type: string
+          format: date-time
+          nullable: true
+        operation_error_code:
+          type: string
+          nullable: true
+          example: GRAPH_PERMANENT_ERROR
+        operation_error_message:
+          type: string
+          nullable: true
+          description: Mensagem sanitizada da ultima operacao acionavel.
+        operation_retryable:
+          type: boolean
+          nullable: true
+        flags:
+          type: array
+          items:
+            type: string
+          example: [pending_operation]
+        provider:
+          type: string
+          example: microsoft_graph
+    OrganizationSnapshotInput:
+      type: object
+      properties:
+        team_code:
+          type: string
+          nullable: true
+          maxLength: 80
+        team_name:
+          type: string
+          nullable: true
+          maxLength: 150
+        sector_code:
+          type: string
+          nullable: true
+          maxLength: 80
+        sector_name:
+          type: string
+          nullable: true
+          maxLength: 150
+        leader_email:
+          type: string
+          format: email
+          nullable: true
+          maxLength: 190
+        external_identifiers:
+          type: object
+          nullable: true
+          additionalProperties: true
+    CanonicalCalendarEvent:
+      type: object
+      required: [id, event_type, authority, source_system, title, starts_at, ends_at, timezone, is_all_day, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        calendar_account_id:
+          type: string
+          format: uuid
+          nullable: true
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+        team_code:
+          type: string
+          nullable: true
+        team_name:
+          type: string
+          nullable: true
+        sector_code:
+          type: string
+          nullable: true
+        sector_name:
+          type: string
+          nullable: true
+        leader_email:
+          type: string
+          format: email
+          nullable: true
+        organization_resolution_status:
+          $ref: '#/components/schemas/OrganizationResolutionStatus'
+        event_type:
+          $ref: '#/components/schemas/EventType'
+        authority:
+          $ref: '#/components/schemas/EventAuthority'
+        source_system:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+        is_all_day:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/CalendarEventStatus'
+        idempotency_key:
+          type: string
+          nullable: true
+        external_reference:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          nullable: true
+          additionalProperties: true
+        description_format:
+          $ref: '#/components/schemas/EventDescriptionFormat'
+        response_requested:
+          type: boolean
+        allow_new_time_proposals:
+          type: boolean
+        hide_attendees:
+          type: boolean
+        importance:
+          $ref: '#/components/schemas/EventImportance'
+        sensitivity:
+          $ref: '#/components/schemas/EventSensitivity'
+        show_as:
+          $ref: '#/components/schemas/EventShowAs'
+        location:
+          $ref: '#/components/schemas/EventLocationInput'
+        locations:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/EventLocationInput'
+        attendees:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/EventAttendeeInput'
+        is_online_meeting:
+          type: boolean
+        online_meeting_provider:
+          $ref: '#/components/schemas/EventOnlineMeetingProvider'
+        online_meeting:
+          $ref: '#/components/schemas/EventOnlineMeetingInfo'
+        recurrence:
+          $ref: '#/components/schemas/EventRecurrence'
+        response_status:
+          $ref: '#/components/schemas/EventResponseStatus'
+        organizer:
+          $ref: '#/components/schemas/EventOrganizer'
+        is_organizer:
+          type: boolean
+        publication:
+          $ref: '#/components/schemas/EventPublicationStatus'
+        publication_diagnostics:
+          description: Diagnostico operacional local de publicacao/sync Graph para suporte e auditoria, sem chamada Graph em leitura.
+          $ref: '#/components/schemas/EventPublicationDiagnostics'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+    CanonicalCalendarEventEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/CanonicalCalendarEvent'
+    CalendarEventCollectionEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/CanonicalCalendarEvent'
+    EventTelemetryEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/EventTelemetry'
+    EventTelemetry:
+      type: object
+      required:
+        - event
+        - publication
+        - publication_diagnostics
+        - event_link
+        - sync_jobs
+        - integration_errors
+        - audit_logs
+        - timeline
+        - summary
+      properties:
+        event:
+          $ref: '#/components/schemas/EventTelemetryBaseEvent'
+        publication:
+          $ref: '#/components/schemas/EventPublicationStatus'
+        publication_diagnostics:
+          $ref: '#/components/schemas/EventPublicationDiagnostics'
+        event_link:
+          $ref: '#/components/schemas/EventTelemetryEventLink'
+        sync_jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventTelemetrySyncJob'
+        integration_errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventTelemetryIntegrationError'
+        audit_logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventTelemetryAuditLog'
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventTelemetryTimelineItem'
+        summary:
+          $ref: '#/components/schemas/EventTelemetrySummary'
+    EventTelemetryBaseEvent:
+      type: object
+      required: [id, source_system, event_type, status, title, starts_at, ends_at, timezone]
+      properties:
+        id:
+          type: string
+          format: uuid
+        source_system:
+          type: string
+          enum: [calendar_global]
+        event_type:
+          $ref: '#/components/schemas/EventType'
+        status:
+          $ref: '#/components/schemas/CalendarEventStatus'
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+        calendar_account_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+    EventTelemetryEventLink:
+      type: object
+      nullable: true
+      properties:
+        provider:
+          type: string
+          example: microsoft_graph
+        provider_event_id:
+          type: string
+          nullable: true
+        link_status:
+          type: string
+          nullable: true
+          enum: [linked, updated, deleted, pending, processing, failed, retrying, null]
+        last_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+    EventTelemetrySyncJob:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_type:
+          type: string
+          example: graph_calendar_global_delete
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        queue:
+          type: string
+          nullable: true
+        attempts:
+          type: integer
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+          description: Mensagem sanitizada.
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Mapeado de `sync_jobs.finished_at` quando existir.
+        payload:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Payload resumido ou completo, sempre sanitizado.
+    EventTelemetryIntegrationError:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        operation:
+          type: string
+        error_code:
+          type: string
+        error_message:
+          type: string
+          description: Mensagem sanitizada.
+        retryable:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        context:
+          type: object
+          nullable: true
+          additionalProperties: true
+    EventTelemetryAuditLog:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        operation:
+          type: string
+        actor:
+          type: string
+          nullable: true
+        source_system:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        metadata:
+          type: object
+          nullable: true
+          additionalProperties: true
+    EventTelemetryTimelineItem:
+      type: object
+      required: [timestamp, type, severity, title, description, reference_id, metadata]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        type:
+          type: string
+          enum:
+            - event_created
+            - event_updated
+            - event_deleted
+            - graph_job_created
+            - graph_job_processing
+            - graph_job_completed
+            - graph_job_failed
+            - graph_link_created
+            - graph_link_updated
+            - graph_link_deleted
+            - integration_error
+            - audit_log
+        severity:
+          type: string
+          enum: [info, warning, error]
+        title:
+          type: string
+        description:
+          type: string
+        reference_id:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+    EventTelemetrySummary:
+      type: object
+      required:
+        - current_state
+        - has_active_graph_link
+        - has_pending_operation
+        - has_failed_operation
+        - recommended_action
+      properties:
+        current_state:
+          type: string
+          nullable: true
+        has_active_graph_link:
+          type: boolean
+        has_pending_operation:
+          type: boolean
+        has_failed_operation:
+          type: boolean
+        last_success_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_failure_at:
+          type: string
+          format: date-time
+          nullable: true
+        recommended_action:
+          type: string
+          enum:
+            - none
+            - wait_for_worker
+            - reprocess_failed_job
+            - repair_missing_graph_link
+            - check_publication_error
+            - run_range_sync
+            - event_already_deleted
+    CalendarView:
+      type: object
+      required: [starts_at, ends_at, items]
+      properties:
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CanonicalCalendarEvent'
+    CalendarViewEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/CalendarView'
+    SyncOperationAccepted:
+      type: object
+      required: [sync_job_id, operation, status]
+      properties:
+        sync_job_id:
+          type: string
+          format: uuid
+        operation:
+          type: string
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+    SyncOperationAcceptedEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/SyncOperationAccepted'
+    SyncRangeRequest:
+      type: object
+      required: [starts_at, ends_at]
+      properties:
+        starts_at:
+          type: string
+          format: date-time
+          description: Inicio inclusivo do intervalo a sincronizar no calendarView do Graph.
+        ends_at:
+          type: string
+          format: date-time
+          description: Fim do intervalo a sincronizar. Deve ser posterior a `starts_at`.
+    SyncRangeOperationAccepted:
+      allOf:
+        - $ref: '#/components/schemas/SyncOperationAccepted'
+        - type: object
+          required: [starts_at, ends_at]
+          properties:
+            starts_at:
+              type: string
+              format: date-time
+            ends_at:
+              type: string
+              format: date-time
+    SyncRangeOperationAcceptedEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/SyncRangeOperationAccepted'
+    SyncAccountRecoveryRequest:
+      type: object
+      properties:
+        clear_rate_limit:
+          type: boolean
+          default: true
+          description: Limpa buckets recentes do rate limit interno Microsoft Graph para a conta.
+        fail_active_jobs:
+          type: boolean
+          default: true
+          description: Marca jobs ativos de full/incremental/range sync como failed quando estiverem travados.
+        force:
+          type: boolean
+          default: false
+          description: Quando true, encerra jobs ativos de full/incremental/range sync mesmo que sejam recentes.
+        min_age_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 300
+          description: Idade minima para um job ativo ser tratado como travado quando force=false.
+    SyncAccountRecovery:
+      type: object
+      required:
+        - calendar_account_id
+        - owner_email
+        - operation
+        - force
+        - min_age_seconds
+        - rate_limit_buckets_cleared
+        - rate_limit_identifiers_cleared
+        - active_sync_jobs_marked_failed
+        - failed_sync_job_ids
+        - active_sync_jobs_remaining
+        - active_sync_job_ids
+      properties:
+        calendar_account_id:
+          type: string
+          format: uuid
+        owner_email:
+          type: string
+          format: email
+        operation:
+          type: string
+          enum: [sync_account_recovery]
+        force:
+          type: boolean
+        min_age_seconds:
+          type: integer
+        rate_limit_buckets_cleared:
+          type: integer
+          minimum: 0
+        rate_limit_identifiers_cleared:
+          type: array
+          items:
+            type: string
+        active_sync_jobs_marked_failed:
+          type: integer
+          minimum: 0
+        failed_sync_job_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        active_sync_jobs_remaining:
+          type: integer
+          minimum: 0
+        active_sync_job_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    SyncAccountRecoveryEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/SyncAccountRecovery'
+    ArchivedCalendarAccount:
+      type: object
+      required: [calendar_account_id, owner_email, sync_enabled, status, operation, archived_at]
+      properties:
+        calendar_account_id:
+          type: string
+          format: uuid
+        owner_email:
+          type: string
+          format: email
+        sync_enabled:
+          type: boolean
+          enum: [false]
+        status:
+          type: string
+          enum: [archived]
+        operation:
+          type: string
+          enum: [archive_calendar_account]
+        archived_at:
+          type: string
+          format: date-time
+    ArchivedCalendarAccountEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/ArchivedCalendarAccount'
+    SyncJobSummary:
+      type: object
+      nullable: true
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_type:
+          type: string
+        source_system:
+          type: string
+          nullable: true
+        status:
+          type: string
+        provider:
+          type: string
+          nullable: true
+        calendar_account_id:
+          type: string
+          format: uuid
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        checkpoint_token:
+          type: string
+          nullable: true
+        processed_count:
+          type: integer
+        failed_count:
+          type: integer
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    SyncAccountStatus:
+      type: object
+      properties:
+        calendar_account_id:
+          type: string
+          format: uuid
+        owner_email:
+          type: string
+          format: email
+        team_code:
+          type: string
+          nullable: true
+        team_name:
+          type: string
+          nullable: true
+        sector_code:
+          type: string
+          nullable: true
+        sector_name:
+          type: string
+          nullable: true
+        leader_email:
+          type: string
+          format: email
+          nullable: true
+        organization_resolution_status:
+          $ref: '#/components/schemas/OrganizationResolutionStatus'
+        organization_resolution_source:
+          type: string
+          nullable: true
+        last_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        checkpoint_token:
+          type: string
+          nullable: true
+        last_job_status:
+          type: string
+          nullable: true
+        last_job_error_code:
+          type: string
+          nullable: true
+        last_job_error_message:
+          type: string
+          nullable: true
+    ReprocessableSyncJob:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_type:
+          type: string
+        calendar_account_id:
+          type: string
+          format: uuid
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    SyncStatus:
+      type: object
+      required: [pending_jobs, failed_jobs, account_statuses, reprocessable_jobs]
+      properties:
+        pending_jobs:
+          type: integer
+        failed_jobs:
+          type: integer
+        last_job:
+          $ref: '#/components/schemas/SyncJobSummary'
+        account_statuses:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncAccountStatus'
+        reprocessable_jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReprocessableSyncJob'
+    SyncStatusEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/SyncStatus'
+    HealthLiveResponse:
+      type: object
+      required: [success, status, service]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+    HealthReadyResponse:
+      type: object
+      required: [success, status, service, checks]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        status:
+          type: string
+          enum: [ready]
+        service:
+          type: string
+        checks:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              status:
+                type: string
+              message:
+                type: string
+                nullable: true
+    ApiErrorResponse:
+      type: object
+      required: [success, message, error_code, request_id, details]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
+        error_code:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+          nullable: true
+        details:
+          oneOf:
+            - type: array
+              items:
+                type: object
+                additionalProperties: true
+            - type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string

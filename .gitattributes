@@ -1,0 +1,27 @@
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.php text diff=php
+*.md text diff=markdown
+*.yaml text
+*.yml text
+*.json text
+*.ts text
+*.tsx text
+*.js text
+*.jsx text
+*.css text
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.p12 binary
+*.pfx binary

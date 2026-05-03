@@ -1,0 +1,55 @@
+<?php
+
+namespace App\Application\Services;
+
+use App\Application\Contracts\AuditLogRepositoryInterface;
+use App\Domain\Shared\Entities\AuditLog;
+use App\Infrastructure\Security\SensitiveDataSanitizer;
+use App\Support\Context\RequestContextStore;
+use Illuminate\Support\Str;
+
+class AuditTrailService
+{
+    public function __construct(
+        private readonly AuditLogRepositoryInterface $auditLogRepository,
+        private readonly RequestContextStore $requestContextStore,
+        private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
+    ) {
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $metadata
+     */
+    public function record(
+        string $sourceSystem,
+        string $operationType,
+        string $entityType,
+        ?string $entityId,
+        string $status,
+        ?string $provider = null,
+        ?int $durationMs = null,
+        ?string $errorCode = null,
+        ?string $errorMessage = null,
+        ?array $metadata = null,
+    ): void {
+        $context = $this->requestContextStore->context();
+
+        $this->auditLogRepository->create(new AuditLog(
+            id: (string) Str::uuid(),
+            requestId: $context->requestId,
+            correlationId: $context->correlationId,
+            sourceSystem: $sourceSystem,
+            operationType: $operationType,
+            entityType: $entityType,
+            entityId: $entityId,
+            provider: $provider,
+            status: $status,
+            durationMs: $durationMs,
+            errorCode: $errorCode,
+            errorMessage: $this->sensitiveDataSanitizer->sanitizeMessage($errorMessage),
+            metadata: $this->sensitiveDataSanitizer->maskArray($metadata),
+            createdAt: now()->toImmutable(),
+        ));
+    }
+}
+
