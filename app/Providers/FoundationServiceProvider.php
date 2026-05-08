@@ -41,6 +41,7 @@ use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphGroupMemberClient;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphUserGroupClient;
 use App\Infrastructure\Security\EntraJwtConsumerResolver;
 use App\Infrastructure\Security\MicrosoftEntraJwtValidator;
+use App\Infrastructure\Security\AdminEntraJwtValidator;
 use App\Application\Services\ConsumerConfigNormalizer;
 use App\Application\Services\ConsumerRegistry;
 use App\Support\Context\RequestContextFactory;
@@ -59,6 +60,14 @@ class FoundationServiceProvider extends ServiceProvider
                 tenantId: (string) config('internal_auth.entra.tenant_id', ''),
                 expectedAudience: (string) config('internal_auth.entra.expected_audience', ''),
                 jwksCacheSeconds: max(60, (int) config('internal_auth.entra.jwks_cache_seconds', 3600)),
+            );
+        });
+
+        $this->app->singleton(AdminEntraJwtValidator::class, function (): AdminEntraJwtValidator {
+            return new AdminEntraJwtValidator(
+                tenantId: (string) config('admin.entra.tenant_id', ''),
+                expectedAudience: (string) config('admin.entra.expected_audience', ''),
+                jwksCacheSeconds: max(60, (int) config('admin.entra.jwks_cache_seconds', 3600)),
             );
         });
 

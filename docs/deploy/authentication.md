@@ -18,6 +18,48 @@ Fluxo oficial:
 6. O consumidor interno e resolvido por `entra_app_id`, primeiro em banco e depois no bootstrap config se ainda nao houver registro persistido.
 7. A API aplica scopes e autorizacao por recurso com `ConsumerAuthorizationService`.
 
+## Autenticacao administrativa humana
+
+O painel administrativo usa um fluxo separado do server-to-server. Nao reutilize `client_credentials` no navegador.
+
+Fluxo:
+
+1. O usuario humano clica em "Entrar com Microsoft" no frontend admin.
+2. A SPA usa MSAL contra o App Registration administrativo.
+3. O frontend envia o access token interativo para `POST /api/admin/auth/entra-login`.
+4. O backend valida assinatura JWKS, `iss`, `aud`, `tid`, `exp`, `nbf` e claims `oid`, `tid`, `preferred_username`/`email` e `name`.
+5. O backend localiza o usuario em `admin_users`, verifica `status=active`, carrega roles/permissoes persistidas e cria uma sessao em `admin_sessions`.
+6. O frontend passa a usar somente o token opaco da sessao admin em `Authorization: Bearer <admin_session_token>`.
+
+O token Entra bruto nao e salvo. O banco guarda apenas `token_hash` SHA-256, validade, revogacao, IP e user agent.
+
+Enquanto o SSO real nao estiver configurado, o painel tambem aceita login local por `admin_users.password_hash`. Esse fluxo usa as mesmas tabelas de sessao, roles e permissoes, sem exigir `entra_object_id`.
+
+Variaveis:
+
+```env
+ADMIN_AUTH_DRIVER=entra
+ADMIN_ENTRA_TENANT_ID=00000000-0000-0000-0000-000000000000
+ADMIN_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000000
+ADMIN_ENTRA_EXPECTED_AUDIENCE=00000000-0000-0000-0000-000000000000
+ADMIN_ENTRA_JWKS_CACHE_SECONDS=3600
+ADMIN_SESSION_TTL_MINUTES=480
+ADMIN_SESSION_REFRESH_GRACE_MINUTES=15
+ADMIN_BOOTSTRAP_ENABLED=true
+```
+
+Bootstrap inicial:
+
+```powershell
+php artisan admin:sync-roles
+php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa" --password="<senha-forte>" --role=platform_admin --active=1
+php artisan admin:list-users
+```
+
+O bootstrap por email/senha continua como primeira carga/emergencia quando `ADMIN_BOOTSTRAP_ENABLED=true`; ele tambem cria sessao persistida e revogavel. A renovacao usa `POST /api/admin/auth/refresh`: o frontend tenta renovar antes da expiracao e limpa a sessao se a renovacao falhar.
+
+Se `admin_users.must_change_password=true`, o backend permite apenas `GET /api/admin/auth/me`, `POST /api/admin/auth/change-password`, `POST /api/admin/auth/logout` e refresh. As demais rotas admin retornam `403` com codigo `PASSWORD_CHANGE_REQUIRED`. A troca de senha exige senha atual correta, senha nova forte, confirmacao, impede reutilizar a senha atual, limpa a flag e revoga outras sessoes do mesmo usuario.
+
 `X-Source-System` pode continuar sendo enviado como contexto contratual, mas nao e identidade. A identidade vem somente do JWT validado.
 
 `X-Request-Signature`, bearer token fixo, `access_tokens` e `signing_secrets` sao legados e nao fazem parte do pipeline funcional de autenticacao.

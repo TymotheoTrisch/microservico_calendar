@@ -17,6 +17,41 @@ Controles implementados:
 - auditoria persistida das negacoes relevantes;
 - sanitizacao de logs, auditoria e mensagens de erro.
 
+## Seguranca do painel administrativo
+
+O painel administrativo usa SSO Microsoft Entra ID para usuarios humanos e RBAC persistido em banco. Esse fluxo e separado da autenticacao machine-to-machine dos consumidores externos.
+
+Controles:
+
+- `POST /api/admin/auth/entra-login` valida token humano Entra via JWKS publico;
+- `admin_users` guarda identidade local, `password_hash` opcional para login local, `entra_object_id`, tenant, email, nome, status e bloqueio temporario;
+- `admin_roles`, `admin_role_permissions` e `admin_user_roles` guardam RBAC administrativo;
+- `admin_sessions` guarda apenas hash SHA-256 do token de sessao, validade, revogacao, IP e user agent;
+- `admin.auth` aceita apenas sessao persistida valida, nao expirada e nao revogada;
+- `admin.permission` aplica permissao explicita por rota;
+- `POST /api/admin/auth/refresh` renova sessao valida ou dentro da janela `ADMIN_SESSION_REFRESH_GRACE_MINUTES`;
+- `POST /api/admin/auth/change-password` conclui o lifecycle de `must_change_password`, com senha atual obrigatoria, politica minima forte, limpeza da flag, auditoria e revogacao das outras sessoes do usuario;
+- `/api/admin/security/users`, `/api/admin/security/roles` e `/api/admin/security/sessions` governam usuarios locais, roles e revogacao de sessoes;
+- o sistema bloqueia a remocao/desabilitacao do ultimo `platform_admin` ativo;
+- acoes operacionais usam permissoes dedicadas:
+  - `admin.jobs.read` para detalhe de jobs;
+  - `admin.jobs.retry` para reprocessamento de jobs falhos;
+  - `admin.sync.execute` para sync full, incremental, range e recover por conta;
+  - `admin.events.reprocess` para reprocessar ultima operacao falha de evento;
+  - `admin.events.rehydrate` para criar job de reidratacao;
+  - `admin.events.repair` para avaliar reparo de publicacao, bloqueando reparos inseguros;
+- `POST /api/admin/auth/logout` revoga a sessao no banco;
+- login, logout e permission denied geram auditoria em `audit_logs`;
+- token Entra bruto, token de sessao, client secret e Authorization header nao devem ser logados.
+
+Comandos operacionais:
+
+```powershell
+php artisan admin:sync-roles
+php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa" --password="<senha-forte>" --role=platform_admin --active=1
+php artisan admin:list-users
+```
+
 ## Cadastro de Consumidores
 
 Os consumidores sao persistidos no banco nas tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants`. O JWT identifica o App Registration chamador; os grants continuam no servidor. `INTERNAL_AUTH_CONSUMERS_JSON` e bootstrap/fallback emergencial e deve ser sincronizado via CLI.

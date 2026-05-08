@@ -13,6 +13,7 @@ servers:
     description: Servidor local, relativo. Configure o host e esquema no cliente HTTP conforme necessario.
 tags:
   - name: Health
+  - name: Admin
   - name: Events
   - name: Calendar View
   - name: Sync
@@ -78,7 +79,739 @@ paths:
                     details:
                       - dependency: redis
                         status: down
-                        message: Redis ping failed
+  /api/admin/auth/entra-login:
+    post:
+      tags: [Admin]
+      summary: Login administrativo por Microsoft Entra ID
+      description: >
+        Recebe um access token humano/interativo emitido pelo Microsoft Entra ID,
+        valida localmente o JWT e cria uma sessao administrativa persistida e revogavel.
+        Nao usa client_credentials no navegador e nao persiste o token Entra bruto.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_token]
+              properties:
+                access_token:
+                  type: string
+                  description: JWT de usuario humano emitido para o App Registration admin.
+      responses:
+        '200':
+          description: Sessao administrativa criada
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Token Entra invalido
+        '403':
+          description: Usuario administrativo nao cadastrado ou desabilitado
+  /api/admin/auth/login:
+    post:
+      tags: [Admin]
+      summary: Login bootstrap administrativo emergencial
+      description: >
+        Fluxo local/emergencial controlado por ADMIN_BOOTSTRAP_ENABLED. Quando aceito,
+        tambem cria sessao administrativa persistida e revogavel.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Sessao administrativa criada
+        '401':
+          description: Credenciais invalidas
+  /api/admin/auth/me:
+    get:
+      tags: [Admin]
+      summary: Usuario administrativo autenticado
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Usuario, roles e permissoes
+        '401':
+          description: Sessao administrativa invalida, expirada ou revogada
+  /api/admin/auth/logout:
+    post:
+      tags: [Admin]
+      summary: Revoga sessao administrativa atual
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Sessao revogada
+  /api/admin/auth/refresh:
+    post:
+      tags: [Admin]
+      summary: Renova sessao administrativa
+      description: Aceita token atual valido ou dentro da janela ADMIN_SESSION_REFRESH_GRACE_MINUTES, revoga a sessao antiga e retorna novo token opaco.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Nova sessao administrativa criada
+        '401':
+          description: Sessao ausente, revogada ou expirada fora da janela de renovacao
+  /api/admin/auth/change-password:
+    post:
+      tags: [Admin]
+      summary: Troca senha administrativa local obrigatoria
+      description: >
+        Requer sessao admin valida. Valida senha atual, aplica politica minima de senha forte,
+        impede reutilizacao da senha atual, limpa must_change_password, atualiza password_changed_at,
+        revoga outras sessoes do usuario e audita admin_password_changed.
+      security:
+        - adminSessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password, new_password_confirmation]
+              properties:
+                current_password:
+                  type: string
+                  format: password
+                new_password:
+                  type: string
+                  format: password
+                  minLength: 12
+                new_password_confirmation:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Senha alterada e usuario retornado com must_change_password=false
+        '422':
+          description: Senha atual invalida, senha fraca ou senha nova igual a atual
+        '403':
+          description: Outras rotas administrativas retornam PASSWORD_CHANGE_REQUIRED ate a troca ser concluida
+  /api/admin/security/users:
+    get:
+      tags: [Admin]
+      summary: Lista usuarios administrativos
+      description: Requer `admin.security.read`.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Lista local de usuarios admin
+        '403':
+          description: Permissao administrativa ausente
+    post:
+      tags: [Admin]
+      summary: Cria usuario administrativo local
+      description: Requer `admin.users.manage`. Nao retorna password_hash.
+      security:
+        - adminSessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name]
+              properties:
+                email:
+                  type: string
+                  format: email
+                name:
+                  type: string
+                password:
+                  type: string
+                  format: password
+                status:
+                  type: string
+                  enum: [active, disabled]
+                roles:
+                  type: array
+                  items:
+                    type: string
+                must_change_password:
+                  type: boolean
+      responses:
+        '201':
+          description: Usuario criado
+        '422':
+          description: Entrada invalida
+  /api/admin/security/users/{id}:
+    get:
+      tags: [Admin]
+      summary: Detalha usuario administrativo
+      description: Requer `admin.security.read`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Usuario administrativo
+        '404':
+          description: Usuario nao encontrado
+    patch:
+      tags: [Admin]
+      summary: Atualiza usuario administrativo
+      description: Requer `admin.users.manage`. Bloqueia remocao do ultimo platform_admin ativo.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Usuario atualizado
+        '422':
+          description: Atualizacao bloqueada ou invalida
+  /api/admin/security/users/{id}/reset-password:
+    post:
+      tags: [Admin]
+      summary: Reseta senha local do usuario administrativo
+      description: Requer `admin.users.manage`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Senha redefinida
+  /api/admin/security/users/{id}/disable:
+    post:
+      tags: [Admin]
+      summary: Desabilita usuario administrativo
+      description: Requer `admin.users.manage`. Bloqueia desabilitar o ultimo platform_admin ativo.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Usuario desabilitado
+  /api/admin/security/users/{id}/enable:
+    post:
+      tags: [Admin]
+      summary: Habilita usuario administrativo
+      description: Requer `admin.users.manage`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Usuario habilitado
+  /api/admin/security/sessions:
+    get:
+      tags: [Admin]
+      summary: Lista sessoes administrativas
+      description: Requer `admin.security.read`. Nao retorna hash nem token bruto.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Lista local de sessoes admin
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/security/sessions/{id}/revoke:
+    post:
+      tags: [Admin]
+      summary: Revoga sessao administrativa por id
+      description: Requer `admin.sessions.manage`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Sessao revogada ou ja invalida
+  /api/admin/security/roles:
+    get:
+      tags: [Admin]
+      summary: Lista roles e permissoes administrativas
+      description: Requer `admin.security.read`.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Lista local de roles admin
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/security/roles/{id}:
+    get:
+      tags: [Admin]
+      summary: Detalha role administrativa
+      description: Requer `admin.security.read`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Role administrativa
+  /api/admin/security/roles/{id}/permissions:
+    patch:
+      tags: [Admin]
+      summary: Atualiza permissoes de uma role
+      description: Requer `admin.roles.manage`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Permissoes atualizadas
+        '422':
+          description: Permissao invalida
+  /api/admin/events/{eventId}/reprocess:
+    post:
+      tags: [Admin]
+      summary: Reprocessa a ultima operacao falha de um evento
+      description: Requer `admin.events.reprocess`. Localiza o ultimo job falho relacionado ao evento e cria um novo job via pipeline existente.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Reprocessamento aceito
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Evento nao encontrado
+        '422':
+          description: Nao ha job falho reprocessavel
+  /api/admin/events/{eventId}/rehydrate:
+    post:
+      tags: [Admin]
+      summary: Cria job administrativo de reidratacao de evento
+      description: Requer `admin.events.rehydrate`. A request nao chama Graph diretamente; o worker executa a rotina quando aplicavel.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Job de reidratacao criado
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Evento nao encontrado
+  /api/admin/events/{eventId}/repair-publication:
+    post:
+      tags: [Admin]
+      summary: Avalia reparo de publicacao de evento
+      description: >
+        Requer `admin.events.repair`. Reparos que poderiam recriar ou sobrescrever estado Graph
+        sem prova segura retornam 422 com orientacao operacional; nao ha recriacao cega no Graph.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '422':
+          description: Reparo automatico bloqueado por seguranca operacional
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Evento nao encontrado
+  /api/admin/jobs/{syncJobId}:
+    get:
+      tags: [Admin]
+      summary: Detalhe operacional de job
+      description: Requer `admin.jobs.read`. Retorna payload, erros e auditoria sanitizados, entidade relacionada, timeline e acao recomendada.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: syncJobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detalhe local do job
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Job nao encontrado
+  /api/admin/reconciliation/summary:
+    get:
+      tags: [Admin]
+      summary: Resumo executivo de reconciliacao
+      description: Requer `admin.reconciliation.read`. Retorna totais, top finding codes, status do scheduler e foco recomendado.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Resumo executivo
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/reconciliation/alerts:
+    get:
+      tags: [Admin]
+      summary: Lista alertas de reconciliacao
+      description: Requer `admin.reconciliation.read`. Retorna alertas operacionais abertos, reconhecidos ou resolvidos.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, acknowledged, resolved]
+        - name: severity
+          in: query
+          schema:
+            type: string
+            enum: [info, warning, error, critical]
+        - name: alert_code
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Alertas de reconciliacao
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/reconciliation/alerts/{id}/acknowledge:
+    post:
+      tags: [Admin]
+      summary: Reconhece alerta de reconciliacao
+      description: Requer `admin.reconciliation.execute` e registra auditoria `alert_acknowledged`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Alerta reconhecido
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Alerta nao encontrado
+  /api/admin/reconciliation/findings:
+    get:
+      tags: [Admin]
+      summary: Lista findings de reconciliacao
+      description: >
+        Requer `admin.reconciliation.read`. Retorna achados persistidos de consistencia
+        operacional sem chamar Microsoft Graph/Entra em leitura.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, running_action, resolved, ignored, failed_repair, reopened]
+        - name: severity
+          in: query
+          schema:
+            type: string
+            enum: [info, warning, error, critical]
+        - name: owner_email
+          in: query
+          schema:
+            type: string
+        - name: calendar_account_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: calendar_event_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: finding_code
+          in: query
+          schema:
+            type: string
+        - name: recommended_action
+          in: query
+          schema:
+            type: string
+        - name: only_auto_repairable
+          in: query
+          schema:
+            type: boolean
+        - name: manual_review_only
+          in: query
+          schema:
+            type: boolean
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Lista paginada de findings
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/reconciliation/findings/{id}:
+    get:
+      tags: [Admin]
+      summary: Detalhe de finding de reconciliacao
+      description: Requer `admin.reconciliation.read`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detalhe do finding
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Finding nao encontrado
+  /api/admin/reconciliation/events/{eventId}/analyze:
+    post:
+      tags: [Admin]
+      summary: Analisa evento em tempo real
+      description: >
+        Requer `admin.reconciliation.read`. Analisa inconsistencias locais do evento
+        sem persistir findings e sem chamar Microsoft Graph/Entra.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Resultado da analise local
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Evento nao encontrado
+  /api/admin/reconciliation/findings/{id}/run-action:
+    post:
+      tags: [Admin]
+      summary: Executa acao segura de finding
+      description: >
+        Requer `admin.reconciliation.execute`. Executa somente acoes marcadas como
+        seguras, como reprocessar job falho, reidratar evento ou agendar sync range.
+        Reparos destrutivos e recriacao cega no Graph continuam bloqueados.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Acao segura aceita
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Finding nao encontrado
+        '422':
+          description: Acao bloqueada ou indisponivel
+  /api/admin/reconciliation/findings/{id}/ignore:
+    post:
+      tags: [Admin]
+      summary: Ignora finding de reconciliacao
+      description: Requer `admin.reconciliation.ignore` e registra auditoria.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Finding ignorado
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Finding nao encontrado
+  /api/admin/calendar-accounts/{id}/sync-full:
+    post:
+      tags: [Admin]
+      summary: Solicita sincronizacao completa de conta
+      description: Requer `admin.sync.execute`. Cria ou reutiliza job de sync full via pipeline existente.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminCalendarAccountIdPath'
+      responses:
+        '202':
+          description: Operacao aceita
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Conta nao encontrada
+  /api/admin/calendar-accounts/{id}/sync-incremental:
+    post:
+      tags: [Admin]
+      summary: Solicita sincronizacao incremental de conta
+      description: Requer `admin.sync.execute`. Cria ou reutiliza job incremental via pipeline existente.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminCalendarAccountIdPath'
+      responses:
+        '202':
+          description: Operacao aceita
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Conta nao encontrada
+  /api/admin/calendar-accounts/{id}/sync-range:
+    post:
+      tags: [Admin]
+      summary: Solicita sincronizacao por intervalo de conta
+      description: Requer `admin.sync.execute`. Valida intervalo e cria ou reutiliza job range via pipeline existente.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminCalendarAccountIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_at, ends_at]
+              properties:
+                starts_at:
+                  type: string
+                  format: date-time
+                ends_at:
+                  type: string
+                  format: date-time
+      responses:
+        '202':
+          description: Operacao aceita
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Conta nao encontrada
+        '422':
+          description: Intervalo invalido
+  /api/admin/calendar-accounts/{id}/recover:
+    post:
+      tags: [Admin]
+      summary: Executa recuperacao operacional de conta
+      description: Requer `admin.sync.execute`. Limpa rate limit local e marca jobs ativos stale como falhos conforme regra existente.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminCalendarAccountIdPath'
+      responses:
+        '202':
+          description: Recuperacao executada
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Conta nao encontrada
   /api/events:
     get:
       tags: [Events]
@@ -1287,6 +2020,12 @@ components:
       bearerFormat: JWT
       description: >
         JWT Bearer emitido pelo Microsoft Entra ID no fluxo client_credentials. Use o botao Authorize do Swagger para preencher o access_token globalmente.
+    adminSessionAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: >
+        Token opaco de sessao administrativa emitido por /api/admin/auth/entra-login ou pelo login bootstrap emergencial. O banco guarda apenas hash SHA-256 e a sessao pode expirar ou ser revogada.
   parameters:
     SourceSystemHeader:
       name: X-Source-System
@@ -1316,6 +2055,14 @@ components:
       schema:
         type: string
       description: UUID interno ou owner_email URL-encoded.
+    AdminCalendarAccountIdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: UUID interno da calendar_account.
     SourceSystemQuery:
       name: source_system
       in: query

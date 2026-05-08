@@ -57,6 +57,42 @@ docker compose exec -T app php artisan consumers:show calendar_global
 
 O JSON de bootstrap precisa conter `consumer_id`, `entra_app_id`, `source_system`, `enabled`, `scopes`, `allow_all_accounts`, `allowed_owner_emails`, `allowed_team_codes`, `allowed_sector_codes`, `allowed_event_sources` e `allowed_operations`. Depois do `--apply`, o runtime usa o banco como fonte principal.
 
+Primeira carga do painel administrativo:
+
+```powershell
+# 1. Configure ADMIN_ENTRA_* e VITE_ADMIN_ENTRA_* no .env/backend e frontend/admin/.env
+# 2. Rode migrations e sincronize roles padrao
+docker compose exec -T app php artisan migrate --force
+docker compose exec -T app php artisan admin:sync-roles
+
+# 3. Cadastre o primeiro usuario administrativo local
+docker compose exec -T app php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa" --password="<senha-forte>" --role=platform_admin --active=1
+```
+
+O painel pode operar somente com usuarios locais persistidos em `admin_users.password_hash`, sem `entra_object_id`. O login Microsoft Entra ID continua preparado para a migracao futura. O token opaco de sessao fica em `admin_sessions`, pode ser renovado por `POST /api/admin/auth/refresh` e revogado por logout ou por `/api/admin/security/sessions/{id}/revoke`.
+
+Se um usuario estiver com `must_change_password=true`, a Admin API retorna `PASSWORD_CHANGE_REQUIRED` para rotas operacionais ate que `POST /api/admin/auth/change-password` atualize a senha. A troca exige senha atual, senha forte, confirmacao, limpa a flag e revoga outras sessoes do mesmo usuario.
+
+Comandos uteis de seguranca administrativa:
+
+```powershell
+docker compose exec -T app php artisan admin:sync-roles
+docker compose exec -T app php artisan admin:list-users
+docker compose exec -T app php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa" --password="<nova-senha>" --role=platform_admin --active=1 --must-change-password
+```
+
+O painel administrativo consome somente `/api/admin/*`. Acoes operacionais disponiveis incluem detalhe e reprocessamento de jobs, sync full/incremental/range por conta, recover de conta, reprocessamento de operacao falha de evento, job de reidratacao e reconciliação operacional. Reparos de publicacao que possam recriar ou sobrescrever estado Graph sem prova segura retornam bloqueio operacional, nao executam mutacao cega.
+
+Reconciliação local de eventos:
+
+```powershell
+docker compose exec -T app php artisan calendar:reconcile-events --dry-run --limit=100
+docker compose exec -T app php artisan calendar:reconcile-events --apply --limit=100
+docker compose exec -T app php artisan calendar:reconcile-events --apply --auto-repair --severity=error
+```
+
+O comando e o painel detectam divergencias locais e só executam ações seguras: reprocessar job falho, reidratar evento ou agendar sync range. Recriação cega no Graph, delete sem link ativo e sobrescrita sem correlação segura permanecem bloqueados. O scheduler de reconciliação é controlado por `RECONCILIATION_SCHEDULER_ENABLED`, `RECONCILIATION_SCHEDULER_INTERVAL_MINUTES`, `RECONCILIATION_BATCH_SIZE` e `RECONCILIATION_AUTO_REPAIR_ENABLED`.
+
 Validacoes iniciais:
 
 ```powershell

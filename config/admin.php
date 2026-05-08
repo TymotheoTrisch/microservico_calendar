@@ -30,11 +30,21 @@ $parseList = static function (?string $value, array $default = []): array {
 return [
     'auth' => [
         'enabled' => $parseBoolean(env('ADMIN_AUTH_ENABLED', true), true),
+        'driver' => env('ADMIN_AUTH_DRIVER', 'entra'),
+        'bootstrap_enabled' => $parseBoolean(env('ADMIN_BOOTSTRAP_ENABLED', true), true),
         'bootstrap_email' => env('ADMIN_BOOTSTRAP_EMAIL'),
         'bootstrap_name' => env('ADMIN_BOOTSTRAP_NAME', 'Calendar Admin'),
         'bootstrap_password_hash' => env('ADMIN_BOOTSTRAP_PASSWORD_HASH'),
         'token_secret' => env('ADMIN_TOKEN_SECRET'),
-        'token_ttl_minutes' => (int) env('ADMIN_TOKEN_TTL_MINUTES', 480),
+        'token_ttl_minutes' => (int) env('ADMIN_TOKEN_TTL_MINUTES', env('ADMIN_SESSION_TTL_MINUTES', 480)),
+        'session_ttl_minutes' => (int) env('ADMIN_SESSION_TTL_MINUTES', env('ADMIN_TOKEN_TTL_MINUTES', 480)),
+        'session_refresh_grace_minutes' => (int) env('ADMIN_SESSION_REFRESH_GRACE_MINUTES', 15),
         'bootstrap_roles' => $parseList(env('ADMIN_BOOTSTRAP_ROLES', 'platform_admin'), ['platform_admin']),
+    ],
+    'entra' => [
+        'tenant_id' => env('ADMIN_ENTRA_TENANT_ID'),
+        'client_id' => env('ADMIN_ENTRA_CLIENT_ID'),
+        'expected_audience' => env('ADMIN_ENTRA_EXPECTED_AUDIENCE', env('ADMIN_ENTRA_CLIENT_ID')),
+        'jwks_cache_seconds' => (int) env('ADMIN_ENTRA_JWKS_CACHE_SECONDS', 3600),
     ],
 ];

@@ -127,6 +127,20 @@ return [
         'stale_job_seconds' => (int) env('SYNC_STALE_JOB_SECONDS', 300),
     ],
 
+    'reconciliation' => [
+        'scheduler_enabled' => $parseBoolean(env('RECONCILIATION_SCHEDULER_ENABLED', 'false'), false),
+        'scheduler_interval_minutes' => max(1, (int) env('RECONCILIATION_SCHEDULER_INTERVAL_MINUTES', 15)),
+        'batch_size' => max(1, min(500, (int) env('RECONCILIATION_BATCH_SIZE', 500))),
+        'auto_repair_enabled' => $parseBoolean(env('RECONCILIATION_AUTO_REPAIR_ENABLED', 'false'), false),
+        'stale_processing_minutes' => max(1, (int) env('RECONCILIATION_STALE_PROCESSING_MINUTES', 30)),
+        'auto_repair_codes' => $parseCsv(env('RECONCILIATION_AUTO_REPAIR_CODES'), ['failed_operation', 'graph_payload_limited']),
+        'manual_only_codes' => $parseCsv(env('RECONCILIATION_MANUAL_ONLY_CODES'), [
+            'missing_graph_link',
+            'event_soft_deleted_but_link_active',
+            'completed_job_without_graph_link',
+        ]),
+    ],
+
     'entra_organization' => [
         'auto_resolution_enabled' => $parseBoolean(env('ENTRA_ORG_AUTO_RESOLUTION_ENABLED', 'true'), true),
         'resolution_cache_seconds' => (int) env('ENTRA_ORG_RESOLUTION_CACHE_SECONDS', 3600),
