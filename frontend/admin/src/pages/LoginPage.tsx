@@ -1,9 +1,12 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { KeyRound } from 'lucide-react';
+import { KeyRound, ShieldCheck } from 'lucide-react';
+import { adminLoginRequest, adminMsalClient, isAdminEntraConfigured } from '../auth/msalClient';
 import { useAuth } from '../auth/useAuth';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+
+const postLoginPathKey = 'calendar_admin_post_login_path';
 
 export function LoginPage() {
   const auth = useAuth();
@@ -13,7 +16,68 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isMicrosoftSubmitting, setIsMicrosoftSubmitting] = useState(false);
+  const bootstrapEnabled = import.meta.env.VITE_ADMIN_BOOTSTRAP_ENABLED === 'true';
+  const expired = new URLSearchParams(location.search).get('expired') === '1';
   const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname ?? '/admin/dashboard';
+
+  useEffect(() => {
+    if (auth.isAuthenticated || !isAdminEntraConfigured()) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function completeMicrosoftRedirect() {
+      try {
+        await adminMsalClient.initialize();
+        const redirectResponse = await adminMsalClient.handleRedirectPromise();
+
+        if (!redirectResponse) {
+          return;
+        }
+
+        setIsMicrosoftSubmitting(true);
+        const account = redirectResponse.account ?? adminMsalClient.getAllAccounts()[0];
+
+        if (!account) {
+          throw new Error('Microsoft Entra ID nao retornou uma conta autenticada.');
+        }
+
+        adminMsalClient.setActiveAccount(account);
+        const accessToken = redirectResponse.accessToken || (await adminMsalClient.acquireTokenSilent({
+          ...adminLoginRequest(),
+          account,
+        })).accessToken;
+
+        if (!accessToken) {
+          throw new Error('Microsoft Entra ID nao retornou access token para a Admin API.');
+        }
+
+        await auth.loginWithEntra(accessToken);
+
+        if (!cancelled) {
+          const targetPath = window.sessionStorage.getItem(postLoginPathKey) ?? from;
+          window.sessionStorage.removeItem(postLoginPathKey);
+          navigate(targetPath, { replace: true });
+        }
+      } catch (caught) {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : 'Falha ao autenticar com Microsoft.');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsMicrosoftSubmitting(false);
+        }
+      }
+    }
+
+    void completeMicrosoftRedirect();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, from, navigate]);
 
   if (auth.isAuthenticated) {
     return <Navigate to="/admin/dashboard" replace />;
@@ -34,6 +98,24 @@ export function LoginPage() {
     }
   }
 
+  async function handleMicrosoftLogin() {
+    setError(null);
+    setIsMicrosoftSubmitting(true);
+
+    try {
+      if (!isAdminEntraConfigured()) {
+        throw new Error('Login Microsoft Entra ID nao esta configurado no frontend.');
+      }
+
+      await adminMsalClient.initialize();
+      window.sessionStorage.setItem(postLoginPathKey, from);
+      await adminMsalClient.loginRedirect(adminLoginRequest());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Falha ao autenticar com Microsoft.');
+      setIsMicrosoftSubmitting(false);
+    }
+  }
+
   return (
     <div className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-md items-center">
       <Card className="w-full p-6">
@@ -47,7 +129,23 @@ export function LoginPage() {
           </div>
         </div>
 
-        <form className="space-y-4" onSubmit={handleSubmit}>
+        <div className="space-y-4">
+          <Button className="w-full" type="button" onClick={handleMicrosoftLogin} disabled={isMicrosoftSubmitting}>
+            <ShieldCheck className="mr-2 h-4 w-4" aria-hidden="true" />
+            {isMicrosoftSubmitting ? 'Conectando...' : 'Entrar com Microsoft'}
+          </Button>
+
+          {error ? <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-danger">{error}</p> : null}
+          {!error && expired ? (
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Sua sessao expirou. Faca login novamente.
+            </p>
+          ) : null}
+        </div>
+
+        {bootstrapEnabled ? (
+        <form className="mt-6 space-y-4 border-t border-border pt-5" onSubmit={handleSubmit}>
+          <p className="text-sm font-medium text-slate-700">Acesso bootstrap emergencial</p>
           <label className="block">
             <span className="text-sm font-medium text-ink">Email</span>
             <input
@@ -71,12 +169,11 @@ export function LoginPage() {
             />
           </label>
 
-          {error ? <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-danger">{error}</p> : null}
-
           <Button className="w-full" type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Entrando...' : 'Entrar'}
+            {isSubmitting ? 'Entrando...' : 'Entrar com usuario local'}
           </Button>
         </form>
+        ) : null}
       </Card>
     </div>
   );

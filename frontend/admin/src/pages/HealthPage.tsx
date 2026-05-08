@@ -12,8 +12,8 @@ export function HealthPage() {
   return (
     <>
       <PageHeader
-        title="Health"
-        description="Checks iniciais da Admin API e dependencias sem expor segredos ou credenciais."
+        title="Saúde"
+        description="Verificações da Admin API e dependências sem expor segredos ou credenciais."
       />
 
       {health.isError ? (
@@ -22,8 +22,8 @@ export function HealthPage() {
         <div className="space-y-4">
           <Card className="grid gap-3 md:grid-cols-3">
             <Summary label="Ambiente" value={health.data?.environment ?? 'carregando'} />
-            <Summary label="Versao" value={health.data?.version ?? 'carregando'} />
-            <Summary label="Horario do servidor" value={health.data?.server_time ?? 'carregando'} />
+            <Summary label="Versão" value={health.data?.version ?? 'carregando'} />
+            <Summary label="Horário do servidor" value={health.data?.server_time ?? 'carregando'} />
           </Card>
 
           <div className="grid gap-3">

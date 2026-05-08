@@ -10,5 +10,9 @@ export function ProtectedRoute({ children }: PropsWithChildren) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
+  if (auth.user?.mustChangePassword && location.pathname !== '/admin/change-password') {
+    return <Navigate to="/admin/change-password" replace />;
+  }
+
   return <>{children}</>;
 }

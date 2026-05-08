@@ -3,6 +3,12 @@ export type AdminPermission =
   | 'admin.health.read'
   | 'admin.events.read'
   | 'admin.events.inspect'
+  | 'admin.events.reprocess'
+  | 'admin.events.rehydrate'
+  | 'admin.events.repair'
+  | 'admin.reconciliation.read'
+  | 'admin.reconciliation.execute'
+  | 'admin.reconciliation.ignore'
   | 'admin.graph.read'
   | 'admin.jobs.read'
   | 'admin.jobs.retry'
@@ -10,7 +16,11 @@ export type AdminPermission =
   | 'admin.sync.read'
   | 'admin.sync.execute'
   | 'admin.tokens.manage'
-  | 'admin.consumers.manage';
+  | 'admin.consumers.manage'
+  | 'admin.users.manage'
+  | 'admin.roles.manage'
+  | 'admin.sessions.manage'
+  | 'admin.security.read';
 
 export type AdminUser = {
   id: string;
@@ -18,6 +28,7 @@ export type AdminUser = {
   name: string;
   roles: string[];
   permissions: AdminPermission[];
+  mustChangePassword: boolean;
 };
 
 export type AdminLoginInput = {
@@ -36,5 +47,14 @@ export type AuthContextValue = {
   user: AdminUser | null;
   isAuthenticated: boolean;
   login: (input: AdminLoginInput) => Promise<void>;
+  loginWithEntra: (accessToken: string) => Promise<void>;
+  refresh: () => Promise<boolean>;
+  changePassword: (input: AdminChangePasswordInput) => Promise<void>;
   logout: () => Promise<void>;
+};
+
+export type AdminChangePasswordInput = {
+  current_password: string;
+  new_password: string;
+  new_password_confirmation: string;
 };

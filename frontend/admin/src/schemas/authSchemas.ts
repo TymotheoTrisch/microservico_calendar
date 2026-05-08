@@ -5,6 +5,12 @@ export const adminPermissionSchema = z.enum([
   'admin.health.read',
   'admin.events.read',
   'admin.events.inspect',
+  'admin.events.reprocess',
+  'admin.events.rehydrate',
+  'admin.events.repair',
+  'admin.reconciliation.read',
+  'admin.reconciliation.execute',
+  'admin.reconciliation.ignore',
   'admin.graph.read',
   'admin.jobs.read',
   'admin.jobs.retry',
@@ -13,15 +19,27 @@ export const adminPermissionSchema = z.enum([
   'admin.sync.execute',
   'admin.tokens.manage',
   'admin.consumers.manage',
+  'admin.users.manage',
+  'admin.roles.manage',
+  'admin.sessions.manage',
+  'admin.security.read',
 ]);
 
 export const adminUserSchema = z.object({
   id: z.string(),
-  email: z.string().email(),
+  email: z.string().min(1),
   name: z.string(),
   roles: z.array(z.string()),
   permissions: z.array(adminPermissionSchema),
-});
+  must_change_password: z.boolean().optional().default(false),
+}).transform((user) => ({
+  id: user.id,
+  email: user.email,
+  name: user.name,
+  roles: user.roles,
+  permissions: user.permissions,
+  mustChangePassword: user.must_change_password,
+}));
 
 export const loginResponseSchema = z.object({
   data: z.object({

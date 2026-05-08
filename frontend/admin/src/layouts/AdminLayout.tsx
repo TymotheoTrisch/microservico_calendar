@@ -1,23 +1,38 @@
 import {
   Activity,
   BriefcaseBusiness,
+  Building2,
   ClipboardList,
   Gauge,
   History,
   LogOut,
   Network,
+  ScanSearch,
+  ShieldCheck,
+  ShieldPlus,
+  TriangleAlert,
+  Users,
 } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { Button } from '../shared/components/ui/Button';
 
 const menu = [
-  { to: '/admin/dashboard', label: 'Dashboard', icon: Gauge },
-  { to: '/admin/health', label: 'Health', icon: Activity },
+  { to: '/admin/dashboard', label: 'Painel', icon: Gauge },
+  { to: '/admin/health', label: 'Saúde', icon: Activity },
   { to: '/admin/events', label: 'Eventos', icon: ClipboardList },
-  { to: '/admin/graph/accounts', label: 'Graph Accounts', icon: Network },
+  { to: '/admin/sync-status', label: 'Sincronização', icon: Network },
+  { to: '/admin/graph/accounts', label: 'Contas', icon: Users },
   { to: '/admin/jobs', label: 'Jobs', icon: BriefcaseBusiness },
+  { to: '/admin/reconciliation', label: 'Reconciliação', icon: ScanSearch },
+  { to: '/admin/integration-errors', label: 'Erros', icon: TriangleAlert },
   { to: '/admin/audit-logs', label: 'Auditoria', icon: History },
+  { to: '/admin/consumers', label: 'Consumers', icon: ShieldCheck },
+  { to: '/admin/organization', label: 'Organização', icon: Building2 },
+  { to: '/admin/entra', label: 'Entra', icon: ShieldCheck },
+  { to: '/admin/security/users', label: 'Usuários admin', icon: ShieldPlus },
+  { to: '/admin/security/roles', label: 'Roles', icon: ShieldCheck },
+  { to: '/admin/security/sessions', label: 'Sessões', icon: Users },
 ];
 
 export function AdminLayout() {
@@ -29,7 +44,7 @@ export function AdminLayout() {
         <div className="flex h-16 items-center border-b border-white/10 px-5">
           <div>
             <p className="text-sm font-semibold">Calendar Admin</p>
-            <p className="text-xs text-white/60">Internal Operations</p>
+            <p className="text-xs text-white/60">Operação interna</p>
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto p-3 lg:block">
@@ -62,7 +77,7 @@ export function AdminLayout() {
           </div>
           <Button variant="secondary" onClick={() => void auth.logout()}>
             <LogOut className="h-4 w-4" aria-hidden="true" />
-            Logout
+            Sair
           </Button>
         </header>
         <main className="p-5">
