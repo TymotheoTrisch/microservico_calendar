@@ -6,8 +6,10 @@ use App\Application\Admin\Actions\AdminAuthTokenService;
 use App\Application\Admin\DTOs\AdminActor;
 use App\Http\Controllers\Controller;
 use App\Support\Http\AdminApiResponse;
+use App\Infrastructure\Security\EntraJwtValidationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 final class AdminAuthController extends Controller
@@ -24,7 +26,7 @@ final class AdminAuthController extends Controller
         ]);
 
         try {
-            $session = $this->tokens->attemptLogin($validated['email'], $validated['password']);
+            $session = $this->tokens->attemptLogin($validated['email'], $validated['password'], $request);
         } catch (RuntimeException) {
             return AdminApiResponse::error(
                 request: $request,
@@ -57,9 +59,111 @@ final class AdminAuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
+        $authorization = trim((string) $request->headers->get('Authorization', ''));
+        $revoked = str_starts_with($authorization, 'Bearer ')
+            ? $this->tokens->revoke(trim(substr($authorization, 7)), $request)
+            : false;
+
         return AdminApiResponse::data($request, [
-            'revoked' => false,
-            'message' => 'Sessao local encerrada. Revogacao server-side sera adicionada quando houver storage de sessoes admin.',
+            'revoked' => $revoked,
+            'message' => $revoked ? 'Sessao administrativa revogada.' : 'Sessao administrativa ja estava invalida.',
         ]);
+    }
+
+    public function changePassword(Request $request): JsonResponse
+    {
+        $actor = $request->attributes->get('admin_actor');
+
+        if (! $actor instanceof AdminActor) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.auth_required',
+                message: 'Autenticacao administrativa e obrigatoria.',
+                status: 401,
+            );
+        }
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'new_password' => ['required', 'string', 'confirmed'],
+        ]);
+
+        try {
+            $result = $this->tokens->changePassword($actor, $validated['current_password'], $validated['new_password'], $request);
+        } catch (ValidationException $exception) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.password_change_invalid',
+                message: 'Nao foi possivel alterar a senha administrativa.',
+                status: 422,
+                details: $exception->errors(),
+            );
+        }
+
+        return AdminApiResponse::data($request, $result);
+    }
+
+    public function refresh(Request $request): JsonResponse
+    {
+        $authorization = trim((string) $request->headers->get('Authorization', ''));
+
+        if (! str_starts_with($authorization, 'Bearer ')) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.auth_required',
+                message: 'Sessao administrativa ausente.',
+                status: 401,
+            );
+        }
+
+        $session = $this->tokens->refresh(trim(substr($authorization, 7)), $request);
+
+        if ($session === null) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.session_expired',
+                message: 'Sua sessao expirou. Faca login novamente.',
+                status: 401,
+            );
+        }
+
+        return AdminApiResponse::data($request, $session);
+    }
+
+    public function entraLogin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'access_token' => ['required', 'string'],
+        ]);
+
+        try {
+            $session = $this->tokens->attemptEntraLogin($validated['access_token'], $request);
+        } catch (EntraJwtValidationException $exception) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.entra_token_invalid',
+                message: 'Token Microsoft Entra ID invalido para login administrativo.',
+                status: 401,
+                details: ['reason' => $exception->failureType],
+            );
+        } catch (RuntimeException) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.auth_not_configured',
+                message: 'A autenticacao administrativa nao esta configurada corretamente.',
+                status: 503,
+            );
+        }
+
+        if ($session === null) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'admin.user_not_authorized',
+                message: 'Usuario administrativo nao cadastrado ou desabilitado.',
+                status: 403,
+            );
+        }
+
+        return AdminApiResponse::data($request, $session);
     }
 }

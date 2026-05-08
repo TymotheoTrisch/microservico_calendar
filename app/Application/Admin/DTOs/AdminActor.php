@@ -14,6 +14,7 @@ final readonly class AdminActor
         public string $name,
         public array $roles,
         public array $permissions,
+        public bool $mustChangePassword = false,
     ) {
     }
 
@@ -23,7 +24,7 @@ final readonly class AdminActor
     }
 
     /**
-     * @return array{id: string, email: string, name: string, roles: array<int, string>, permissions: array<int, string>}
+     * @return array{id: string, email: string, name: string, roles: array<int, string>, permissions: array<int, string>, must_change_password: bool}
      */
     public function toArray(): array
     {
@@ -33,6 +34,7 @@ final readonly class AdminActor
             'name' => $this->name,
             'roles' => $this->roles,
             'permissions' => $this->permissions,
+            'must_change_password' => $this->mustChangePassword,
         ];
     }
 }

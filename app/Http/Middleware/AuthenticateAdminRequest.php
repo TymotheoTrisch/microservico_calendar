@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Application\Admin\Actions\AdminAuthTokenService;
+use App\Application\Admin\DTOs\AdminActor;
 use App\Support\Http\AdminApiResponse;
 use Closure;
 use Illuminate\Http\Request;
@@ -29,7 +30,7 @@ final class AuthenticateAdminRequest
         }
 
         try {
-            $actor = $this->tokens->actorFromToken(trim(substr($authorization, 7)));
+            $actor = $this->tokens->actorFromToken(trim(substr($authorization, 7)), $request);
         } catch (RuntimeException) {
             return AdminApiResponse::error(
                 request: $request,
@@ -50,6 +51,26 @@ final class AuthenticateAdminRequest
 
         $request->attributes->set('admin_actor', $actor);
 
+        if ($actor instanceof AdminActor && $actor->mustChangePassword && ! $this->isPasswordChangeAllowedRoute($request)) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: 'PASSWORD_CHANGE_REQUIRED',
+                message: 'Troca de senha obrigatoria antes de acessar o painel administrativo.',
+                status: 403,
+                details: ['redirect_to' => '/admin/change-password'],
+            );
+        }
+
         return $next($request);
+    }
+
+    private function isPasswordChangeAllowedRoute(Request $request): bool
+    {
+        $method = $request->method();
+        $path = trim($request->path(), '/');
+
+        return ($method === 'GET' && $path === 'api/admin/auth/me')
+            || ($method === 'POST' && $path === 'api/admin/auth/change-password')
+            || ($method === 'POST' && $path === 'api/admin/auth/logout');
     }
 }

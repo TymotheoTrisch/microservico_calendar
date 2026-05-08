@@ -219,6 +219,14 @@ class SyncAdministrationService
             throw new SyncJobNotFoundException($syncJobId);
         }
 
+        if ($targetSyncJob->status !== 'failed') {
+            throw new \InvalidArgumentException('Only failed sync jobs can be reprocessed.');
+        }
+
+        if (! $this->isReprocessableJobType($targetSyncJob->jobType)) {
+            throw new \InvalidArgumentException("Reprocess is not supported for job type {$targetSyncJob->jobType}.");
+        }
+
         $calendarAccountId = $targetSyncJob->calendarAccountId ?? ($targetSyncJob->payload['calendar_account_id'] ?? null);
 
         if ($calendarAccountId === null) {
@@ -415,5 +423,26 @@ class SyncAdministrationService
         }
 
         throw new CalendarAccountNotFoundException($calendarAccountReference);
+    }
+
+    private function isReprocessableJobType(string $jobType): bool
+    {
+        return in_array($jobType, [
+            SyncJobType::SYNC_FULL_ACCOUNT->value,
+            SyncJobType::SYNC_INCREMENTAL_ACCOUNT->value,
+            SyncJobType::SYNC_RANGE_ACCOUNT->value,
+            'graph_home_office_create',
+            'graph_home_office_update',
+            'graph_home_office_delete',
+            'graph_blackout_period_create',
+            'graph_blackout_period_update',
+            'graph_blackout_period_delete',
+            'graph_calendar_global_create',
+            'graph_calendar_global_update',
+            'graph_calendar_global_delete',
+            'graph_calendar_global_respond',
+            'graph_calendar_global_cancel',
+            'graph_calendar_global_forward',
+        ], true);
     }
 }

@@ -33,6 +33,7 @@ class EventTelemetryService
         private readonly EventPublicationDiagnosticsResolver $publicationDiagnosticsResolver,
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
         private readonly ConsumerAuthorizationService $consumerAuthorizationService,
+        private readonly CalendarEventReconciliationService $reconciliationService,
     ) {
     }
 
@@ -59,6 +60,41 @@ class EventTelemetryService
             throw new CalendarEventNotFoundException($eventId);
         }
 
+        return $this->buildTelemetry($event, $eventLink, $limit, $includePayload, $includeAudit, $includeErrors);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function telemetryForAdmin(
+        string $eventId,
+        int $limit = 20,
+        bool $includePayload = false,
+        bool $includeAudit = true,
+        bool $includeErrors = true,
+    ): array {
+        $event = $this->calendarEventRepository->findByIdIncludingDeleted($eventId);
+
+        if ($event === null) {
+            throw new CalendarEventNotFoundException($eventId);
+        }
+
+        return $this->buildTelemetry($event, $this->eventLink($eventId), $limit, $includePayload, $includeAudit, $includeErrors);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildTelemetry(
+        \App\Domain\CalendarEvent\Entities\CalendarEvent $event,
+        ?EventLinkModel $eventLink,
+        int $limit,
+        bool $includePayload,
+        bool $includeAudit,
+        bool $includeErrors,
+    ): array {
+        $limit = max(1, min(100, $limit));
+        $eventId = $event->id;
         $canonical = $this->publicationDiagnosticsResolver->attachToCanonicalEvent(
             $this->publicationResolver->attachToCanonicalEvent(
                 $this->calendarEventMapper->fromDomain($event),
@@ -95,11 +131,13 @@ class EventTelemetryService
             ->map(fn (AuditLogModel $auditLog): array => $this->mapAuditLog($auditLog, $includePayload))
             ->values()
             ->all();
+        $reconciliation = $this->reconciliationService->summarizeEvent($eventId);
 
         return [
             'event' => $eventPayload,
             'publication' => $canonical->publication,
             'publication_diagnostics' => $canonical->publicationDiagnostics,
+            'reconciliation' => $reconciliation,
             'event_link' => $eventLink !== null ? $this->mapEventLink($eventLink) : null,
             'sync_jobs' => $jobsPayload,
             'integration_errors' => $errorsPayload,

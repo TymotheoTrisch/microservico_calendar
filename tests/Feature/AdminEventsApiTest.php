@@ -1,0 +1,335 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Application\Contracts\EntraGroupMemberProviderInterface;
+use App\Application\Contracts\EntraUserGroupProviderInterface;
+use App\Application\Contracts\GraphEventProviderInterface;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class AdminEventsApiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('admin.auth.enabled', true);
+        config()->set('admin.auth.bootstrap_email', 'admin@local');
+        config()->set('admin.auth.bootstrap_name', 'Calendar Admin');
+        config()->set('admin.auth.bootstrap_password_hash', Hash::make('secret-admin-password'));
+        config()->set('admin.auth.token_secret', 'admin-test-token-secret');
+        config()->set('admin.auth.token_ttl_minutes', 60);
+        config()->set('admin.auth.bootstrap_roles', ['platform_admin']);
+    }
+
+    public function test_admin_with_events_read_lists_events(): void
+    {
+        $event = $this->createEvent(ownerEmail: 'admin.list@example.test');
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events')
+            ->assertOk()
+            ->assertJsonPath('data.items.0.id', $event)
+            ->assertJsonStructure(['data' => ['items', 'pagination'], 'meta' => ['request_id']]);
+    }
+
+    public function test_admin_without_events_read_receives_403(): void
+    {
+        config()->set('admin.auth.bootstrap_roles', ['unknown_admin_role']);
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events')
+            ->assertForbidden()
+            ->assertJsonPath('error.code', 'admin.permission_denied');
+    }
+
+    public function test_list_filters_by_owner_email(): void
+    {
+        $allowed = $this->createEvent(ownerEmail: 'owner.allowed@example.test');
+        $blocked = $this->createEvent(ownerEmail: 'owner.blocked@example.test');
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?owner_email=owner.allowed@example.test')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($allowed, $ids);
+        $this->assertNotContains($blocked, $ids);
+    }
+
+    public function test_list_filters_by_publication_state(): void
+    {
+        $linked = $this->createEvent(ownerEmail: 'linked@example.test');
+        $orphan = $this->createEvent(ownerEmail: 'orphan@example.test');
+        $this->linkEvent($linked);
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?publication_state=linked')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($linked, $ids);
+        $this->assertNotContains($orphan, $ids);
+    }
+
+    public function test_list_filters_by_operation_state(): void
+    {
+        $failed = $this->createEvent(ownerEmail: 'failed.operation@example.test');
+        $clean = $this->createEvent(ownerEmail: 'clean.operation@example.test');
+        $this->createSyncJob($failed, status: 'failed', errorCode: 'GRAPH_SECRET_ERROR', errorMessage: 'client_secret=abc failed');
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?operation_state=failed')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($failed, $ids);
+        $this->assertNotContains($clean, $ids);
+    }
+
+    public function test_list_filters_by_team_and_sector_codes(): void
+    {
+        $allowed = $this->createEvent(ownerEmail: 'team.sector.allowed@example.test', teamCode: 'team-a', sectorCode: 'sector-a');
+        $blocked = $this->createEvent(ownerEmail: 'team.sector.blocked@example.test', teamCode: 'team-b', sectorCode: 'sector-b');
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?team_code=TEAM-A&sector_code=SECTOR-A')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($allowed, $ids);
+        $this->assertNotContains($blocked, $ids);
+    }
+
+    public function test_include_deleted_false_hides_soft_deleted_and_true_returns_it(): void
+    {
+        $deleted = $this->createEvent(ownerEmail: 'deleted@example.test', deleted: true);
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?include_deleted=false')
+            ->assertOk()
+            ->assertJsonMissing(['id' => $deleted]);
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?include_deleted=true')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $deleted]);
+    }
+
+    public function test_detail_returns_soft_deleted_event_with_publication_and_diagnostics(): void
+    {
+        $event = $this->createEvent(ownerEmail: 'detail.deleted@example.test', deleted: true);
+        $this->linkEvent($event);
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events/'.$event)
+            ->assertOk()
+            ->assertJsonPath('data.event.id', $event)
+            ->assertJsonPath('data.publication.status', 'linked')
+            ->assertJsonPath('data.publication_diagnostics.state', 'linked')
+            ->assertJsonPath('data.summary.has_active_graph_link', true);
+    }
+
+    public function test_admin_telemetry_requires_events_inspect(): void
+    {
+        config()->set('admin.auth.bootstrap_roles', ['auditor']);
+        $event = $this->createEvent(ownerEmail: 'telemetry.denied@example.test');
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events/'.$event.'/telemetry')
+            ->assertForbidden()
+            ->assertJsonPath('error.code', 'admin.permission_denied');
+    }
+
+    public function test_admin_telemetry_does_not_call_graph_or_entra_and_sanitizes_payload(): void
+    {
+        $event = $this->createEvent(ownerEmail: 'telemetry.allowed@example.test');
+        $this->createSyncJob($event, status: 'failed', errorCode: 'GRAPH_FAILED', errorMessage: 'Bearer token-value failed');
+        $this->mock(GraphEventProviderInterface::class, function ($mock): void {
+            $mock->shouldNotReceive('createAllDayEvent');
+            $mock->shouldNotReceive('updateEvent');
+            $mock->shouldNotReceive('deleteEvent');
+            $mock->shouldNotReceive('getEvent');
+            $mock->shouldNotReceive('listEventsByRange');
+            $mock->shouldNotReceive('listDeltaEvents');
+        });
+        $this->mock(EntraUserGroupProviderInterface::class, function ($mock): void {
+            $mock->shouldNotReceive('groupsForUser');
+        });
+        $this->mock(EntraGroupMemberProviderInterface::class, function ($mock): void {
+            $mock->shouldNotReceive('members');
+        });
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events/'.$event.'/telemetry?include_payload=true')
+            ->assertOk()
+            ->assertJsonPath('data.sync_jobs.0.payload.authorization', '[REDACTED]');
+
+        $this->assertStringContainsString('[REDACTED]', $response->json('data.sync_jobs.0.error_message'));
+    }
+
+    public function test_pagination_and_sorting_work(): void
+    {
+        $first = $this->createEvent(ownerEmail: 'sort.first@example.test', title: 'A event', startsAt: '2026-04-08T10:00:00+00:00');
+        $second = $this->createEvent(ownerEmail: 'sort.second@example.test', title: 'B event', startsAt: '2026-04-09T10:00:00+00:00');
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?sort=title&direction=asc&page=1&per_page=1')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 2)
+            ->assertJsonPath('data.pagination.last_page', 2);
+
+        $this->assertSame($first, $response->json('data.items.0.id'));
+        $this->assertNotSame($second, $response->json('data.items.0.id'));
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function adminHeaders(): array
+    {
+        $token = $this->postJson('/api/admin/auth/login', [
+            'email' => 'admin@local',
+            'password' => 'secret-admin-password',
+        ])->json('data.token');
+
+        return [
+            'Authorization' => 'Bearer '.$token,
+            'Accept' => 'application/json',
+        ];
+    }
+
+    private function createEvent(
+        string $ownerEmail,
+        string $title = 'Admin event',
+        string $sourceSystem = 'calendar_global',
+        string $eventType = 'personal_event',
+        string $status = 'active',
+        ?string $teamCode = 'team-admin',
+        ?string $sectorCode = 'sector-admin',
+        string $startsAt = '2026-04-08T10:00:00+00:00',
+        bool $deleted = false,
+    ): string {
+        $accountId = (string) Str::uuid();
+        $eventId = (string) Str::uuid();
+        $now = now();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => $ownerEmail,
+            'provider_calendar_id' => null,
+            'owner_email' => mb_strtolower($ownerEmail),
+            'team_code' => $teamCode,
+            'team_name' => $teamCode !== null ? 'Team '.$teamCode : null,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode !== null ? 'Sector '.$sectorCode : null,
+            'leader_email' => null,
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'entra_dynamic',
+            'organization_resolved_at' => $now,
+            'sync_enabled' => true,
+            'last_synced_at' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => null,
+        ]);
+
+        DB::table('calendar_events')->insert([
+            'id' => $eventId,
+            'calendar_account_id' => $accountId,
+            'owner_email' => mb_strtolower($ownerEmail),
+            'team_code' => $teamCode,
+            'team_name' => $teamCode !== null ? 'Team '.$teamCode : null,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode !== null ? 'Sector '.$sectorCode : null,
+            'leader_email' => null,
+            'organization_resolution_status' => 'resolved',
+            'event_type' => $eventType,
+            'authority' => $sourceSystem === 'calendar_global' ? 'internal_optional_publication' : 'external_source',
+            'source_system' => $sourceSystem,
+            'title' => $title,
+            'description' => 'Description',
+            'description_format' => 'text',
+            'starts_at' => $startsAt,
+            'ends_at' => '2026-04-08T11:00:00+00:00',
+            'timezone' => 'UTC',
+            'is_all_day' => false,
+            'status' => $status,
+            'idempotency_key' => 'admin-'.(string) Str::uuid(),
+            'external_reference' => 'external-'.(string) Str::uuid(),
+            'metadata' => json_encode(['authorization' => 'Bearer raw-token'], JSON_THROW_ON_ERROR),
+            'location' => null,
+            'locations' => null,
+            'attendees' => null,
+            'response_requested' => true,
+            'allow_new_time_proposals' => true,
+            'hide_attendees' => false,
+            'importance' => 'normal',
+            'sensitivity' => 'normal',
+            'show_as' => 'busy',
+            'is_online_meeting' => false,
+            'online_meeting_provider' => 'unknown',
+            'online_meeting' => null,
+            'recurrence' => null,
+            'response_status' => null,
+            'organizer' => null,
+            'is_organizer' => false,
+            'created_at' => $now,
+            'updated_at' => $now,
+            'deleted_at' => $deleted ? $now : null,
+        ]);
+
+        return $eventId;
+    }
+
+    private function linkEvent(string $eventId): void
+    {
+        DB::table('event_links')->insert([
+            'id' => (string) Str::uuid(),
+            'calendar_event_id' => $eventId,
+            'provider' => 'microsoft_graph',
+            'provider_event_id' => 'graph-'.(string) Str::uuid(),
+            'link_status' => 'linked',
+            'last_synced_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function createSyncJob(string $eventId, string $status, string $errorCode, string $errorMessage): string
+    {
+        $jobId = (string) Str::uuid();
+
+        DB::table('sync_jobs')->insert([
+            'id' => $jobId,
+            'job_type' => 'graph_calendar_global_update',
+            'source_system' => 'calendar_global',
+            'status' => $status,
+            'provider' => 'microsoft_graph',
+            'started_at' => now(),
+            'finished_at' => now(),
+            'processed_count' => 0,
+            'failed_count' => $status === 'failed' ? 1 : 0,
+            'error_code' => $errorCode,
+            'error_message' => $errorMessage,
+            'payload' => json_encode([
+                'event_id' => $eventId,
+                'authorization' => 'Bearer raw-token',
+                'client_secret' => 'super-secret',
+            ], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $jobId;
+    }
+}
