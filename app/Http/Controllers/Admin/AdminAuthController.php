@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Application\Admin\Actions\AdminAuthTokenService;
 use App\Application\Admin\DTOs\AdminActor;
+use App\Application\Admin\Exceptions\AdminPanelAccessDeniedException;
 use App\Http\Controllers\Controller;
 use App\Support\Http\AdminApiResponse;
 use App\Infrastructure\Security\EntraJwtValidationException;
@@ -145,6 +146,13 @@ final class AdminAuthController extends Controller
                 message: 'Token Microsoft Entra ID invalido para login administrativo.',
                 status: 401,
                 details: ['reason' => $exception->failureType],
+            );
+        } catch (AdminPanelAccessDeniedException $exception) {
+            return AdminApiResponse::error(
+                request: $request,
+                code: $exception->errorCode,
+                message: $exception->getMessage(),
+                status: $exception->status,
             );
         } catch (RuntimeException) {
             return AdminApiResponse::error(

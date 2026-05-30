@@ -65,7 +65,7 @@ class AdminSsoAuthTest extends TestCase
 
         $this->postJson('/api/admin/auth/entra-login', ['access_token' => 'valid-admin-jwt'])
             ->assertForbidden()
-            ->assertJsonPath('error.code', 'admin.user_not_authorized');
+            ->assertJsonPath('error.code', 'admin.calendar_account_not_authorized');
     }
 
     public function test_entra_audience_accepts_resource_guid_when_expected_audience_uses_app_id_uri(): void

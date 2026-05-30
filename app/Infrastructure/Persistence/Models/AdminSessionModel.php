@@ -32,4 +32,9 @@ class AdminSessionModel extends Model
     {
         return $this->belongsTo(AdminUserModel::class, 'user_id');
     }
+
+    public function calendarAccount(): BelongsTo
+    {
+        return $this->belongsTo(CalendarAccountModel::class, 'calendar_account_id');
+    }
 }

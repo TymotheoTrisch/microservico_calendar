@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Application\Admin\DTOs\AdminEntraJwtClaims;
+use App\Application\Admin\Actions\AdminAuthTokenService;
+use App\Infrastructure\Security\AdminEntraJwtValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -194,7 +197,7 @@ class AdminOperationsApiTest extends TestCase
 
         $this->withHeader('Authorization', 'Bearer '.$readOnlyToken)
             ->postJson('/api/admin/calendar-accounts/'.$readOnlyAccountId.'/sync-incremental')
-            ->assertNotFound();
+            ->assertForbidden();
 
         $writeAccountId = $this->seedAccount(ownerEmail: 'write.own@example.test');
         $writeToken = $this->tokenForScopedUser('write.own@example.test', 'own_read_write');
@@ -205,7 +208,7 @@ class AdminOperationsApiTest extends TestCase
             ->assertJsonPath('data.operation', 'sync_incremental');
     }
 
-    public function test_calendar_access_profiles_are_stored_on_admin_users_and_resolve_governance(): void
+    public function test_calendar_access_profiles_are_stored_on_calendar_accounts_and_resolve_governance(): void
     {
         Bus::fake();
 
@@ -229,7 +232,7 @@ class AdminOperationsApiTest extends TestCase
         $firstAccount = $response->json('data.items.0');
         $this->assertArrayNotHasKey('admin_access_profile_id', $firstAccount);
         $this->assertArrayNotHasKey('legacy_admin_access_profile_id', $firstAccount);
-        $this->assertArrayNotHasKey('calendar_access_profile', $firstAccount);
+        $this->assertArrayHasKey('calendar_access_profile', $firstAccount);
 
         $ids = array_column($response->json('data.items'), 'id');
         $this->assertContains($ownAccountId, $ids);
@@ -238,7 +241,7 @@ class AdminOperationsApiTest extends TestCase
         $this->assertNotContains($outsideAccountId, $ids);
 
         $teamItem = collect($response->json('data.items'))->firstWhere('id', $teamAccountId);
-        $reader = collect($teamItem['admin_governance']['readers'])->firstWhere('admin_email', 'team.reader@example.test');
+        $reader = collect($teamItem['admin_governance']['readers'])->firstWhere('owner_email', 'team.reader@example.test');
         $this->assertNotNull($reader);
         $this->assertContains('team', $reader['read_sources']);
         $this->assertFalse((bool) collect($teamItem['admin_governance']['writers'])->firstWhere('admin_email', 'team.reader@example.test'));
@@ -246,7 +249,8 @@ class AdminOperationsApiTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$readToken)
             ->getJson('/api/admin/calendar-accounts?owner_email=team.reader@example.test')
             ->assertOk()
-            ->assertJsonPath('data.items.0.admin_governance.current_admin.can_write', true);
+            ->assertJsonPath('data.items.0.admin_governance.current_admin.can_write', true)
+            ->assertJsonPath('data.items.0.current_operator_access.source', 'own');
 
         $this->withHeader('Authorization', 'Bearer '.$readToken)
             ->getJson('/api/admin/calendar-accounts?owner_email=outside.scope@example.test')
@@ -292,10 +296,20 @@ class AdminOperationsApiTest extends TestCase
         );
 
         $this->assertContains($outsideAccountId, $platformIds);
+        $platformAccount = $this->withHeader('Authorization', 'Bearer '.$platformToken)
+            ->getJson('/api/admin/calendar-accounts?owner_email=outside.scope@example.test')
+            ->assertOk()
+            ->json('data.items.0');
+        $this->assertSame('platform_admin', $platformAccount['current_operator_access']['source']);
+
         $this->withHeader('Authorization', 'Bearer '.$platformToken)
             ->getJson('/api/admin/security/calendar-access-profiles')
             ->assertOk()
-            ->assertJsonFragment(['code' => 'calendar_global_admin']);
+            ->assertJsonFragment([
+                'code' => 'calendar_global_access',
+                'name' => 'Todos os calendarios: leitura e operacao',
+            ])
+            ->assertJsonMissing(['code' => 'platform_admin_all']);
     }
 
     public function test_operational_logs_jobs_and_reprocess_are_available_to_admin_orchestrator(): void
@@ -570,22 +584,35 @@ class AdminOperationsApiTest extends TestCase
     private function tokenForScopedUser(string $email, string $profile): string
     {
         $accountId = DB::table('calendar_accounts')->where('owner_email', $email)->value('id');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', $profile)->value('id');
 
-        $this->withHeader('Authorization', 'Bearer '.$this->adminToken())
-            ->postJson('/api/admin/security/users', [
-                'email' => $email,
-                'name' => $email,
-                'password' => 'ScopedPassword#123',
-                'roles' => ['sync_operator'],
-                'status' => 'active',
-                'calendar_account_id' => $accountId,
-                'calendar_access_profile' => $profile,
-            ])
-            ->assertCreated();
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => $profileId,
+            'updated_at' => now(),
+        ]);
 
-        return (string) $this->postJson('/api/admin/auth/login', [
-            'email' => $email,
-            'password' => 'ScopedPassword#123',
+        $this->app->instance(AdminEntraJwtValidator::class, new class extends AdminEntraJwtValidator {
+            public function __construct()
+            {
+            }
+
+            public function validate(string $jwt): AdminEntraJwtClaims
+            {
+                return new AdminEntraJwtClaims(
+                    'oid-'.str_replace(['@', '.'], '-', $jwt),
+                    'tenant-id',
+                    $jwt,
+                    $jwt,
+                    ['aud' => 'api://admin-api'],
+                );
+            }
+        });
+        $this->app->forgetInstance(AdminAuthTokenService::class);
+
+        return (string) $this->postJson('/api/admin/auth/entra-login', [
+            'access_token' => $email,
         ])->json('data.token');
     }
 }

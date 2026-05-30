@@ -16,6 +16,8 @@ final readonly class AdminActor
         public array $permissions,
         public bool $mustChangePassword = false,
         public ?string $calendarAccountId = null,
+        public string $authMode = 'local_bootstrap',
+        public ?string $accessProfile = null,
     ) {
     }
 
@@ -37,6 +39,8 @@ final readonly class AdminActor
             'permissions' => $this->permissions,
             'must_change_password' => $this->mustChangePassword,
             'calendar_account_id' => $this->calendarAccountId,
+            'auth_mode' => $this->authMode,
+            'access_profile' => $this->accessProfile,
         ];
     }
 }

@@ -6,6 +6,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use App\Application\Admin\Actions\AdminAuthTokenService;
 use App\Infrastructure\Persistence\Models\AdminUserModel;
 use App\Application\Admin\DTOs\AdminEntraJwtClaims;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
@@ -122,16 +123,13 @@ class AdminApiTest extends TestCase
                 'password' => '',
                 'roles' => ['operations_viewer'],
                 'status' => 'active',
-                'calendar_account_id' => '',
-                'calendar_access_profile' => '',
             ])
             ->assertCreated()
             ->assertJsonPath('data.email', 'entra.only@local')
             ->assertJsonPath('data.name', 'entra.only@local')
             ->assertJsonPath('data.has_local_password', false)
-            ->assertJsonPath('data.calendar_account_id', null)
-            ->assertJsonPath('data.calendar_access_profile.code', null)
-            ->assertJsonPath('data.calendar_access_profile.name', 'Sem perfil de calendario');
+            ->assertJsonMissingPath('data.calendar_account_id')
+            ->assertJsonMissingPath('data.calendar_access_profile');
     }
 
     public function test_disabled_local_user_cannot_login(): void
@@ -221,7 +219,7 @@ class AdminApiTest extends TestCase
             ->assertJsonPath('data.permissions.0', 'admin.dashboard.read');
     }
 
-    public function test_user_manager_cannot_change_roles_or_calendar_scope_without_specific_permissions(): void
+    public function test_user_manager_cannot_change_roles_and_security_users_ignore_calendar_governance_payload(): void
     {
         $adminToken = $this->adminToken();
         $this->createRole('user_manager_only', ['admin.security.read', 'admin.users.manage']);
@@ -265,8 +263,8 @@ class AdminApiTest extends TestCase
 
         $this->withHeader('Authorization', 'Bearer '.$managerToken)
             ->patchJson("/api/admin/security/users/{$targetId}", ['calendar_access_profile' => 'own_read_only'])
-            ->assertForbidden()
-            ->assertJsonPath('error.code', 'admin.permission_denied');
+            ->assertOk()
+            ->assertJsonMissingPath('data.calendar_access_profile');
 
         $this->assertDatabaseHas('admin_users', [
             'id' => $managerId,
@@ -274,51 +272,174 @@ class AdminApiTest extends TestCase
         ]);
     }
 
-    public function test_calendar_account_screen_endpoint_updates_real_user_calendar_access(): void
+    public function test_calendar_account_panel_access_updates_only_selected_account(): void
     {
         $adminToken = $this->adminToken();
-        $accountId = $this->createCalendarAccount('scoped.account@local');
-
-        $userId = $this->withHeader('Authorization', 'Bearer '.$adminToken)
-            ->postJson('/api/admin/security/users', [
-                'email' => 'scoped-user@local',
-                'name' => 'Scoped User',
-                'password' => 'scoped-password-123',
-                'roles' => ['operations_viewer'],
-                'status' => 'active',
-            ])
-            ->assertCreated()
-            ->json('data.id');
-
-        $this->withHeader('Authorization', 'Bearer '.$adminToken)
-            ->patchJson("/api/admin/calendar-accounts/{$accountId}/admin-users/{$userId}/calendar-access", [
-                'calendar_access_profile' => 'own_read_write',
-                'link_calendar_account' => true,
-            ])
-            ->assertOk()
-            ->assertJsonPath('data.user.calendar_account_id', $accountId)
-            ->assertJsonPath('data.user.calendar_access_profile.code', 'own_read_write');
+        $accountA = $this->createCalendarAccount('scoped.account.a@local');
+        $accountB = $this->createCalendarAccount('scoped.account.b@local');
 
         $profileId = DB::table('admin_calendar_access_profiles')->where('code', 'own_read_write')->value('id');
-        $this->assertDatabaseHas('admin_users', [
-            'id' => $userId,
-            'calendar_account_id' => $accountId,
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountA}/panel-access", [
+                'panel_access_enabled' => true,
+                'panel_access_status' => 'active',
+                'calendar_access_profile' => 'own_read_write',
+                'panel_access_notes' => 'Teste por conta',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.message', 'Apenas esta conta foi atualizada.')
+            ->assertJsonPath('data.account.id', $accountA)
+            ->assertJsonPath('data.account.calendar_access_profile.code', 'own_read_write');
+
+        $this->assertDatabaseHas('calendar_accounts', [
+            'id' => $accountA,
+            'panel_access_enabled' => true,
+            'calendar_access_profile_id' => $profileId,
         ]);
-        $this->assertDatabaseHas('admin_user_calendar_access', [
-            'user_id' => $userId,
-            'profile_id' => $profileId,
+        $this->assertDatabaseHas('calendar_accounts', [
+            'id' => $accountB,
+            'panel_access_enabled' => false,
+            'calendar_access_profile_id' => null,
         ]);
 
-        $scopedToken = (string) $this->postJson('/api/admin/auth/login', [
-            'email' => 'scoped-user@local',
-            'password' => 'scoped-password-123',
-        ])->json('data.token');
-
-        $this->withHeader('Authorization', 'Bearer '.$scopedToken)
+        $items = $this->withHeader('Authorization', 'Bearer '.$adminToken)
             ->getJson('/api/admin/calendar-accounts')
             ->assertOk()
-            ->assertJsonPath('data.items.0.id', $accountId)
-            ->assertJsonPath('data.items.0.admin_governance.current_admin.can_write', true);
+            ->json('data.items');
+
+        $updated = collect($items)->firstWhere('id', $accountA);
+        $unchanged = collect($items)->firstWhere('id', $accountB);
+        $this->assertSame('own_read_write', $updated['calendar_access_profile']['code']);
+        $this->assertNull($unchanged['calendar_access_profile']['code']);
+    }
+
+    public function test_calendar_account_panel_access_rejects_technical_roles_as_calendar_profile(): void
+    {
+        $adminToken = $this->adminToken();
+        $accountId = $this->createCalendarAccount('reject.role.profile@local');
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountId}/panel-access", [
+                'panel_access_enabled' => true,
+                'panel_access_status' => 'active',
+                'calendar_access_profile' => 'platform_admin',
+            ])
+            ->assertUnprocessable();
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountId}/panel-access", [
+                'panel_access_enabled' => true,
+                'panel_access_status' => 'active',
+                'calendar_access_profile' => 'platform_admin_all',
+            ])
+            ->assertUnprocessable();
+    }
+
+    public function test_calendar_account_panel_access_accepts_calendar_profile_and_keeps_profile_when_only_login_changes(): void
+    {
+        $adminToken = $this->adminToken();
+        $accountId = $this->createCalendarAccount('login.only.change@local');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_access')->value('id');
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountId}/panel-access", [
+                'panel_access_enabled' => true,
+                'panel_access_status' => 'active',
+                'calendar_access_profile' => 'calendar_global_access',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.account.calendar_access_profile.code', 'calendar_global_access');
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountId}/panel-access", [
+                'panel_access_enabled' => false,
+                'panel_access_status' => 'disabled',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.account.calendar_access_profile.code', 'calendar_global_access');
+
+        $this->assertDatabaseHas('calendar_accounts', [
+            'id' => $accountId,
+            'panel_access_enabled' => false,
+            'calendar_access_profile_id' => $profileId,
+        ]);
+    }
+
+    public function test_calendar_access_profiles_endpoint_excludes_platform_admin_and_labels_global_calendar_profile(): void
+    {
+        $profiles = $this->withHeader('Authorization', 'Bearer '.$this->adminToken())
+            ->getJson('/api/admin/security/calendar-access-profiles')
+            ->assertOk()
+            ->assertJsonFragment([
+                'code' => 'calendar_global_access',
+                'name' => 'Todos os calendarios: leitura e operacao',
+            ])
+            ->json('data.items');
+
+        $this->assertFalse(collect($profiles)->contains('code', 'platform_admin'));
+        $this->assertFalse(collect($profiles)->contains('code', 'platform_admin_all'));
+    }
+
+    public function test_calendar_profile_change_does_not_change_local_bootstrap_role(): void
+    {
+        $adminToken = $this->adminToken();
+        $accountId = $this->createCalendarAccount('profile.no.role.change@local');
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountId}/panel-access", [
+                'panel_access_enabled' => true,
+                'panel_access_status' => 'active',
+                'calendar_access_profile' => 'own_read_only',
+            ])
+            ->assertOk();
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->getJson('/api/admin/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.user.roles.0', 'platform_admin');
+    }
+
+    public function test_calendar_account_panel_access_change_revokes_active_account_sessions(): void
+    {
+        $adminToken = $this->adminToken();
+        $accountId = $this->createCalendarAccount('session.account@example.test');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', 'own_read_write')->value('id');
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => $profileId,
+        ]);
+
+        $this->fakeEntraToken('session.account@example.test', 'session-account-oid');
+        $token = $this->postJson('/api/admin/auth/entra-login', ['access_token' => 'valid-admin-token'])
+            ->assertOk()
+            ->json('data.token');
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/admin/dashboard')
+            ->assertOk();
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->patchJson("/api/admin/calendar-accounts/{$accountId}/panel-access", [
+                'panel_access_enabled' => false,
+                'panel_access_status' => 'disabled',
+                'calendar_access_profile' => 'own_read_only',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.revoked_sessions', 1);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/admin/dashboard')
+            ->assertUnauthorized();
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/admin/auth/refresh')
+            ->assertUnauthorized();
+
+        $this->withHeader('Authorization', 'Bearer '.$adminToken)
+            ->getJson('/api/admin/calendar-accounts')
+            ->assertOk();
     }
 
     public function test_admin_can_inspect_local_session_token_without_exposing_token(): void
@@ -373,6 +494,9 @@ class AdminApiTest extends TestCase
             'provider_account_id' => 'outlook-user-provider-id',
             'provider_calendar_id' => 'primary',
             'sync_enabled' => true,
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'own_read_only')->value('id'),
         ]);
 
         $this->app->instance(AdminEntraJwtValidator::class, new class extends AdminEntraJwtValidator {
@@ -397,20 +521,19 @@ class AdminApiTest extends TestCase
         ])
             ->assertOk()
             ->assertJsonPath('data.user.email', 'outlook.user@example.com')
-            ->assertJsonPath('data.user.roles.0', 'operations_viewer')
+            ->assertJsonPath('data.user.roles.0', 'calendar_account')
             ->assertJsonPath('data.user.calendar_account_id', (string) $account->id);
 
-        $this->assertDatabaseHas('admin_users', [
+        $this->assertDatabaseMissing('admin_users', [
             'email' => 'outlook.user@example.com',
-            'entra_object_id' => 'entra-object-id',
-            'status' => 'active',
-            'calendar_account_id' => (string) $account->id,
         ]);
-        $this->assertDatabaseHas('admin_user_calendar_access', [
-            'user_id' => AdminUserModel::query()->where('email', 'outlook.user@example.com')->value('id'),
+        $this->assertDatabaseHas('calendar_accounts', [
+            'id' => (string) $account->id,
+            'entra_object_id' => 'entra-object-id',
         ]);
         $this->assertDatabaseHas('audit_logs', [
-            'operation_type' => 'admin_user_auto_provisioned',
+            'operation_type' => 'admin_entra_login_success',
+            'entity_type' => 'calendar_account',
         ]);
     }
 
@@ -445,8 +568,8 @@ class AdminApiTest extends TestCase
             'email' => 'missing.account@example.com',
         ]);
         $this->assertDatabaseHas('audit_logs', [
-            'operation_type' => 'admin_user_login_denied_no_calendar_account',
-            'error_code' => 'ADMIN_ENTRA_AUTO_PROVISION_NO_CALENDAR_ACCOUNT',
+            'operation_type' => 'admin_entra_login_blocked',
+            'error_code' => 'CALENDAR_ACCOUNT_NOT_FOUND',
         ]);
     }
 
@@ -666,6 +789,27 @@ class AdminApiTest extends TestCase
         ]);
 
         return $accountId;
+    }
+
+    private function fakeEntraToken(string $email, string $objectId): void
+    {
+        $this->app->instance(AdminEntraJwtValidator::class, new class($email, $objectId) extends AdminEntraJwtValidator {
+            public function __construct(private readonly string $email, private readonly string $objectId)
+            {
+            }
+
+            public function validate(string $jwt): AdminEntraJwtClaims
+            {
+                return new AdminEntraJwtClaims(
+                    $this->objectId,
+                    'tenant-id',
+                    $this->email,
+                    $this->email,
+                    ['aud' => 'api://admin-api'],
+                );
+            }
+        });
+        $this->app->forgetInstance(AdminAuthTokenService::class);
     }
 
     /**

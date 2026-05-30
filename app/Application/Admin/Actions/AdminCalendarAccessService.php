@@ -3,19 +3,25 @@
 namespace App\Application\Admin\Actions;
 
 use App\Application\Admin\DTOs\AdminActor;
+use App\Domain\Admin\Policies\AdminPermissionCatalog;
 use App\Infrastructure\Persistence\Models\AdminCalendarAccessProfileModel;
-use App\Infrastructure\Persistence\Models\AdminUserCalendarAccessModel;
-use App\Infrastructure\Persistence\Models\AdminUserModel;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
 
 final class AdminCalendarAccessService
 {
+    private const TECHNICAL_ROLE_CODES = [
+        'platform_admin',
+        'security_admin',
+        'sync_operator',
+        'operations_viewer',
+        'platform_admin_all',
+    ];
+
     /**
      * @return array<int, array<string, mixed>>
      */
@@ -25,7 +31,7 @@ final class AdminCalendarAccessService
             return [];
         }
 
-        return AdminCalendarAccessProfileModel::query()
+        return $this->calendarProfileQuery()
             ->orderBy('code')
             ->get()
             ->map(fn (AdminCalendarAccessProfileModel $profile): array => $this->serializeProfile($profile))
@@ -33,35 +39,48 @@ final class AdminCalendarAccessService
             ->all();
     }
 
-    public function profileForUser(AdminUserModel|string $user): ?AdminCalendarAccessProfileModel
+    public function profileForAccount(CalendarAccountModel|string $account): ?AdminCalendarAccessProfileModel
     {
-        if (! Schema::hasTable('admin_user_calendar_access') || ! Schema::hasTable('admin_calendar_access_profiles')) {
+        if (! Schema::hasTable('calendar_accounts')
+            || ! Schema::hasTable('admin_calendar_access_profiles')
+            || ! Schema::hasColumn('calendar_accounts', 'calendar_access_profile_id')) {
             return null;
         }
 
-        $userId = $user instanceof AdminUserModel ? (string) $user->id : $user;
-        $profileId = AdminUserCalendarAccessModel::query()
-            ->where('user_id', $userId)
-            ->value('profile_id');
+        $accountModel = $account instanceof CalendarAccountModel
+            ? $account
+            : CalendarAccountModel::query()->find($account);
+
+        if (! $accountModel instanceof CalendarAccountModel) {
+            return null;
+        }
+
+        $profileId = $accountModel->getAttribute('calendar_access_profile_id');
 
         return is_string($profileId) && $profileId !== ''
             ? AdminCalendarAccessProfileModel::query()->find($profileId)
             : null;
     }
 
-    public function setUserProfile(string $userId, ?string $profileCode): ?AdminCalendarAccessProfileModel
+    public function setAccountProfile(string $accountId, ?string $profileCode): ?AdminCalendarAccessProfileModel
     {
-        if (! Schema::hasTable('admin_user_calendar_access') || ! Schema::hasTable('admin_calendar_access_profiles')) {
-            throw new RuntimeException('Admin user calendar access tables are not migrated.');
+        if (! Schema::hasColumn('calendar_accounts', 'calendar_access_profile_id') || ! Schema::hasTable('admin_calendar_access_profiles')) {
+            throw new RuntimeException('Calendar account access fields are not migrated.');
+        }
+
+        $account = CalendarAccountModel::query()->find($accountId);
+
+        if (! $account instanceof CalendarAccountModel) {
+            throw new InvalidArgumentException('Calendar account not found.');
         }
 
         if ($profileCode === null || trim($profileCode) === '') {
-            AdminUserCalendarAccessModel::query()->where('user_id', $userId)->delete();
+            $account->forceFill(['calendar_access_profile_id' => null])->save();
 
             return null;
         }
 
-        $profile = AdminCalendarAccessProfileModel::query()
+        $profile = $this->calendarProfileQuery()
             ->where('code', trim($profileCode))
             ->first();
 
@@ -69,14 +88,7 @@ final class AdminCalendarAccessService
             throw new InvalidArgumentException('Calendar access profile not found.');
         }
 
-        AdminUserCalendarAccessModel::query()->updateOrCreate(
-            ['user_id' => $userId],
-            [
-                'id' => (string) (AdminUserCalendarAccessModel::query()->where('user_id', $userId)->value('id') ?: Str::uuid()),
-                'profile_id' => $profile->id,
-                'updated_at' => now(),
-            ],
-        );
+        $account->forceFill(['calendar_access_profile_id' => $profile->id])->save();
 
         return $profile;
     }
@@ -122,32 +134,32 @@ final class AdminCalendarAccessService
 
     public function canReadAll(?AdminActor $actor = null): bool
     {
-        $user = $this->user($actor);
+        $actor ??= $this->actor();
 
-        if (! $user instanceof AdminUserModel) {
-            return false;
+        if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
+            return (bool) $this->profileForAccount($actor->calendarAccountId)?->getAttribute('can_read_all');
         }
 
-        if ($this->isPlatformAdmin($user)) {
+        if ($this->actorHasPlatformAdminRole($actor)) {
             return true;
         }
 
-        return (bool) $this->profileForUser($user)?->getAttribute('can_read_all');
+        return false;
     }
 
     public function canWriteAll(?AdminActor $actor = null): bool
     {
-        $user = $this->user($actor);
+        $actor ??= $this->actor();
 
-        if (! $user instanceof AdminUserModel) {
-            return false;
+        if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
+            return (bool) $this->profileForAccount($actor->calendarAccountId)?->getAttribute('can_write_all');
         }
 
-        if ($this->isPlatformAdmin($user)) {
+        if ($this->actorHasPlatformAdminRole($actor)) {
             return true;
         }
 
-        return (bool) $this->profileForUser($user)?->getAttribute('can_write_all');
+        return false;
     }
 
     public function canWriteEvent(string $eventId, ?AdminActor $actor = null): bool
@@ -202,17 +214,17 @@ final class AdminCalendarAccessService
      */
     public function accountGovernance(CalendarAccountModel $targetAccount, ?AdminActor $actor = null): array
     {
-        $adminUsers = AdminUserModel::query()
-            ->with(['roles.permissions', 'calendarAccount', 'calendarAccess.profile'])
-            ->where('status', 'active')
-            ->whereNull('disabled_at')
-            ->orderBy('email')
+        $accounts = CalendarAccountModel::query()
+            ->with('accessProfile')
+            ->where('panel_access_enabled', true)
+            ->where('panel_access_status', 'active')
+            ->orderBy('owner_email')
             ->get();
         $readers = [];
         $writers = [];
 
-        foreach ($adminUsers as $adminUser) {
-            $access = $this->accessForAdminUser($adminUser, $targetAccount);
+        foreach ($accounts as $account) {
+            $access = $this->accessForCalendarAccount($account, $targetAccount);
 
             if ($access['can_read']) {
                 $readers[] = $access;
@@ -224,6 +236,7 @@ final class AdminCalendarAccessService
         }
 
         return [
+            'current_operator_access' => $this->currentOperatorAccess($targetAccount, $actor),
             'current_admin' => [
                 'can_read' => $this->canReadAccount((string) $targetAccount->getAttribute('id'), $actor),
                 'can_write' => $this->canWriteAccount((string) $targetAccount->getAttribute('id'), $actor),
@@ -231,7 +244,76 @@ final class AdminCalendarAccessService
             ],
             'readers' => $readers,
             'writers' => $writers,
-            'model' => 'Governanca aplicada em admin_users.calendar_account_id + admin_user_calendar_access.profile_id. Calendar accounts sao recursos Outlook, nao usuarios administrativos.',
+            'panel_access' => [
+                'enabled' => (bool) $targetAccount->getAttribute('panel_access_enabled'),
+                'status' => (string) ($targetAccount->getAttribute('panel_access_status') ?: 'active'),
+                'profile' => $this->serializeProfile($this->profileForAccount($targetAccount)),
+                'notes' => $targetAccount->getAttribute('panel_access_notes'),
+                'last_panel_login_at' => $targetAccount->getAttribute('last_panel_login_at'),
+            ],
+            'model' => 'Governanca aplicada em calendar_accounts.panel_access_enabled + calendar_accounts.calendar_access_profile_id. Admin users ficam restritos a acesso local/bootstrap tecnico.',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function currentOperatorAccess(CalendarAccountModel $targetAccount, ?AdminActor $actor = null): array
+    {
+        $actor ??= $this->actor();
+
+        if ($this->actorHasPlatformAdminRole($actor)) {
+            return [
+                'can_read' => $this->canReadAccount((string) $targetAccount->getAttribute('id'), $actor),
+                'can_operate' => $this->canWriteAccount((string) $targetAccount->getAttribute('id'), $actor),
+                'reason' => 'Acesso global concedido pela role tecnica platform_admin.',
+                'source' => 'platform_admin',
+            ];
+        }
+
+        if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
+            $sourceAccount = CalendarAccountModel::query()->find($actor->calendarAccountId);
+
+            if (! $sourceAccount instanceof CalendarAccountModel) {
+                return [
+                    'can_read' => false,
+                    'can_operate' => false,
+                    'reason' => 'Sem acesso: conta Outlook da sessao nao foi localizada.',
+                    'source' => 'none',
+                ];
+            }
+
+            $access = $this->accessForCalendarAccount($sourceAccount, $targetAccount);
+
+            return [
+                'can_read' => (bool) $access['can_read'],
+                'can_operate' => (bool) $access['can_write'],
+                'reason' => (string) $access['reason'],
+                'source' => $this->operatorSourceFrom($access),
+            ];
+        }
+
+        return [
+            'can_read' => false,
+            'can_operate' => false,
+            'reason' => 'Sem acesso: acesso local/bootstrap sem role tecnica global nao possui escopo funcional de calendario.',
+            'source' => 'none',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function panelAccess(CalendarAccountModel $account): array
+    {
+        return [
+            'enabled' => (bool) $account->getAttribute('panel_access_enabled'),
+            'status' => (string) ($account->getAttribute('panel_access_status') ?: 'active'),
+            'calendar_profile' => $this->serializeProfile($this->profileForAccount($account)),
+            'notes' => $account->getAttribute('panel_access_notes'),
+            'entra_object_id' => $account->getAttribute('entra_object_id'),
+            'tenant_id' => $account->getAttribute('entra_tenant_id'),
+            'last_panel_login_at' => $account->getAttribute('last_panel_login_at'),
         ];
     }
 
@@ -253,15 +335,21 @@ final class AdminCalendarAccessService
 
     public function accessReasonForActor(CalendarAccountModel $targetAccount, ?AdminActor $actor = null): string
     {
-        $user = $this->user($actor);
+        $actor ??= $this->actor();
 
-        if (! $user instanceof AdminUserModel) {
-            return 'Sem ator administrativo autenticado.';
+        if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
+            $source = CalendarAccountModel::query()->find($actor->calendarAccountId);
+
+            return $source instanceof CalendarAccountModel
+                ? $this->accessForCalendarAccount($source, $targetAccount)['reason']
+                : 'Sem acesso: conta Outlook da sessao nao foi localizada.';
         }
 
-        $access = $this->accessForAdminUser($user, $targetAccount);
+        if ($this->actorHasPlatformAdminRole($actor)) {
+            return 'Acesso global por role tecnica platform_admin.';
+        }
 
-        return $access['reason'];
+        return 'Sem acesso: acesso local/bootstrap sem role tecnica global nao possui escopo funcional de calendario.';
     }
 
     /**
@@ -269,24 +357,31 @@ final class AdminCalendarAccessService
      */
     private function accountIdsFor(?AdminActor $actor, string $mode): array
     {
-        $user = $this->user($actor);
+        $actor ??= $this->actor();
 
-        if (! $user instanceof AdminUserModel) {
-            return [];
+        if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
+            $source = CalendarAccountModel::query()->find($actor->calendarAccountId);
+            $profile = $source instanceof CalendarAccountModel ? $this->profileForAccount($source) : null;
+
+            return $source instanceof CalendarAccountModel
+                ? $this->accountIdsForSource($source, $profile, $mode)
+                : [];
         }
 
-        $profile = $this->profileForUser($user);
-
-        if ($this->isPlatformAdmin($user) || $this->profileCan($profile, $mode, 'all')) {
+        if ($this->actorHasPlatformAdminRole($actor)) {
             return CalendarAccountModel::query()->pluck('id')->map(static fn ($id): string => (string) $id)->all();
         }
 
-        $source = $user->calendarAccount instanceof CalendarAccountModel
-            ? $user->calendarAccount
-            : null;
+        return [];
+    }
 
-        if (! $source instanceof CalendarAccountModel) {
-            return [];
+    /**
+     * @return array<int, string>
+     */
+    private function accountIdsForSource(CalendarAccountModel $source, ?AdminCalendarAccessProfileModel $profile, string $mode): array
+    {
+        if ($this->profileCan($profile, $mode, 'all')) {
+            return CalendarAccountModel::query()->pluck('id')->map(static fn ($id): string => (string) $id)->all();
         }
 
         $query = CalendarAccountModel::query()->where(function (Builder $scope) use ($source, $profile, $mode): void {
@@ -318,66 +413,56 @@ final class AdminCalendarAccessService
     /**
      * @return array<string, mixed>
      */
-    private function accessForAdminUser(AdminUserModel $adminUser, CalendarAccountModel $targetAccount): array
+    private function accessForCalendarAccount(CalendarAccountModel $source, CalendarAccountModel $targetAccount): array
     {
-        $profile = $this->profileForUser($adminUser);
-        $source = $adminUser->calendarAccount instanceof CalendarAccountModel ? $adminUser->calendarAccount : null;
+        $profile = $this->profileForAccount($source);
         $readSources = [];
         $writeSources = [];
 
-        if ($this->isPlatformAdmin($adminUser)) {
-            $readSources[] = 'platform_admin';
-            $writeSources[] = 'platform_admin';
-        }
-
         if ($this->profileCan($profile, 'read', 'all')) {
-            $readSources[] = 'global';
+            $readSources[] = 'global_calendar_profile';
         }
 
         if ($this->profileCan($profile, 'write', 'all')) {
-            $writeSources[] = 'global';
+            $writeSources[] = 'global_calendar_profile';
         }
 
-        if ($source instanceof CalendarAccountModel) {
-            if ($this->sameAccount($source, $targetAccount) && $this->profileCan($profile, 'read', 'own')) {
-                $readSources[] = 'own';
-            }
+        if ($this->sameAccount($source, $targetAccount) && $this->profileCan($profile, 'read', 'own')) {
+            $readSources[] = 'own';
+        }
 
-            if ($this->sameAccount($source, $targetAccount) && $this->profileCan($profile, 'write', 'own')) {
-                $writeSources[] = 'own';
-            }
+        if ($this->sameAccount($source, $targetAccount) && $this->profileCan($profile, 'write', 'own')) {
+            $writeSources[] = 'own';
+        }
 
-            if ($this->sameSnapshot($source, $targetAccount, 'team_code') && $this->profileCan($profile, 'read', 'team')) {
-                $readSources[] = 'team';
-            }
+        if ($this->sameSnapshot($source, $targetAccount, 'team_code') && $this->profileCan($profile, 'read', 'team')) {
+            $readSources[] = 'team';
+        }
 
-            if ($this->sameSnapshot($source, $targetAccount, 'team_code') && $this->profileCan($profile, 'write', 'team')) {
-                $writeSources[] = 'team';
-            }
+        if ($this->sameSnapshot($source, $targetAccount, 'team_code') && $this->profileCan($profile, 'write', 'team')) {
+            $writeSources[] = 'team';
+        }
 
-            if ($this->sameSnapshot($source, $targetAccount, 'sector_code') && $this->profileCan($profile, 'read', 'sector')) {
-                $readSources[] = 'sector';
-            }
+        if ($this->sameSnapshot($source, $targetAccount, 'sector_code') && $this->profileCan($profile, 'read', 'sector')) {
+            $readSources[] = 'sector';
+        }
 
-            if ($this->sameSnapshot($source, $targetAccount, 'sector_code') && $this->profileCan($profile, 'write', 'sector')) {
-                $writeSources[] = 'sector';
-            }
+        if ($this->sameSnapshot($source, $targetAccount, 'sector_code') && $this->profileCan($profile, 'write', 'sector')) {
+            $writeSources[] = 'sector';
         }
 
         $readSources = array_values(array_unique($readSources));
         $writeSources = array_values(array_unique($writeSources));
 
         return [
-            'admin_user_id' => (string) $adminUser->id,
-            'admin_email' => (string) $adminUser->email,
-            'linked_calendar_account_id' => $source?->getAttribute('id'),
-            'linked_owner_email' => $source?->getAttribute('owner_email'),
+            'calendar_account_id' => (string) $source->id,
+            'owner_email' => (string) $source->owner_email,
             'profile' => $this->serializeProfile($profile),
             'can_read' => $readSources !== [],
             'can_write' => $writeSources !== [],
             'read_sources' => $readSources,
             'write_sources' => $writeSources,
-            'reason' => $this->reason($readSources !== [] ? $readSources : $writeSources, $source, $targetAccount, $adminUser),
+            'reason' => $this->reasonForAccount($readSources !== [] ? $readSources : $writeSources, $source, $targetAccount),
         ];
     }
 
@@ -388,25 +473,14 @@ final class AdminCalendarAccessService
         return $actor instanceof AdminActor ? $actor : null;
     }
 
-    private function user(?AdminActor $actor = null): ?AdminUserModel
+    private function actorHasPlatformAdminRole(?AdminActor $actor): bool
     {
         $actor ??= $this->actor();
 
-        if (! $actor instanceof AdminActor) {
-            return null;
-        }
-
-        return AdminUserModel::query()
-            ->with(['roles.permissions', 'calendarAccount', 'calendarAccess.profile'])
-            ->find($actor->id);
+        return $actor instanceof AdminActor && in_array('platform_admin', $actor->roles, true);
     }
 
-    private function isPlatformAdmin(AdminUserModel $user): bool
-    {
-        return $user->roles->contains(static fn ($role): bool => (string) $role->name === 'platform_admin');
-    }
-
-    private function profileCan(?AdminCalendarAccessProfileModel $profile, string $mode, string $scope): bool
+    public function profileCan(?AdminCalendarAccessProfileModel $profile, string $mode, string $scope): bool
     {
         if (! $profile instanceof AdminCalendarAccessProfileModel) {
             return false;
@@ -433,7 +507,7 @@ final class AdminCalendarAccessService
     /**
      * @return array<int, string>
      */
-    private function permissionsForProfile(AdminCalendarAccessProfileModel $profile): array
+    public function permissionsForProfile(AdminCalendarAccessProfileModel $profile): array
     {
         $permissions = [];
 
@@ -457,34 +531,93 @@ final class AdminCalendarAccessService
     }
 
     /**
+     * @return array<int, string>
+     */
+    public function adminPermissionsForProfile(?AdminCalendarAccessProfileModel $profile): array
+    {
+        if (! $profile instanceof AdminCalendarAccessProfileModel) {
+            return [
+                AdminPermissionCatalog::DASHBOARD_READ,
+                AdminPermissionCatalog::HEALTH_READ,
+            ];
+        }
+
+        $permissions = [
+            AdminPermissionCatalog::DASHBOARD_READ,
+            AdminPermissionCatalog::HEALTH_READ,
+            AdminPermissionCatalog::EVENTS_READ,
+            AdminPermissionCatalog::EVENTS_INSPECT,
+            AdminPermissionCatalog::RECONCILIATION_READ,
+            AdminPermissionCatalog::GRAPH_READ,
+            AdminPermissionCatalog::JOBS_READ,
+            AdminPermissionCatalog::AUDIT_READ,
+            AdminPermissionCatalog::SYNC_READ,
+        ];
+
+        if ($this->profileCan($profile, 'write', 'own')
+            || $this->profileCan($profile, 'write', 'team')
+            || $this->profileCan($profile, 'write', 'sector')
+            || $this->profileCan($profile, 'write', 'all')) {
+            $permissions[] = AdminPermissionCatalog::EVENTS_REPROCESS;
+            $permissions[] = AdminPermissionCatalog::EVENTS_REHYDRATE;
+            $permissions[] = AdminPermissionCatalog::RECONCILIATION_EXECUTE;
+            $permissions[] = AdminPermissionCatalog::JOBS_RETRY;
+            $permissions[] = AdminPermissionCatalog::SYNC_EXECUTE;
+        }
+
+        return array_values(array_unique($permissions));
+    }
+
+    /**
      * @param  array<int, string>  $sources
      */
-    private function reason(array $sources, ?CalendarAccountModel $source, CalendarAccountModel $target, AdminUserModel $user): string
+    private function reasonForAccount(array $sources, CalendarAccountModel $source, CalendarAccountModel $target): string
     {
-        if (in_array('platform_admin', $sources, true)) {
-            return 'Acesso global por role administrativa platform_admin.';
-        }
-
-        if (in_array('global', $sources, true)) {
-            return 'Acesso global por perfil de calendario.';
-        }
-
-        if (! $source instanceof CalendarAccountModel) {
-            return 'Sem acesso: usuario administrativo nao possui calendar_account vinculada.';
+        if (in_array('global_calendar_profile', $sources, true)) {
+            return 'Acesso global por perfil de calendario da conta Outlook.';
         }
 
         if (in_array('own', $sources, true)) {
-            return 'Acesso proprio: a conta Outlook vinculada ao usuario administrativo e esta conta.';
+            return 'Acesso proprio: a conta Outlook autenticada e esta conta.';
         }
 
         if (in_array('team', $sources, true)) {
-            return 'Acesso por equipe: usuario e conta Outlook pertencem a mesma equipe.';
+            return 'Acesso por equipe: contas Outlook pertencem a mesma equipe.';
         }
 
         if (in_array('sector', $sources, true)) {
-            return 'Acesso por setor: usuario e conta Outlook pertencem ao mesmo setor.';
+            return 'Acesso por setor: contas Outlook pertencem ao mesmo setor.';
         }
 
-        return sprintf('Sem acesso de calendario para %s sobre %s.', $user->email, $target->getAttribute('owner_email'));
+        return sprintf('Sem acesso de calendario para %s sobre %s.', $source->getAttribute('owner_email'), $target->getAttribute('owner_email'));
+    }
+
+    /**
+     * @return Builder<AdminCalendarAccessProfileModel>
+     */
+    private function calendarProfileQuery(): Builder
+    {
+        return AdminCalendarAccessProfileModel::query()
+            ->whereNotIn('code', self::TECHNICAL_ROLE_CODES)
+            ->where('code', 'not like', 'platform_%');
+    }
+
+    /**
+     * @param  array<string, mixed>  $access
+     */
+    private function operatorSourceFrom(array $access): string
+    {
+        $sources = array_values(array_unique(array_merge(
+            $access['write_sources'] ?? [],
+            $access['read_sources'] ?? [],
+        )));
+
+        foreach (['global_calendar_profile', 'own', 'team', 'sector'] as $source) {
+            if (in_array($source, $sources, true)) {
+                return $source;
+            }
+        }
+
+        return 'none';
     }
 }

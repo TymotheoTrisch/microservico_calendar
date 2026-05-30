@@ -72,7 +72,7 @@ docker compose exec -T app php artisan admin:sync-roles
 docker compose exec -T app php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa" --password="<senha-forte>" --role=platform_admin --active=1
 ```
 
-O painel pode operar somente com usuarios locais persistidos em `admin_users.password_hash`, sem `entra_object_id`. O login Microsoft Entra ID continua preparado para a migracao futura. O token opaco de sessao fica em `admin_sessions`, pode ser renovado por `POST /api/admin/auth/refresh` e revogado por logout ou por `/api/admin/security/sessions/{id}/revoke`.
+O painel separa acesso tecnico de contas Outlook. `admin_users` permanece como login local/bootstrap e emergencia; `calendar_accounts` representam os usuarios/contas Outlook reais do microservico. O login Microsoft Entra ID humano usa o email do token para localizar `calendar_accounts.owner_email`, exige `panel_access_enabled=true`, `panel_access_status=active` e perfil de calendario na propria conta. O token opaco de sessao fica em `admin_sessions`, pode ser renovado por `POST /api/admin/auth/refresh` e revogado por logout, por `/api/admin/security/sessions/{id}/revoke` ou automaticamente quando o acesso/perfil da Conta Outlook e alterado.
 
 Se um usuario estiver com `must_change_password=true`, a Admin API retorna `PASSWORD_CHANGE_REQUIRED` para rotas operacionais ate que `POST /api/admin/auth/change-password` atualize a senha. A troca exige senha atual, senha forte, confirmacao, limpa a flag e revoga outras sessoes do mesmo usuario.
 
@@ -88,7 +88,7 @@ No Swagger, o botao Authorize aceita Bearer token, mas o token correto depende d
 
 O painel administrativo consome somente `/api/admin/*`. Acoes operacionais disponiveis incluem detalhe e reprocessamento de jobs, sync full/incremental/range por conta, recover de conta, reprocessamento de operacao falha de evento, job de reidratacao e reconciliação operacional. Reparos de publicacao que possam recriar ou sobrescrever estado Graph sem prova segura retornam bloqueio operacional, nao executam mutacao cega.
 
-Usuarios administrativos tambem possuem governanca por conta/calendario Outlook. `admin_users` sao identidades que acessam o painel; `calendar_accounts` sao mailboxes Outlook gerenciadas. O vinculo opcional fica em `admin_users.calendar_account_id` e o perfil de calendario fica em `admin_user_calendar_access`; sem vinculo, `own/team/sector` nao concedem acesso. `platform_admin` ve tudo, e `calendar_global_admin` concede escopo global de calendario sem transformar a conta Outlook em usuario administrativo.
+Governanca funcional de calendario fica em `calendar_accounts`: `panel_access_enabled`, `panel_access_status` e `calendar_access_profile_id`. A tela principal de usuarios/calendarios e **Contas Outlook**. Nao e necessario criar um `admin_user` para cada Outlook, e a tela **Acesso local/bootstrap** nao exibe nem altera perfis de calendario. `platform_admin` local continua tendo acesso tecnico global, mas nao aparece como perfil de calendario. O perfil `calendar_global_access` concede escopo global de calendario para uma Conta Outlook habilitada.
 
 Reconciliação local de eventos:
 

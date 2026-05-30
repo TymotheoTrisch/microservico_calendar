@@ -10,7 +10,7 @@ import { StatusBadge } from '../shared/components/StatusBadge';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 import { formatOperationalDateTime } from '../shared/formatters/dateTime';
-import type { AdminListFilters, AdminSecurityUser } from '../types/admin';
+import type { AdminListFilters } from '../types/admin';
 
 export function CalendarAccountsPage() {
   const { user } = useAuth();
@@ -22,7 +22,6 @@ export function CalendarAccountsPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ['admin-calendar-accounts', filters], queryFn: () => adminApi.calendarAccounts(filters) });
-  const usersQuery = useQuery({ queryKey: ['admin-security-users-calendar-access'], queryFn: () => adminApi.securityUsers({ per_page: 100 }), enabled: canManageCalendarAccess });
   const accessProfilesQuery = useQuery({ queryKey: ['admin-calendar-access-profiles'], queryFn: adminApi.calendarAccessProfiles, enabled: canManageCalendarAccess });
   const action = useMutation({
     mutationFn: (input: { type: 'full' | 'incremental' | 'range' | 'recover'; accountId: string; starts_at?: string; ends_at?: string }) => {
@@ -39,24 +38,25 @@ export function CalendarAccountsPage() {
     },
   });
   const accessMutation = useMutation({
-    mutationFn: (input: { accountId: string; userId: string; calendar_access_profile: string | null }) => adminApi.updateCalendarAccountUserAccess(input.accountId, input.userId, {
-      calendar_access_profile: input.calendar_access_profile,
-      link_calendar_account: true,
-    }),
-    onSuccess: async () => {
-      setFeedback('Acesso de calendario atualizado e aplicado ao motor de governanca.');
+    mutationFn: (input: {
+      accountId: string;
+      panel_access_enabled: boolean;
+      panel_access_status: 'active' | 'disabled';
+      calendar_access_profile: string | null;
+      panel_access_notes: string | null;
+    }) => adminApi.updateCalendarAccountPanelAccess(input.accountId, input),
+    onSuccess: async (result) => {
+      setFeedback(String(result.message ?? 'Apenas esta conta foi atualizada.'));
       setAccessAccountId(null);
       await queryClient.invalidateQueries({ queryKey: ['admin-calendar-accounts'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-security-users'] });
-      await queryClient.invalidateQueries({ queryKey: ['admin-security-users-calendar-access'] });
     },
   });
   const items = useMemo(() => query.data?.items ?? [], [query.data?.items]);
   const pagination = query.data?.pagination;
   const rangeAccount = useMemo(() => items.find((item) => String(item.id ?? '') === rangeAccountId), [items, rangeAccountId]);
   const accessAccount = useMemo(() => items.find((item) => String(item.id ?? '') === accessAccountId), [items, accessAccountId]);
-  const adminUsers = usersQuery.data?.items ?? [];
   const accessProfiles = accessProfilesQuery.data ?? [];
+  const calendarProfiles = useMemo(() => accessProfiles.filter((profile) => isCalendarProfileCode(profile.code)), [accessProfiles]);
 
   return (
     <>
@@ -103,20 +103,40 @@ export function CalendarAccountsPage() {
                   </div>
                 ) },
                 { key: 'org', header: 'Organização', render: (item) => <StatusBadge value={item.organization_resolution_status} /> },
-                { key: 'current_access', header: 'Seu acesso', render: (item) => {
-                  const access = currentAdminAccess(item);
+                { key: 'current_access', header: 'Meu acesso nesta conta', render: (item) => {
+                  const access = currentOperatorAccess(item);
 
                   return (
                     <div className="min-w-56 space-y-1 text-xs text-slate-600">
                       <div className="flex flex-wrap gap-1">
                         <StatusBadge value={access.can_read ? 'leitura' : 'sem leitura'} />
-                        <StatusBadge value={access.can_write ? 'operacao' : 'sem operacao'} />
+                        <StatusBadge value={access.can_operate ? 'operacao' : 'sem operacao'} />
+                        {access.source === 'platform_admin' ? <span title="Acesso concedido por role técnica platform_admin." className="rounded bg-sky-100 px-2 py-0.5 font-medium text-sky-800">Global</span> : null}
                       </div>
-                      <p>{access.reason}</p>
+                      <p>{operatorAccessReason(access)}</p>
                     </div>
                   );
                 } },
-                { key: 'governance', header: 'Governança Outlook', render: (item) => (
+                { key: 'panel_access', header: 'Login da Conta Outlook', render: (item) => (
+                  <div className="min-w-40 space-y-1 text-xs text-slate-600">
+                    <div className="flex flex-wrap gap-1">
+                      <StatusBadge value={item.panel_access_enabled ? 'habilitado' : 'desabilitado'} />
+                      <StatusBadge value={item.panel_access_status ?? 'active'} />
+                    </div>
+                    <p>Controla apenas se esta Conta Outlook pode entrar no painel via Entra ID.</p>
+                  </div>
+                ) },
+                { key: 'calendar_profile', header: 'Perfil de calendário', render: (item) => {
+                  const profile = calendarAccessProfile(item);
+
+                  return (
+                    <div className="min-w-52 space-y-1 text-xs text-slate-600">
+                      <p className="font-medium text-ink">{profile.name}</p>
+                      <p>{profile.code ?? 'sem perfil'}</p>
+                    </div>
+                  );
+                } },
+                { key: 'governance', header: 'Permissões efetivas', render: (item) => (
                   <div className="min-w-56 space-y-2 text-xs text-slate-600">
                     <GovernanceLine label="Leem" entries={governanceEntries(item, 'readers')} />
                     <GovernanceLine label="Editam" entries={governanceEntries(item, 'writers')} />
@@ -150,16 +170,16 @@ export function CalendarAccountsPage() {
                             Ajustar acesso
                           </Button>
                         ) : null}
-                        <Button className="h-8 px-2" type="button" variant="secondary" disabled={action.isPending || !currentAdminAccess(item).can_write} onClick={() => runAccountAction('incremental', accountId)}>
+                        <Button className="h-8 px-2" type="button" variant="secondary" disabled={action.isPending || !currentOperatorAccess(item).can_operate} onClick={() => runAccountAction('incremental', accountId)}>
                           Incremental
                         </Button>
-                        <Button className="h-8 px-2" type="button" variant="secondary" disabled={action.isPending || !currentAdminAccess(item).can_write} onClick={() => runAccountAction('full', accountId)}>
+                        <Button className="h-8 px-2" type="button" variant="secondary" disabled={action.isPending || !currentOperatorAccess(item).can_operate} onClick={() => runAccountAction('full', accountId)}>
                           Completa
                         </Button>
-                        <Button className="h-8 px-2" type="button" variant="secondary" disabled={action.isPending || !currentAdminAccess(item).can_write} onClick={() => { setRangeInput({ starts_at: '', ends_at: '' }); setRangeAccountId(accountId); }}>
+                        <Button className="h-8 px-2" type="button" variant="secondary" disabled={action.isPending || !currentOperatorAccess(item).can_operate} onClick={() => { setRangeInput({ starts_at: '', ends_at: '' }); setRangeAccountId(accountId); }}>
                           Intervalo
                         </Button>
-                        <Button className="h-8 px-2" type="button" variant="danger" disabled={action.isPending || !currentAdminAccess(item).can_write} onClick={() => runAccountAction('recover', accountId)}>
+                        <Button className="h-8 px-2" type="button" variant="danger" disabled={action.isPending || !currentOperatorAccess(item).can_operate} onClick={() => runAccountAction('recover', accountId)}>
                           Recuperar
                         </Button>
                       </div>
@@ -218,7 +238,7 @@ export function CalendarAccountsPage() {
             <section className="w-full max-w-xl rounded-md border border-border bg-surface p-5 shadow-panel">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h2 id="calendar-access-title" className="text-base font-semibold text-ink">Ajustar acesso de calendário</h2>
+                  <h2 id="calendar-access-title" className="text-base font-semibold text-ink">Editar login e perfil da Conta Outlook</h2>
                   <p className="mt-1 text-sm text-slate-600">
                     Conta {String(accessAccount?.owner_email ?? '-')} <span className="font-mono text-xs">({accessAccountId})</span>
                   </p>
@@ -226,25 +246,53 @@ export function CalendarAccountsPage() {
                 <Button type="button" variant="secondary" onClick={() => setAccessAccountId(null)}>Fechar</Button>
               </div>
               <form className="mt-4 space-y-3" onSubmit={submitCalendarAccess}>
+                <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <input name="panel_access_enabled" type="checkbox" defaultChecked={accessAccount?.panel_access_enabled === true} />
+                  Permitir login no painel para esta Conta Outlook
+                </label>
                 <label className="block text-sm font-semibold text-ink">
-                  Usuário administrativo
-                  <select name="admin_user_id" className="mt-1 h-10 w-full rounded-md border border-border px-3 text-sm" required defaultValue="">
-                    <option value="" disabled>Selecione um usuário</option>
-                    {adminUsers.map((item: AdminSecurityUser) => <option key={item.id} value={item.id}>{item.email}</option>)}
+                  Status do acesso
+                  <select name="panel_access_status" className="mt-1 h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={String(accessAccount?.panel_access_status ?? 'active')}>
+                    <option value="active">Ativo</option>
+                    <option value="disabled">Desativado</option>
                   </select>
                 </label>
                 <label className="block text-sm font-semibold text-ink">
                   Perfil de calendário
-                  <select name="calendar_access_profile" className="mt-1 h-10 w-full rounded-md border border-border px-3 text-sm" required defaultValue="own_read_only">
-                    {accessProfiles.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
+                  <select name="calendar_access_profile" className="mt-1 h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={String(calendarAccessProfile(accessAccount ?? {}).code ?? '')}>
+                    <option value="">Sem perfil</option>
+                    {calendarProfiles.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
                   </select>
                 </label>
+                <label className="block text-sm font-semibold text-ink">
+                  Notas de acesso
+                  <textarea name="panel_access_notes" className="mt-1 min-h-24 w-full rounded-md border border-border px-3 py-2 text-sm" defaultValue={String(accessAccount?.panel_access_notes ?? '')} />
+                </label>
                 <p className="text-sm text-slate-600">
-                  Esta ação vincula o usuário administrativo a esta conta Outlook e grava o perfil em admin_user_calendar_access. O acesso passa a valer nos filtros de contas, eventos, jobs, reconciliação, telemetria e ações de sync.
+                  Este perfil será aplicado quando esta Conta Outlook entrar no painel via Entra ID. Roles técnicas locais não são configuradas aqui.
                 </p>
+                <dl className="grid gap-2 rounded-md border border-border bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-2">
+                  <div>
+                    <dt className="font-semibold text-ink">Perfil atual</dt>
+                    <dd>{calendarAccessProfile(accessAccount ?? {}).name}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-ink">Última alteração</dt>
+                    <dd>{formatDate(accessAccount?.updated_at)}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-ink">Objeto Entra</dt>
+                    <dd className="break-all">{String(accessAccount?.entra_object_id ?? '-')}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-ink">Tenant Entra</dt>
+                    <dd className="break-all">{String(accessAccount?.entra_tenant_id ?? '-')}</dd>
+                  </div>
+                </dl>
+                <p className="text-xs text-slate-500">Ao salvar, apenas esta linha de calendar_accounts é atualizada; perfis são referências compartilhadas.</p>
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setAccessAccountId(null)}>Cancelar</Button>
-                  <Button type="submit" disabled={accessMutation.isPending || adminUsers.length === 0 || accessProfiles.length === 0}>Salvar acesso</Button>
+                  <Button type="submit" disabled={accessMutation.isPending}>Salvar acesso</Button>
                 </div>
               </form>
             </section>
@@ -288,31 +336,79 @@ export function CalendarAccountsPage() {
     const form = new FormData(event.currentTarget);
     accessMutation.mutate({
       accountId: accessAccountId,
-      userId: String(form.get('admin_user_id') ?? ''),
-      calendar_access_profile: String(form.get('calendar_access_profile') ?? ''),
+      panel_access_enabled: form.get('panel_access_enabled') === 'on',
+      panel_access_status: String(form.get('panel_access_status') ?? 'active') === 'disabled' ? 'disabled' : 'active',
+      calendar_access_profile: String(form.get('calendar_access_profile') ?? '') || null,
+      panel_access_notes: String(form.get('panel_access_notes') ?? '').trim() || null,
     });
   }
 }
 
 type AccountAccess = {
-  admin_email?: string;
-  linked_owner_email?: string;
-  linked_calendar_account_id?: string;
+  calendar_account_id?: string;
+  owner_email?: string;
   can_read?: boolean;
   can_write?: boolean;
   read_sources?: string[];
   write_sources?: string[];
 };
 
-function currentAdminAccess(item: Record<string, unknown>): { can_read: boolean; can_write: boolean; reason: string } {
-  const governance = item.admin_governance as { current_admin?: { can_read?: boolean; can_write?: boolean; reason?: string } } | undefined;
+type CurrentOperatorAccess = {
+  can_read: boolean;
+  can_operate: boolean;
+  reason: string;
+  source: string;
+};
+
+function calendarAccessProfile(item: Record<string, unknown>): { code: string | null; name: string } {
+  const profile = item.calendar_access_profile as { code?: string | null; name?: string } | undefined;
+
+  return {
+    code: profile?.code ?? null,
+    name: profile?.name ?? 'Sem perfil de calendário',
+  };
+}
+
+function currentOperatorAccess(item: Record<string, unknown>): CurrentOperatorAccess {
+  const direct = item.current_operator_access as { can_read?: boolean; can_operate?: boolean; reason?: string; source?: string } | undefined;
+
+  if (direct) {
+    return {
+      can_read: direct.can_read === true,
+      can_operate: direct.can_operate === true,
+      reason: direct.reason ?? 'Sem explicacao de governanca.',
+      source: direct.source ?? 'none',
+    };
+  }
+
+  const governance = item.admin_governance as { current_operator_access?: { can_read?: boolean; can_operate?: boolean; reason?: string; source?: string }; current_admin?: { can_read?: boolean; can_write?: boolean; reason?: string } } | undefined;
+  const operator = governance?.current_operator_access;
+
+  if (operator) {
+    return {
+      can_read: operator.can_read === true,
+      can_operate: operator.can_operate === true,
+      reason: operator.reason ?? 'Sem explicacao de governanca.',
+      source: operator.source ?? 'none',
+    };
+  }
+
   const current = governance?.current_admin ?? {};
 
   return {
     can_read: current.can_read === true,
-    can_write: current.can_write === true,
+    can_operate: current.can_write === true,
     reason: current.reason ?? 'Sem explicacao de governanca.',
+    source: 'legacy',
   };
+}
+
+function operatorAccessReason(access: CurrentOperatorAccess): string {
+  if (access.source === 'platform_admin') {
+    return 'Você tem acesso global porque está logado como platform_admin.';
+  }
+
+  return access.reason;
 }
 
 function governanceEntries(item: Record<string, unknown>, key: 'readers' | 'writers'): AccountAccess[] {
@@ -329,9 +425,8 @@ function GovernanceLine({ label, entries }: { label: string; entries: AccountAcc
     <div>
       <span className="font-semibold text-ink">{label}: </span>
       {visible.length === 0 ? <span>-</span> : visible.map((entry, index) => (
-        <span key={`${label}-${entry.linked_calendar_account_id ?? entry.admin_email ?? index}`}>
-          {entry.admin_email ?? '-'}
-          {entry.linked_owner_email ? <span className="text-slate-400"> via {entry.linked_owner_email}</span> : null}
+        <span key={`${label}-${entry.calendar_account_id ?? index}`}>
+          {entry.owner_email ?? '-'}
           <span className="text-slate-400"> ({sourceLabels(label === 'Editam' ? entry.write_sources : entry.read_sources)})</span>
           {index < visible.length - 1 ? ', ' : ''}
         </span>
@@ -347,12 +442,18 @@ function sourceLabels(sources?: string[]) {
     team: 'equipe',
     sector: 'setor',
     global: 'global',
+    global_calendar_profile: 'perfil global de calendário',
     platform_admin: 'platform_admin',
   };
 
   const mapped = (sources ?? []).map((source) => labels[source] ?? source);
 
   return mapped.length > 0 ? mapped.join(', ') : '-';
+}
+
+function isCalendarProfileCode(code: string): boolean {
+  return !['platform_admin', 'security_admin', 'sync_operator', 'operations_viewer', 'platform_admin_all'].includes(code)
+    && !code.startsWith('platform_');
 }
 
 function formatDate(value: unknown): string {

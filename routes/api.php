@@ -37,7 +37,7 @@ use App\Http\Controllers\Admin\RehydrateAdminEventController;
 use App\Http\Controllers\Admin\RepairAdminEventPublicationController;
 use App\Http\Controllers\Admin\RevokeAdminSecuritySessionController;
 use App\Http\Controllers\Admin\RunAdminReconciliationFindingActionController;
-use App\Http\Controllers\Admin\UpdateAdminCalendarAccountUserAccessController;
+use App\Http\Controllers\Admin\UpdateAdminCalendarAccountAccessController;
 use App\Http\Controllers\Events\CreateCalendarEventController;
 use App\Http\Controllers\Events\CancelCalendarEventController;
 use App\Http\Controllers\Events\DeleteCalendarEventController;
@@ -82,7 +82,7 @@ Route::prefix('admin')->group(function (): void {
         Route::post('/events/{eventId}/repair-publication', RepairAdminEventPublicationController::class)->middleware('admin.permission:admin.events.repair');
         Route::get('/sync-status', GetAdminSyncStatusController::class)->middleware('admin.permission:admin.sync.read');
         Route::get('/calendar-accounts', ListAdminCalendarAccountsController::class)->middleware('admin.permission:admin.graph.read');
-        Route::patch('/calendar-accounts/{id}/admin-users/{userId}/calendar-access', UpdateAdminCalendarAccountUserAccessController::class)->middleware('admin.permission:admin.calendar_access.manage');
+        Route::patch('/calendar-accounts/{id}/panel-access', UpdateAdminCalendarAccountAccessController::class)->middleware('admin.permission:admin.calendar_access.manage');
         Route::post('/calendar-accounts/{id}/sync-full', [AdminCalendarAccountSyncController::class, 'full'])->middleware('admin.permission:admin.sync.execute');
         Route::post('/calendar-accounts/{id}/sync-incremental', [AdminCalendarAccountSyncController::class, 'incremental'])->middleware('admin.permission:admin.sync.execute');
         Route::post('/calendar-accounts/{id}/sync-range', [AdminCalendarAccountSyncController::class, 'range'])->middleware('admin.permission:admin.sync.execute');

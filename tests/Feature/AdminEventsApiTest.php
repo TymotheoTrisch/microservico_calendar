@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Application\Contracts\EntraGroupMemberProviderInterface;
 use App\Application\Contracts\EntraUserGroupProviderInterface;
 use App\Application\Contracts\GraphEventProviderInterface;
+use App\Application\Admin\DTOs\AdminEntraJwtClaims;
+use App\Application\Admin\Actions\AdminAuthTokenService;
+use App\Infrastructure\Security\AdminEntraJwtValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -66,20 +69,18 @@ class AdminEventsApiTest extends TestCase
         $this->assertNotContains($other, $ids);
     }
 
-    public function test_calendar_access_profile_on_admin_user_scopes_events(): void
+    public function test_calendar_access_profile_on_calendar_account_scopes_events(): void
     {
-        $adminToken = $this->adminHeaders();
-
         foreach ([
             'own_read_only' => ['profile-own-read@example.test', ['own-profile-read'], ['other-profile-read']],
             'own_read_write' => ['profile-own-write@example.test', ['own-profile-write'], ['other-profile-write']],
         ] as $profile => [$email, $visibleTitles, $hiddenTitles]) {
             $this->createEvent(ownerEmail: $email, title: $visibleTitles[0]);
             $this->createEvent(ownerEmail: 'other.'.$email, title: $hiddenTitles[0]);
-            $this->createLocalUserWithProfile($adminToken, $email, $profile, 'operations_viewer');
+            $headers = $this->calendarAccountHeaders($email, $profile);
 
             $titles = array_column(
-                $this->withHeaders($this->adminHeaders(email: $email, password: 'ScopedPassword#123'))
+                $this->withHeaders($headers)
                     ->getJson('/api/admin/events')
                     ->assertOk()
                     ->json('data.items'),
@@ -93,15 +94,14 @@ class AdminEventsApiTest extends TestCase
 
     public function test_admin_event_visibility_uses_calendar_access_profile_scope(): void
     {
-        $adminToken = $this->adminHeaders();
         $own = $this->createEvent(ownerEmail: 'team.scope@example.test', title: 'own-visible', teamCode: 'team-scope', sectorCode: 'sector-scope');
         $team = $this->createEvent(ownerEmail: 'team.peer@example.test', title: 'team-visible', teamCode: 'team-scope', sectorCode: 'sector-other');
         $sector = $this->createEvent(ownerEmail: 'sector.peer@example.test', title: 'sector-visible', teamCode: 'team-other', sectorCode: 'sector-scope');
         $outside = $this->createEvent(ownerEmail: 'outside@example.test', title: 'outside-hidden', teamCode: 'team-other', sectorCode: 'sector-other');
-        $this->createLocalUserWithProfile($adminToken, 'team.scope@example.test', 'own_write_team_sector_read', 'operations_viewer');
+        $headers = $this->calendarAccountHeaders('team.scope@example.test', 'own_write_team_sector_read');
 
         $ids = array_column(
-            $this->withHeaders($this->adminHeaders(email: 'team.scope@example.test', password: 'ScopedPassword#123'))
+            $this->withHeaders($headers)
                 ->getJson('/api/admin/events')
                 ->assertOk()
                 ->json('data.items'),
@@ -115,10 +115,10 @@ class AdminEventsApiTest extends TestCase
 
         $noScopeOwn = $this->createEvent(ownerEmail: 'no-scope@example.test', title: 'no-scope-own', teamCode: null, sectorCode: null);
         $noScopeOther = $this->createEvent(ownerEmail: 'no-scope-other@example.test', title: 'no-scope-other', teamCode: 'team-scope', sectorCode: 'sector-scope');
-        $this->createLocalUserWithProfile($adminToken, 'no-scope@example.test', 'own_write_team_sector_write', 'operations_viewer');
+        $noScopeHeaders = $this->calendarAccountHeaders('no-scope@example.test', 'own_write_team_sector_write');
 
         $noScopeIds = array_column(
-            $this->withHeaders($this->adminHeaders(email: 'no-scope@example.test', password: 'ScopedPassword#123'))
+            $this->withHeaders($noScopeHeaders)
                 ->getJson('/api/admin/events')
                 ->assertOk()
                 ->json('data.items'),
@@ -431,24 +431,45 @@ class AdminEventsApiTest extends TestCase
     }
 
     /**
-     * @param  array<string, string>  $adminHeaders
+     * @return array<string, string>
      */
-    private function createLocalUserWithProfile(array $adminHeaders, string $email, string $profile, string $role): string
+    private function calendarAccountHeaders(string $email, string $profile): array
     {
         $accountId = DB::table('calendar_accounts')->where('owner_email', mb_strtolower($email))->value('id');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', $profile)->value('id');
 
-        return (string) $this->withHeaders($adminHeaders)
-            ->postJson('/api/admin/security/users', [
-                'email' => $email,
-                'name' => $email,
-                'password' => 'ScopedPassword#123',
-                'roles' => [$role],
-                'status' => 'active',
-                'must_change_password' => false,
-                'calendar_account_id' => $accountId,
-                'calendar_access_profile' => $profile,
-            ])
-            ->assertCreated()
-            ->json('data.id');
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => $profileId,
+            'updated_at' => now(),
+        ]);
+
+        $this->app->instance(AdminEntraJwtValidator::class, new class extends AdminEntraJwtValidator {
+            public function __construct()
+            {
+            }
+
+            public function validate(string $jwt): AdminEntraJwtClaims
+            {
+                return new AdminEntraJwtClaims(
+                    'oid-'.str_replace(['@', '.'], '-', $jwt),
+                    'tenant-id',
+                    $jwt,
+                    $jwt,
+                    ['aud' => 'api://admin-api'],
+                );
+            }
+        });
+        $this->app->forgetInstance(AdminAuthTokenService::class);
+
+        $token = $this->postJson('/api/admin/auth/entra-login', [
+            'access_token' => $email,
+        ])->json('data.token');
+
+        return [
+            'Authorization' => 'Bearer '.$token,
+            'Accept' => 'application/json',
+        ];
     }
 }

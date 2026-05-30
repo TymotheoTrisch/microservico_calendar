@@ -41,11 +41,11 @@ return new class extends Migration
 
         if (Schema::hasTable('admin_calendar_access_profiles')) {
             DB::table('admin_calendar_access_profiles')->updateOrInsert(
-                ['code' => 'calendar_global_admin'],
+                ['code' => 'calendar_global_access'],
                 [
-                    'id' => (string) (DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_admin')->value('id') ?: Str::uuid()),
-                    'name' => 'Calendar global: acesso total',
-                    'description' => 'Perfil de calendario para leitura, escrita, sync e telemetry em todas as contas Outlook.',
+                    'id' => (string) (DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_access')->value('id') ?: Str::uuid()),
+                    'name' => 'Todos os calendarios: leitura e operacao',
+                    'description' => 'Permite visualizar e operar todas as Contas Outlook e eventos.',
                     'can_read_own' => true,
                     'can_write_own' => true,
                     'can_read_team' => true,
@@ -54,7 +54,7 @@ return new class extends Migration
                     'can_write_sector' => true,
                     'can_read_all' => true,
                     'can_write_all' => true,
-                    'created_at' => DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_admin')->value('created_at') ?: now(),
+                    'created_at' => DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_access')->value('created_at') ?: now(),
                     'updated_at' => now(),
                 ],
             );
@@ -64,7 +64,7 @@ return new class extends Migration
     public function down(): void
     {
         if (Schema::hasTable('admin_calendar_access_profiles')) {
-            DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_admin')->delete();
+            DB::table('admin_calendar_access_profiles')->where('code', 'calendar_global_access')->delete();
         }
 
         if (! Schema::hasTable('admin_users') || ! Schema::hasColumn('admin_users', 'calendar_account_id')) {

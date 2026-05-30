@@ -65,7 +65,11 @@ final class AdminOperationsQuery
      */
     public function accounts(array $filters): array
     {
-        return $this->paginate($this->accountsBaseQuery($filters), $filters, fn (CalendarAccountModel $account): array => [
+        return $this->paginate($this->accountsBaseQuery($filters), $filters, function (CalendarAccountModel $account): array {
+            $governance = $this->calendarAccess->accountGovernance($account);
+            $panelAccess = $this->calendarAccess->panelAccess($account);
+
+            return [
             'id' => $account->getAttribute('id'),
             'source_system' => $account->getAttribute('source_system'),
             'owner_email' => $account->getAttribute('owner_email'),
@@ -73,6 +77,15 @@ final class AdminOperationsQuery
             'provider_account_id' => $account->getAttribute('provider_account_id'),
             'provider_calendar_id' => $account->getAttribute('provider_calendar_id'),
             'sync_enabled' => (bool) $account->getAttribute('sync_enabled'),
+            'panel_access_enabled' => (bool) $account->getAttribute('panel_access_enabled'),
+            'panel_access_status' => $account->getAttribute('panel_access_status') ?: 'active',
+            'panel_access_notes' => $account->getAttribute('panel_access_notes'),
+            'last_panel_login_at' => $this->formatDate($account->getAttribute('last_panel_login_at')),
+            'entra_object_id' => $account->getAttribute('entra_object_id'),
+            'entra_tenant_id' => $account->getAttribute('entra_tenant_id'),
+            'calendar_access_profile' => $this->calendarAccess->serializeProfile($this->calendarAccess->profileForAccount($account)),
+            'panel_access' => $panelAccess,
+            'current_operator_access' => $governance['current_operator_access'],
             'last_synced_at' => $this->formatDate($account->getAttribute('last_synced_at')),
             'last_successful_sync_at' => $this->formatDate($account->getAttribute('last_successful_sync_at') ?? $account->getAttribute('last_synced_at')),
             'last_failed_sync_at' => $this->formatDate($account->getAttribute('last_failed_sync_at')),
@@ -102,8 +115,9 @@ final class AdminOperationsQuery
                     ->first(),
                 false,
             ),
-            'admin_governance' => $this->calendarAccess->accountGovernance($account),
-        ]);
+            'admin_governance' => $governance,
+            ];
+        });
     }
 
     /**

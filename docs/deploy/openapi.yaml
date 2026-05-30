@@ -247,16 +247,6 @@ paths:
                     type: string
                 must_change_password:
                   type: boolean
-                calendar_account_id:
-                  type: string
-                  format: uuid
-                  nullable: true
-                  description: Vinculo opcional com calendar_accounts.id. Nao transforma a calendar_account em admin user.
-                calendar_access_profile:
-                  type: string
-                  nullable: true
-                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, calendar_global_admin]
-                  description: Perfil de acesso a recursos Outlook atribuido ao admin_user.
       responses:
         '201':
           description: Usuario criado
@@ -312,14 +302,6 @@ paths:
                     type: string
                 must_change_password:
                   type: boolean
-                calendar_account_id:
-                  type: string
-                  format: uuid
-                  nullable: true
-                calendar_access_profile:
-                  type: string
-                  nullable: true
-                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, calendar_global_admin]
       responses:
         '200':
           description: Usuario atualizado
@@ -457,7 +439,7 @@ paths:
     get:
       tags: [Admin]
       summary: Lista perfis de acesso a contas/calendarios
-      description: Requer `admin.security.read`. Perfis sao atribuidos a `admin_users` e controlam escopo de dados por propria conta vinculada, equipe, setor ou acesso total; `platform_admin` continua global por role administrativa.
+      description: Requer `admin.security.read`. Perfis sao atribuidos a `calendar_accounts` e controlam escopo de dados por propria conta Outlook, equipe, setor ou acesso total; `platform_admin` continua global por role tecnica local/bootstrap.
       security:
         - adminSessionAuth: []
       responses:
@@ -470,11 +452,10 @@ paths:
       tags: [Admin]
       summary: Lista contas Outlook gerenciadas
       description: >
-        Requer `admin.graph.read`. Admin users sao apenas orquestradores do painel.
-        A governanca de Outlook fica em `admin_users.calendar_account_id` e
-        `admin_user_calendar_access.profile_id`; `calendar_accounts` sao recursos Outlook,
-        nao usuarios administrativos. Cada item retorna `admin_governance` com quais admin
-        users podem ler, quais podem editar e a origem do acesso.
+        Requer `admin.graph.read`. `calendar_accounts` sao as contas Outlook reais.
+        A governanca funcional do painel fica em `calendar_accounts.panel_access_enabled`,
+        `calendar_accounts.panel_access_status` e `calendar_accounts.calendar_access_profile_id`.
+        `admin_users` ficam restritos a acesso local/bootstrap tecnico.
       security:
         - adminSessionAuth: []
       parameters:
@@ -548,9 +529,65 @@ paths:
                             sector_code:
                               type: string
                               nullable: true
+                            panel_access_enabled:
+                              type: boolean
+                            panel_access_status:
+                              type: string
+                              enum: [active, disabled]
+                            calendar_access_profile:
+                              type: object
+                              nullable: true
+                            panel_access:
+                              type: object
+                              description: Configuracao de login da Conta Outlook e perfil de calendario atribuido.
+                              properties:
+                                enabled:
+                                  type: boolean
+                                status:
+                                  type: string
+                                  enum: [active, disabled]
+                                calendar_profile:
+                                  type: object
+                                  nullable: true
+                                notes:
+                                  type: string
+                                  nullable: true
+                                entra_object_id:
+                                  type: string
+                                  nullable: true
+                                tenant_id:
+                                  type: string
+                                  nullable: true
+                                last_panel_login_at:
+                                  type: string
+                                  nullable: true
+                            current_operator_access:
+                              type: object
+                              description: Acesso do operador logado sobre esta Conta Outlook; nao e o perfil da linha.
+                              properties:
+                                can_read:
+                                  type: boolean
+                                can_operate:
+                                  type: boolean
+                                source:
+                                  type: string
+                                  enum: [platform_admin, own, team, sector, global_calendar_profile, none]
+                                reason:
+                                  type: string
                             admin_governance:
                               type: object
                               properties:
+                                current_operator_access:
+                                  type: object
+                                  properties:
+                                    can_read:
+                                      type: boolean
+                                    can_operate:
+                                      type: boolean
+                                    source:
+                                      type: string
+                                    reason:
+                                      type: string
                                 current_admin:
                                   type: object
                                   properties:
@@ -574,27 +611,17 @@ paths:
                         type: object
         '403':
           description: Permissao administrativa ausente
-  /api/admin/calendar-accounts/{id}/admin-users/{userId}/calendar-access:
+  /api/admin/calendar-accounts/{id}/panel-access:
     patch:
       tags: [Admin]
-      summary: Ajusta acesso de calendario de um admin user a partir da conta
+      summary: Ajusta acesso ao painel da Conta Outlook
       description: >
-        Requer `admin.calendar_access.manage`. Esta rota nao grava perfil em
-        `calendar_accounts`; ela vincula opcionalmente o admin user a esta conta
-        em `admin_users.calendar_account_id` e grava o perfil em
-        `admin_user_calendar_access.profile_id`, que e o modelo efetivo usado
-        pelo microservico para filtrar contas, eventos, jobs, reconciliacao,
-        telemetria e acoes de sync.
+        Requer `admin.calendar_access.manage`. Grava a governanca funcional diretamente em
+        `calendar_accounts`; nao cria `admin_user` para cada Outlook.
       security:
         - adminSessionAuth: []
       parameters:
         - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: userId
           in: path
           required: true
           schema:
@@ -606,23 +633,30 @@ paths:
           application/json:
             schema:
               type: object
+              required: [panel_access_enabled, panel_access_status]
               properties:
+                panel_access_enabled:
+                  type: boolean
+                panel_access_status:
+                  type: string
+                  enum: [active, disabled]
                 calendar_access_profile:
                   type: string
                   nullable: true
-                  example: own_read_write
-                link_calendar_account:
-                  type: boolean
-                  default: true
+                  description: Aceita somente perfis de calendario; roles tecnicas como platform_admin sao rejeitadas.
+                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, calendar_global_access]
+                panel_access_notes:
+                  type: string
+                  nullable: true
       responses:
         '200':
-          description: Acesso atualizado e governanca da conta recalculada
+          description: Acesso ao painel atualizado na Conta Outlook. Resposta inclui mensagem "Apenas esta conta foi atualizada." e total de sessoes revogadas.
         '403':
           description: Permissao administrativa ausente
         '404':
-          description: Conta ou usuario nao encontrado
+          description: Conta Outlook nao encontrada
         '422':
-          description: Acesso invalido ou conta ja vinculada a outro admin user
+          description: Perfil de calendario invalido
   /api/admin/security/jwt/inspect:
     post:
       tags: [Admin]
@@ -2577,26 +2611,18 @@ components:
     AdminCalendarAccountAccess:
       type: object
       properties:
-        admin_user_id:
+        calendar_account_id:
           type: string
           format: uuid
-        admin_email:
+        owner_email:
           type: string
           format: email
-        linked_calendar_account_id:
-          type: string
-          format: uuid
-          nullable: true
-        linked_owner_email:
-          type: string
-          format: email
-          nullable: true
         profile:
           type: object
           properties:
             code:
               type: string
-              enum: [own_read_write, own_read_only, own_write_team_sector_read, own_write_team_sector_write, calendar_global_admin]
+              enum: [own_read_write, own_read_only, own_write_team_sector_read, own_write_team_sector_write, calendar_global_access]
             name:
               type: string
             description:
@@ -2609,12 +2635,12 @@ components:
           type: array
           items:
             type: string
-            enum: [own, team, sector, global, platform_admin]
+            enum: [own, team, sector, global_calendar_profile]
         write_sources:
           type: array
           items:
             type: string
-            enum: [own, team, sector, global, platform_admin]
+            enum: [own, team, sector, global_calendar_profile]
         reason:
           type: string
     EventType:

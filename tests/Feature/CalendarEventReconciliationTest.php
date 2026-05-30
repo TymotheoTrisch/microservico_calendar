@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Application\Admin\DTOs\AdminEntraJwtClaims;
+use App\Application\Admin\Actions\AdminAuthTokenService;
+use App\Infrastructure\Security\AdminEntraJwtValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
@@ -329,7 +332,6 @@ class CalendarEventReconciliationTest extends TestCase
     {
         Bus::fake();
 
-        $adminHeaders = $this->adminHeaders();
         $ownEventId = $this->seedScopedEvent('reconcile.scoped@example.test', 'team-scope', 'sector-scope');
         $foreignEventId = $this->seedScopedEvent('reconcile.foreign@example.test', 'team-foreign', 'sector-foreign');
         Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $ownEventId]);
@@ -342,8 +344,7 @@ class CalendarEventReconciliationTest extends TestCase
             ->where('calendar_event_id', $foreignEventId)
             ->value('id');
         $this->seedOperationsAdminRole();
-        $this->createLocalUserWithProfile($adminHeaders, 'reconcile.scoped@example.test', 'own_read_write', 'operations_admin');
-        $scopedHeaders = $this->adminHeaders('reconcile.scoped@example.test', 'ScopedPassword#123');
+        $scopedHeaders = $this->calendarAccountHeaders('reconcile.scoped@example.test', 'own_read_write');
 
         $ids = array_column(
             $this->withHeaders($scopedHeaders)
@@ -370,7 +371,7 @@ class CalendarEventReconciliationTest extends TestCase
 
         $this->withHeaders($scopedHeaders)
             ->postJson('/api/admin/reconciliation/findings/'.$foreignFindingId.'/ignore')
-            ->assertNotFound();
+            ->assertForbidden();
     }
 
     public function test_telemetry_includes_reconciliation_and_audits_analysis(): void
@@ -557,25 +558,46 @@ class CalendarEventReconciliationTest extends TestCase
     }
 
     /**
-     * @param  array<string, string>  $adminHeaders
+     * @return array<string, string>
      */
-    private function createLocalUserWithProfile(array $adminHeaders, string $email, string $profile, string $role): string
+    private function calendarAccountHeaders(string $email, string $profile): array
     {
         $accountId = DB::table('calendar_accounts')->where('owner_email', $email)->value('id');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', $profile)->value('id');
 
-        return (string) $this->withHeaders($adminHeaders)
-            ->postJson('/api/admin/security/users', [
-                'email' => $email,
-                'name' => $email,
-                'password' => 'ScopedPassword#123',
-                'roles' => [$role],
-                'status' => 'active',
-                'must_change_password' => false,
-                'calendar_account_id' => $accountId,
-                'calendar_access_profile' => $profile,
-            ])
-            ->assertCreated()
-            ->json('data.id');
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => $profileId,
+            'updated_at' => now(),
+        ]);
+
+        $this->app->instance(AdminEntraJwtValidator::class, new class extends AdminEntraJwtValidator {
+            public function __construct()
+            {
+            }
+
+            public function validate(string $jwt): AdminEntraJwtClaims
+            {
+                return new AdminEntraJwtClaims(
+                    'oid-'.str_replace(['@', '.'], '-', $jwt),
+                    'tenant-id',
+                    $jwt,
+                    $jwt,
+                    ['aud' => 'api://admin-api'],
+                );
+            }
+        });
+        $this->app->forgetInstance(AdminAuthTokenService::class);
+
+        $token = $this->postJson('/api/admin/auth/entra-login', [
+            'access_token' => $email,
+        ])->json('data.token');
+
+        return [
+            'Authorization' => 'Bearer '.$token,
+            'Accept' => 'application/json',
+        ];
     }
 
     private function seedOperationsAdminRole(): void

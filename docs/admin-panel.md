@@ -42,9 +42,9 @@ No backend local com PostgreSQL, mantenha `DB_TIMEZONE=America/Sao_Paulo` junto 
 
 ## 3. Login local, Microsoft Entra ID e bootstrap
 
-O modo operacional atual aceita usuarios administrativos locais persistidos em `admin_users`, com `password_hash`, `status`, roles e permissoes em banco. Esses usuarios nao precisam de `entra_object_id` enquanto o SSO Microsoft Entra ID real nao estiver pronto. O SSO continua preparado: o frontend usa MSAL no navegador para obter token interativo do Entra, envia esse token para `POST /api/admin/auth/entra-login` e recebe um token opaco de sessao administrativa emitido pelo backend.
+O modo operacional atual separa acesso tecnico e contas Outlook. `admin_users` guarda identidades locais/bootstrap, com `password_hash`, `status`, roles e permissoes tecnicas em banco. `calendar_accounts` representa os usuarios/contas Outlook reais. O SSO continua preparado: o frontend usa MSAL no navegador para obter token interativo do Entra, envia esse token para `POST /api/admin/auth/entra-login`, o backend localiza `calendar_accounts.owner_email`, valida `panel_access_enabled` e cria uma sessao opaca.
 
-O token Entra bruto nao e persistido. A tabela `admin_sessions` guarda apenas `token_hash`, validade, revogacao e metadados operacionais.
+O token Entra bruto nao e persistido. A tabela `admin_sessions` guarda apenas `token_hash`, validade, revogacao e metadados operacionais. Para sessoes `entra_calendar_account`, o middleware reidrata a Conta Outlook e o perfil a partir do banco; se `panel_access_enabled`, `panel_access_status` ou o perfil deixarem de permitir acesso, a sessao e bloqueada/revogada.
 
 Variaveis backend:
 
@@ -90,7 +90,7 @@ ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_DOMAINS=secullum.com.br
 ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_GROUP_IDS=
 ```
 
-O default seguro e desabilitado. Quando habilitado, o login Entra continua em `POST /api/admin/auth/entra-login`: se nao existir `admin_users` para o email, o backend valida dominio/grupo permitido, procura uma `calendar_account` ativa com `owner_email` igual ao email do token quando a politica exigir, cria o `admin_user`, preenche `admin_users.calendar_account_id`, atribui a role administrativa padrao e grava o perfil de calendario em `admin_user_calendar_access`. `calendar_accounts` continuam sendo recursos Outlook; nao viram usuarios administrativos.
+O default seguro e desabilitado. Quando habilitado, o login Entra continua em `POST /api/admin/auth/entra-login`: o backend valida o token, procura uma `calendar_account` ativa com `owner_email` igual ao email do token, exige `panel_access_enabled=true`, `panel_access_status=active` e perfil de calendario definido, grava metadados Entra na conta e cria sessao. Nao e criado `admin_user` duplicado para cada Outlook; `admin_users` continuam sendo acesso tecnico local/bootstrap.
 
 Bootstrap por `.env` permanece apenas para emergencia/primeira carga:
 
@@ -127,7 +127,7 @@ Rotas locais de seguranca:
 - `POST /api/admin/security/jwt/inspect`
 - `POST /api/admin/auth/refresh`
 
-O frontend armazena `expires_at`, renova a sessao antes de expirar e, em `401`, tenta refresh uma vez antes de limpar a sessao. Guardrails: nao e permitido desabilitar o ultimo `platform_admin` ativo nem remover sua ultima role `platform_admin`. Senhas e tokens nunca sao retornados pela API.
+O frontend armazena `expires_at`, renova a sessao antes de expirar e, em `401`, tenta refresh uma vez antes de limpar a sessao. Mudancas em acesso/perfil da Conta Outlook revogam sessoes dessa conta, entao a proxima request deve pedir novo login. Guardrails: nao e permitido desabilitar o ultimo `platform_admin` ativo nem remover sua ultima role `platform_admin`. Senhas e tokens nunca sao retornados pela API.
 
 Quando `admin_users.must_change_password=true`, o login e `GET /api/admin/auth/me` retornam essa flag. O backend bloqueia rotas operacionais com `403` e codigo `PASSWORD_CHANGE_REQUIRED`, permitindo apenas `GET /api/admin/auth/me`, `POST /api/admin/auth/change-password`, `POST /api/admin/auth/logout` e refresh de sessao. A troca valida a senha atual, exige senha forte, impede reutilizar a senha atual, limpa a flag, atualiza `password_changed_at`, revoga outras sessoes do mesmo usuario e audita `admin_password_changed`.
 
@@ -297,7 +297,7 @@ Mostra:
 - usuarios administrativos que podem editar;
 - origem do acesso: propria conta, equipe, setor ou `platform_admin`.
 
-O painel nao trata `admin_users` como calendar accounts. `admin_users` sao identidades humanas que acessam o painel e orquestram a operacao administrativa; `calendar_accounts` sao as mailboxes/calendarios Outlook operacionais. A governanca de leitura/escrita entre usuarios administrativos e contas Outlook e resolvida por `admin_user_calendar_access` contra `calendar_accounts`.
+O painel nao trata `admin_users` como usuarios Outlook. `admin_users` sao identidades tecnicas locais/bootstrap; `calendar_accounts` sao as mailboxes/calendarios Outlook operacionais e tambem a entidade funcional de governanca. A governanca de leitura/escrita e resolvida por `calendar_accounts.calendar_access_profile_id`, com `panel_access_enabled` controlando login humano via Entra.
 
 ### Jobs e reprocessamento
 
@@ -498,23 +498,23 @@ Essas rotas exigem `admin.security.read`. Elas retornam usuarios, sessoes e role
 
 `POST /api/admin/security/jwt/inspect` tambem exige `admin.security.read` e serve para suporte: identifica token opaco de sessao admin por hash local ou decodifica claims de JWT Entra/Graph sem persistir nem retornar o token bruto. JWTs aparecem como `decoded_unverified`, porque a inspecao e diagnostica; a validacao real de assinatura continua nos middlewares de autenticacao.
 
-Cada `admin_user` pode receber um vinculo opcional com uma `calendar_account` e um perfil de acesso a contas/calendarios Outlook:
+Cada `calendar_account` pode receber acesso ao painel e um perfil de acesso a contas/calendarios Outlook:
 
 - `own_read_only`: le somente a propria conta.
 - `own_read_write`: le e executa acoes somente na propria conta.
 - `own_write_team_sector_read`: le/escreve a propria conta e visualiza equipe/setor.
 - `own_write_team_sector_write`: le/escreve a propria conta e equipe/setor.
-- `calendar_global_admin`: leitura/escrita total de calendario.
+- `calendar_global_access`: todos os calendarios, com leitura e operacao.
 
-Conta propria e definida por `admin_users.calendar_account_id == calendar_accounts.id`. Escopo de equipe/setor compara os snapshots locais `team_code` e `sector_code` da conta Outlook vinculada ao usuario com a conta alvo. Se o admin user nao tiver conta vinculada, `own`, `team` e `sector` nao concedem acesso; apenas perfil global ou role `platform_admin` funcionam.
+Conta propria e a propria `calendar_accounts.id` autenticada. Escopo de equipe/setor compara os snapshots locais `team_code` e `sector_code` da conta Outlook autenticada com a conta alvo. Se a conta nao tiver perfil, `own`, `team` e `sector` nao concedem acesso. `calendar_global_access` e o perfil global de calendario; `platform_admin` e somente role tecnica local/bootstrap.
 
-O perfil pode ser atribuido na tela de Usuarios administrativos ou pela acao **Ajustar acesso** na tela de Contas. A acao de Contas tambem grava em `admin_users.calendar_account_id`, porque o escopo `own` precisa de uma conta Outlook vinculada. Roles continuam controlando o acesso ao painel (`admin.graph.read`, `admin.sync.execute`, etc.); o perfil de calendario controla quais contas Outlook esse usuario pode visualizar ou operar. A governanca exibida em Contas mostra quais admin users conseguem ler ou editar a conta selecionada e por qual origem: propria conta, equipe, setor, perfil global ou `platform_admin`.
+O perfil e atribuido pela acao **Editar login e perfil da Conta Outlook** na tela **Contas Outlook**. Essa acao grava em `calendar_accounts.panel_access_enabled`, `panel_access_status` e `calendar_access_profile_id`. O checkbox de login controla apenas se a Conta Outlook pode entrar no painel via Entra ID; o perfil de calendario controla quais contas Outlook a conta autenticada pode visualizar ou operar. A tela **Acesso local/bootstrap** nao cria nem governa usuarios Outlook. Roles tecnicas continuam controlando bootstrap local e nao aparecem no dropdown de perfis de calendario.
 
 Separacao de autorizacao:
 
 - `admin.users.manage`: cria/edita dados basicos do usuario administrativo, status e senha local.
 - `admin.roles.manage`: altera roles administrativas do painel.
-- `admin.calendar_access.manage`: altera vinculo com conta Outlook e perfil de calendario.
+- `admin.calendar_access.manage`: altera acesso ao painel e perfil de calendario diretamente em Contas Outlook.
 
 ## 6. Como diagnosticar evento com falha
 
@@ -573,8 +573,8 @@ Verifique:
 - redirect URI configurada no App Registration SPA;
 - scope usado por `VITE_ADMIN_ENTRA_SCOPE`;
 - se o App Registration de recurso expoe o scope delegado `access_as_user`;
-- se o usuario existe em `admin_users` e esta `active`;
-- se `ADMIN_ENTRA_AUTO_PROVISION_ENABLED=true`, se dominio/grupo estao permitidos e, quando `ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT=true`, se existe `calendar_accounts.owner_email` ativo igual ao email do token.
+- se existe `calendar_accounts.owner_email` ativo igual ao email do token;
+- se `panel_access_enabled=true`, `panel_access_status=active` e ha perfil de calendario na conta.
 
 ### Tela vazia
 

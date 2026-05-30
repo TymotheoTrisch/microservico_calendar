@@ -189,20 +189,6 @@ export type AdminSecurityUser = {
   permissions: string[];
   entra_object_id: string | null;
   entra_tenant_id: string | null;
-  calendar_account_id: string | null;
-  calendar_account: {
-    id: string;
-    owner_email: string;
-    provider: string;
-    source_system: string;
-    team_code: string | null;
-    team_name: string | null;
-    sector_code: string | null;
-    sector_name: string | null;
-  } | null;
-  calendar_access_profile: AdminCalendarAccessProfile | null;
-  calendar_access_permissions: string[];
-  calendar_access_explanation: string;
   has_local_password: boolean;
   must_change_password: boolean;
   last_login_at: string | null;

@@ -258,27 +258,6 @@ export const adminApi = {
     }
   },
 
-  async updateCalendarAccountUserAccess(
-    accountId: string,
-    userId: string,
-    input: { calendar_access_profile: string | null; link_calendar_account?: boolean },
-  ): Promise<{ user: AdminSecurityUser; admin_governance: unknown }> {
-    try {
-      const response = await httpClient.patch(`/calendar-accounts/${accountId}/admin-users/${userId}/calendar-access`, input);
-      const parsed = adminSecurityUserResponseSchema.parse({
-        data: response.data.data.user,
-        meta: response.data.meta,
-      });
-
-      return {
-        user: parsed.data as AdminSecurityUser,
-        admin_governance: response.data.data.admin_governance,
-      };
-    } catch (error) {
-      throw toAdminApiException(error);
-    }
-  },
-
   async reprocessEvent(eventId: string): Promise<AdminOperationAccepted> {
     try {
       const response = await httpClient.post(`/events/${eventId}/reprocess`);
@@ -355,6 +334,29 @@ export const adminApi = {
     try {
       const response = await httpClient.post('/security/jwt/inspect', { token });
       return adminJwtInspectResponseSchema.parse(response.data).data as AdminJwtInspection;
+    } catch (error) {
+      throw toAdminApiException(error);
+    }
+  },
+
+  async updateCalendarAccountPanelAccess(
+    accountId: string,
+    input: {
+      panel_access_enabled: boolean;
+      panel_access_status: 'active' | 'disabled';
+      calendar_access_profile: string | null;
+      panel_access_notes?: string | null;
+    },
+  ): Promise<{ message?: string; account: Record<string, unknown>; admin_governance: unknown; revoked_sessions?: number }> {
+    try {
+      const response = await httpClient.patch(`/calendar-accounts/${accountId}/panel-access`, input);
+
+      return {
+        message: response.data.data.message,
+        account: response.data.data.account,
+        admin_governance: response.data.data.admin_governance,
+        revoked_sessions: response.data.data.revoked_sessions,
+      };
     } catch (error) {
       throw toAdminApiException(error);
     }
