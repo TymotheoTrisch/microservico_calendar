@@ -8,10 +8,16 @@ import { StatusBadge } from '../shared/components/StatusBadge';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
+import { hasPermission } from '../auth/permissions';
+import { useAuth } from '../auth/useAuth';
 import type { AdminSecurityUser } from '../types/admin';
 
 export function SecurityUsersPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canManageRoles = hasPermission(user?.permissions, 'admin.roles.manage');
+  const canManageCalendarAccess = hasPermission(user?.permissions, 'admin.calendar_access.manage');
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState('');
   const [role, setRole] = useState('');
@@ -20,8 +26,12 @@ export function SecurityUsersPage() {
     queryKey: ['admin-security-users', email, status, role],
     queryFn: () => adminApi.securityUsers({ email, status, role, per_page: 50 }),
   });
-  const rolesQuery = useQuery({ queryKey: ['admin-security-roles'], queryFn: adminApi.securityRoles });
+  const rolesQuery = useQuery({ queryKey: ['admin-security-roles'], queryFn: adminApi.securityRoles, enabled: canManageRoles });
+  const accountsQuery = useQuery({ queryKey: ['admin-calendar-accounts-user-links'], queryFn: () => adminApi.calendarAccounts({ per_page: 100 }), enabled: canManageCalendarAccess });
+  const accessProfilesQuery = useQuery({ queryKey: ['admin-calendar-access-profiles'], queryFn: adminApi.calendarAccessProfiles, enabled: canManageCalendarAccess });
   const roles = rolesQuery.data ?? [];
+  const accounts = accountsQuery.data?.items ?? [];
+  const accessProfiles = accessProfilesQuery.data ?? [];
   const roleNames = useMemo(() => roles.map((item) => item.name), [roles]);
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['admin-security-users'] });
   const createMutation = useMutation({ mutationFn: adminApi.createSecurityUser, onSuccess: invalidate });
@@ -41,14 +51,24 @@ export function SecurityUsersPage() {
   function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    createMutation.mutate({
+    const input: Record<string, unknown> = {
       email: String(form.get('email') ?? ''),
-      name: String(form.get('name') ?? ''),
-      password: String(form.get('password') ?? ''),
+      name: optionalFormValue(form, 'name'),
+      password: optionalFormValue(form, 'password'),
       status: String(form.get('status') ?? 'active'),
-      roles: [String(form.get('role') ?? 'operations_viewer')],
       must_change_password: form.get('must_change_password') === 'on',
-    });
+    };
+
+    if (canManageRoles) {
+      input.roles = [String(form.get('role') ?? 'operations_viewer')];
+    }
+
+    if (canManageCalendarAccess) {
+      input.calendar_account_id = optionalFormValue(form, 'calendar_account_id');
+      input.calendar_access_profile = optionalFormValue(form, 'calendar_access_profile');
+    }
+
+    createMutation.mutate(input);
     event.currentTarget.reset();
   }
 
@@ -60,20 +80,30 @@ export function SecurityUsersPage() {
     }
 
     const form = new FormData(event.currentTarget);
+    const input: Record<string, unknown> = {
+      name: String(form.get('name') ?? selected.name),
+      status: String(form.get('status') ?? selected.status),
+      must_change_password: form.get('must_change_password') === 'on',
+    };
+
+    if (canManageRoles) {
+      input.roles = [String(form.get('role') ?? selected.roles[0] ?? 'operations_viewer')];
+    }
+
+    if (canManageCalendarAccess) {
+      input.calendar_account_id = optionalFormValue(form, 'calendar_account_id');
+      input.calendar_access_profile = optionalFormValue(form, 'calendar_access_profile');
+    }
+
     updateMutation.mutate({
       id: selected.id,
-      input: {
-        name: String(form.get('name') ?? selected.name),
-        status: String(form.get('status') ?? selected.status),
-        roles: [String(form.get('role') ?? selected.roles[0] ?? 'operations_viewer')],
-        must_change_password: form.get('must_change_password') === 'on',
-      },
+      input,
     });
   }
 
   return (
     <>
-      <PageHeader title="Usuarios administrativos" description="Governanca local de acesso ao painel sem depender do Microsoft Entra ID real." />
+      <PageHeader title="Usuarios administrativos" description="Autorize quem acessa o painel, quais roles administrativas possui e quais contas Outlook pode operar." />
 
       <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
         <div className="space-y-4">
@@ -108,8 +138,20 @@ export function SecurityUsersPage() {
               { key: 'email', header: 'Usuario', render: (item) => <div><p className="font-medium text-ink">{item.email}</p><p className="text-xs text-slate-500">{item.name}</p></div> },
               { key: 'status', header: 'Status', render: (item) => <StatusBadge value={item.status} /> },
               { key: 'roles', header: 'Roles', render: (item) => item.roles.join(', ') || '-' },
+              { key: 'calendar_account', header: 'Conta Outlook vinculada', render: (item) => (
+                <div>
+                  <p className="font-medium text-ink">{item.calendar_account?.owner_email ?? '-'}</p>
+                  <p className="text-xs text-slate-500">{item.calendar_account ? [item.calendar_account.team_name, item.calendar_account.sector_name].filter(Boolean).join(' / ') || '-' : 'Sem vinculo'}</p>
+                </div>
+              ) },
+              { key: 'calendar_profile', header: 'Perfil calendario', render: (item) => (
+                <div>
+                  <p>{item.calendar_access_profile?.name ?? 'Sem perfil'}</p>
+                  <p className="text-xs text-slate-500">{item.calendar_access_permissions?.slice(0, 3).join(', ') || 'Sem permissoes Outlook'}</p>
+                </div>
+              ) },
               { key: 'local', header: 'Senha local', render: (item) => item.has_local_password ? 'Configurada' : 'Nao configurada' },
-              { key: 'last_login', header: 'Ultimo login', render: (item) => item.last_login_at ? new Date(item.last_login_at).toLocaleString('pt-BR') : '-' },
+              { key: 'last_login', header: 'Ultimo login', render: (item) => formatOperationalDateTime(item.last_login_at) },
               {
                 key: 'actions',
                 header: 'Acoes',
@@ -136,14 +178,28 @@ export function SecurityUsersPage() {
 
         <div className="space-y-4">
           <Card>
-            <h2 className="mb-3 text-sm font-semibold text-ink">Criar usuario</h2>
+            <h2 className="mb-3 text-sm font-semibold text-ink">Autorizar acesso</h2>
             <form className="space-y-3" onSubmit={handleCreate}>
               <input name="email" type="email" required className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="email@empresa.com" />
-              <input name="name" required className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Nome" />
-              <input name="password" type="password" minLength={12} className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Senha inicial" />
-              <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="operations_viewer">
-                {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
+              <input name="name" className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Nome opcional" />
+              <input name="password" type="password" minLength={12} className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Senha local opcional" />
+              {canManageRoles ? (
+                <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="operations_viewer">
+                  {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              ) : <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">Sem admin.roles.manage: roles administrativas nao podem ser alteradas por esta sessao.</p>}
+              {canManageCalendarAccess ? (
+                <>
+                  <select name="calendar_account_id" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="">
+                    <option value="">Sem conta Outlook vinculada</option>
+                    {accounts.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.owner_email ?? item.id)}</option>)}
+                  </select>
+                  <select name="calendar_access_profile" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="">
+                    <option value="">Sem perfil de calendario</option>
+                    {accessProfiles.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
+                  </select>
+                </>
+              ) : <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">Sem admin.calendar_access.manage: vinculo Outlook e perfil de calendario nao podem ser alterados por esta sessao.</p>}
               <select name="status" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="active">
                 <option value="active">Ativo</option>
                 <option value="disabled">Desabilitado</option>
@@ -154,20 +210,36 @@ export function SecurityUsersPage() {
               </label>
               <Button type="submit" disabled={createMutation.isPending}>
                 <UserPlus className="h-4 w-4" aria-hidden="true" />
-                Criar
+                Autorizar
               </Button>
+              <p className="text-xs text-slate-500">Isto cria apenas a identidade administrativa do painel. A conta Outlook vinculada deve existir previamente e continua sendo recurso operacional.</p>
             </form>
           </Card>
 
           {selected ? (
             <Card>
               <h2 className="mb-3 text-sm font-semibold text-ink">Editar usuario</h2>
-              <form className="space-y-3" onSubmit={handleUpdate}>
+              <form key={selected.id} className="space-y-3" onSubmit={handleUpdate}>
                 <p className="text-sm text-slate-600">{selected.email}</p>
                 <input name="name" defaultValue={selected.name} required className="h-10 w-full rounded-md border border-border px-3 text-sm" />
-                <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.roles[0] ?? 'operations_viewer'}>
-                  {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
+                {canManageRoles ? (
+                  <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.roles[0] ?? 'operations_viewer'}>
+                    {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                ) : <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm text-slate-600">Roles atuais: {selected.roles.join(', ') || '-'}</p>}
+                {canManageCalendarAccess ? (
+                  <>
+                    <select name="calendar_account_id" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.calendar_account_id ?? ''}>
+                      <option value="">Sem conta Outlook vinculada</option>
+                      {accounts.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.owner_email ?? item.id)}</option>)}
+                    </select>
+                    <select name="calendar_access_profile" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.calendar_access_profile?.code ?? ''}>
+                      <option value="">Sem perfil de calendario</option>
+                      {accessProfiles.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
+                    </select>
+                  </>
+                ) : <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm text-slate-600">Perfil de calendario atual: {selected.calendar_access_profile?.name ?? 'Sem perfil'}.</p>}
+                <p className="text-xs text-slate-500">O perfil de calendario controla quais contas Outlook este usuario pode visualizar ou operar; roles continuam controlando acesso administrativo ao painel.</p>
                 <select name="status" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.status}>
                   <option value="active">Ativo</option>
                   <option value="disabled">Desabilitado</option>
@@ -184,4 +256,10 @@ export function SecurityUsersPage() {
       </div>
     </>
   );
+}
+
+function optionalFormValue(form: FormData, field: string): string | null {
+  const value = String(form.get(field) ?? '').trim();
+
+  return value === '' ? null : value;
 }

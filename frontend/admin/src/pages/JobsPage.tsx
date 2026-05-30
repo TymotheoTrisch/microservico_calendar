@@ -9,6 +9,7 @@ import { PageHeader } from '../shared/components/PageHeader';
 import { StatusBadge } from '../shared/components/StatusBadge';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
 import type { AdminListFilters } from '../types/admin';
 
 export function JobsPage() {
@@ -29,7 +30,15 @@ export function JobsPage() {
       <PageHeader title="Jobs" description="Monitor operacional de sincronização, publicação Graph e reprocessamento controlado." />
       <div className="space-y-4">
         <FilterBar search={filters.search} onSearchChange={(search) => setFilters((current) => ({ ...current, search, page: 1 }))} onClear={() => setFilters({ page: 1, per_page: 25 })}>
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="status" value={filters.status ?? ''} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value, page: 1 }))} />
+          <select className="h-10 rounded-md border border-border px-3 text-sm" value={filters.status ?? ''} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value, page: 1 }))}>
+            <option value="">Todos os status</option>
+            <option value="pending">Pendente</option>
+            <option value="queued">Na fila</option>
+            <option value="processing">Processando</option>
+            <option value="running">Em execução</option>
+            <option value="completed">Concluído</option>
+            <option value="failed">Falhou</option>
+          </select>
           <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="job_type" value={filters.job_type ?? ''} onChange={(event) => setFilters((current) => ({ ...current, job_type: event.target.value, page: 1 }))} />
           <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="calendar_account_id" value={filters.calendar_account_id ?? ''} onChange={(event) => setFilters((current) => ({ ...current, calendar_account_id: event.target.value, page: 1 }))} />
         </FilterBar>
@@ -59,7 +68,7 @@ export function JobsPage() {
                 { key: 'status', header: 'Status', render: (item) => <StatusBadge value={item.status} /> },
                 { key: 'account', header: 'Conta', render: (item) => <span className="font-mono text-xs">{String(item.calendar_account_id ?? '-')}</span> },
                 { key: 'error', header: 'Erro', render: (item) => String(item.error_code ?? '-') },
-                { key: 'updated', header: 'Atualizado', render: (item) => String(item.updated_at ?? '-') },
+                { key: 'updated', header: 'Atualizado', render: (item) => formatOperationalDateTime(item.updated_at) },
                 {
                   key: 'actions',
                   header: 'Ações',
@@ -83,7 +92,7 @@ export function JobsPage() {
                 },
               ]}
             />
-            {items[0] ? <JsonPreview title="Payload do job mais recente" data={items[0]} /> : null}
+            {items[0] ? <JsonPreview title="Ver payload técnico do job mais recente" data={items[0]} /> : null}
           </>
         ) : null}
       </div>

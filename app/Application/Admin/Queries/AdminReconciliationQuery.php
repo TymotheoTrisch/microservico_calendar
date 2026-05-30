@@ -2,12 +2,14 @@
 
 namespace App\Application\Admin\Queries;
 
+use App\Application\Admin\Actions\AdminCalendarAccessService;
 use App\Application\Services\CalendarEventReconciliationService;
 use App\Application\Services\AuditTrailService;
 use App\Infrastructure\Persistence\Models\AuditLogModel;
 use App\Infrastructure\Persistence\Models\CalendarEventReconciliationFindingModel;
 use App\Infrastructure\Persistence\Models\ReconciliationAlertModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Database\Eloquent\Builder;
 
 final class AdminReconciliationQuery
@@ -15,6 +17,8 @@ final class AdminReconciliationQuery
     public function __construct(
         private readonly CalendarEventReconciliationService $reconciliation,
         private readonly AuditTrailService $auditTrailService,
+        private readonly AdminCalendarAccessService $calendarAccess,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
     )
     {
     }
@@ -26,6 +30,15 @@ final class AdminReconciliationQuery
     public function findings(array $filters): array
     {
         $query = CalendarEventReconciliationFindingModel::query()->with(['event', 'account']);
+        $readableAccountIds = $this->calendarAccess->readableAccountIds();
+
+        $query->where(function (Builder $scope) use ($readableAccountIds): void {
+            if ($readableAccountIds !== []) {
+                $scope->whereIn('calendar_account_id', $readableAccountIds);
+            }
+
+            $scope->orWhereHas('event', fn (Builder $event) => $this->calendarAccess->applyReadableEvents($event));
+        });
 
         foreach (['status', 'severity', 'finding_code', 'recommended_action', 'calendar_account_id', 'calendar_event_id'] as $field) {
             if (($filters[$field] ?? null) !== null && $filters[$field] !== '') {
@@ -34,7 +47,17 @@ final class AdminReconciliationQuery
         }
 
         if (($filters['owner_email'] ?? null) !== null && $filters['owner_email'] !== '') {
-            $query->whereRaw('lower(owner_email) = ?', [mb_strtolower((string) $filters['owner_email'])]);
+            $query->whereRaw('lower(owner_email) like ?', ['%'.mb_strtolower((string) $filters['owner_email']).'%']);
+        }
+
+        if (($filters['search'] ?? null) !== null && $filters['search'] !== '') {
+            $search = '%'.mb_strtolower((string) $filters['search']).'%';
+            $query->where(function (Builder $inner) use ($search): void {
+                $inner->whereRaw('lower(finding_code) like ?', [$search])
+                    ->orWhereRaw('lower(recommended_action) like ?', [$search])
+                    ->orWhereRaw('lower(owner_email) like ?', [$search])
+                    ->orWhereRaw('lower(message) like ?', [$search]);
+            });
         }
 
         if (($filters['only_auto_repairable'] ?? false) === true) {
@@ -60,7 +83,7 @@ final class AdminReconciliationQuery
      */
     public function finding(string $id): ?array
     {
-        $finding = CalendarEventReconciliationFindingModel::query()->with(['event', 'account'])->find($id);
+        $finding = $this->scopedFindingsQuery()->with(['event', 'account'])->find($id);
 
         return $finding instanceof CalendarEventReconciliationFindingModel ? $this->map($finding) : null;
     }
@@ -71,12 +94,12 @@ final class AdminReconciliationQuery
     public function summary(): array
     {
         $activeStatuses = ['open', 'reopened', 'failed_repair', 'running_action'];
-        $base = CalendarEventReconciliationFindingModel::query()->whereIn('status', $activeStatuses);
-        $resolved24h = CalendarEventReconciliationFindingModel::query()
+        $base = $this->scopedFindingsQuery()->whereIn('status', $activeStatuses);
+        $resolved24h = $this->scopedFindingsQuery()
             ->where('status', 'resolved')
             ->where('resolved_at', '>=', now()->subDay())
             ->count();
-        $reopened24h = CalendarEventReconciliationFindingModel::query()
+        $reopened24h = $this->scopedFindingsQuery()
             ->where('status', 'reopened')
             ->where('updated_at', '>=', now()->subDay())
             ->count();
@@ -132,7 +155,7 @@ final class AdminReconciliationQuery
             'total_info' => (clone $base)->where('severity', 'info')->count(),
             'total_auto_repairable' => (clone $base)->where('auto_repairable', true)->where('safe_to_run', true)->count(),
             'total_manual_review' => $manualReview,
-            'total_ignored' => CalendarEventReconciliationFindingModel::query()->where('status', 'ignored')->count(),
+            'total_ignored' => $this->scopedFindingsQuery()->where('status', 'ignored')->count(),
             'total_resolved_24h' => $resolved24h,
             'total_reopened_24h' => $reopened24h,
             'top_finding_codes' => $topCodes,
@@ -142,10 +165,12 @@ final class AdminReconciliationQuery
                 ->where('status', 'running_action')
                 ->where('action_started_at', '<=', now()->subMinutes((int) config('services.reconciliation.stale_processing_minutes', 30)))
                 ->count(),
-            'last_scheduler_run' => optional($lastScheduler?->getAttribute('created_at'))->toIso8601String(),
+            'last_scheduler_run' => $this->formatDate($lastScheduler?->getAttribute('created_at')),
             'last_scheduler_status' => $lastScheduler?->getAttribute('status'),
             'scheduler_enabled' => (bool) config('services.reconciliation.scheduler_enabled', false),
+            'scheduler_interval_minutes' => (int) config('services.reconciliation.scheduler_interval_minutes', 15),
             'auto_repair_enabled' => (bool) config('services.reconciliation.auto_repair_enabled', false),
+            'auto_repair_policy' => 'safe_actions_only',
             'recommended_focus' => $this->recommendedFocus($critical, $error, $manualReview),
         ];
     }
@@ -174,6 +199,20 @@ final class AdminReconciliationQuery
                 ->values()
                 ->all(),
         ];
+    }
+
+    private function scopedFindingsQuery(): Builder
+    {
+        $query = CalendarEventReconciliationFindingModel::query();
+        $readableAccountIds = $this->calendarAccess->readableAccountIds();
+
+        return $query->where(function (Builder $scope) use ($readableAccountIds): void {
+            if ($readableAccountIds !== []) {
+                $scope->whereIn('calendar_account_id', $readableAccountIds);
+            }
+
+            $scope->orWhereHas('event', fn (Builder $event) => $this->calendarAccess->applyReadableEvents($event));
+        });
     }
 
     /**
@@ -262,14 +301,21 @@ final class AdminReconciliationQuery
             'sector_code' => $account->getAttribute('sector_code'),
             'sector_name' => $account->getAttribute('sector_name'),
         ] : null;
-        $payload['latest_job'] = SyncJobModel::query()
+        $latestJob = SyncJobModel::query()
             ->where(function (Builder $query) use ($finding): void {
                 $eventId = (string) $finding->getAttribute('calendar_event_id');
                 $query->where('payload->event_id', $eventId)
                     ->orWhere('payload->calendar_event_id', $eventId);
             })
             ->orderByDesc('updated_at')
-            ->first()?->only(['id', 'job_type', 'status', 'error_code', 'updated_at']);
+            ->first();
+        $payload['latest_job'] = $latestJob instanceof SyncJobModel ? [
+            'id' => $latestJob->getAttribute('id'),
+            'job_type' => $latestJob->getAttribute('job_type'),
+            'status' => $latestJob->getAttribute('status'),
+            'error_code' => $latestJob->getAttribute('error_code'),
+            'updated_at' => $this->formatDate($latestJob->getAttribute('updated_at')),
+        ] : null;
         $payload['links'] = [
             'event' => $finding->getAttribute('calendar_event_id') ? '/admin/events/'.$finding->getAttribute('calendar_event_id') : null,
             'account' => $finding->getAttribute('calendar_account_id') ? '/admin/graph/accounts?calendar_account_id='.$finding->getAttribute('calendar_account_id') : null,
@@ -291,10 +337,17 @@ final class AdminReconciliationQuery
             'message' => $alert->getAttribute('message'),
             'status' => $alert->getAttribute('status'),
             'context' => $alert->getAttribute('context') ?? [],
-            'created_at' => optional($alert->getAttribute('created_at'))->toIso8601String(),
-            'acknowledged_at' => optional($alert->getAttribute('acknowledged_at'))->toIso8601String(),
-            'resolved_at' => optional($alert->getAttribute('resolved_at'))->toIso8601String(),
+            'created_at' => $this->formatDate($alert->getAttribute('created_at')),
+            'acknowledged_at' => $this->formatDate($alert->getAttribute('acknowledged_at')),
+            'resolved_at' => $this->formatDate($alert->getAttribute('resolved_at')),
         ];
+    }
+
+    private function formatDate(mixed $value): ?string
+    {
+        return $value instanceof \DateTimeInterface || is_string($value)
+            ? $this->dateTimeFormatter->format($value)
+            : null;
     }
 
     private function recommendedFocus(int $critical, int $error, int $manualReview): string

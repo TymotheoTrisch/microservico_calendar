@@ -2,6 +2,12 @@
 
 O Reconciliation Engine identifica inconsistências locais entre eventos Calendar Global, links Graph, jobs, checkpoints e diagnostics. Ele não faz leitura Graph em telas GET e não executa reparo destrutivo.
 
+## Timezone operacional
+
+Findings, alertas, execuções do scheduler, stale detection e auditoria de reconciliação usam timestamps operacionais em UTC. A API serializa esses campos em ISO8601 UTC com `Z`; o painel converte para `VITE_ADMIN_DISPLAY_TIMEZONE`.
+
+Campos funcionais de evento exibidos como evidência (`starts_at`, `ends_at`, `timezone`) continuam representando a semântica do calendário e não são normalizados pela regra operacional.
+
 ## Problemas detectados
 
 - `missing_graph_link`: evento Calendar Global ativo sem link Microsoft Graph ativo.
@@ -16,7 +22,11 @@ O Reconciliation Engine identifica inconsistências locais entre eventos Calenda
 - `organization_unresolved`: snapshot de equipe/setor pendente, conflito ou não resolvido.
 - `timezone_unmapped`: timezone Graph caiu em fallback.
 - `sync_checkpoint_missing`: conta sem checkpoint local.
-- `last_sync_failed`: último sync da conta falhou.
+- `sync_checkpoint_expired`: último sync falhou porque o checkpoint delta do Microsoft Graph expirou; a ação segura é `run_full_sync`.
+- `incremental_sync_failed`: sync incremental da conta falhou por motivo operacional que exige revisão.
+- `graph_auth_failed`: sync falhou por autenticação/autorização Graph.
+- `graph_throttled`: sync falhou por limitação Graph/rate limit.
+- `last_sync_failed`: legado; novas falhas de conta devem usar findings específicos.
 
 ## Severidades
 
@@ -28,6 +38,7 @@ O Reconciliation Engine identifica inconsistências locais entre eventos Calenda
 ## Ações seguras
 
 - `reprocess_failed_job`: cria novo job a partir do último job falho reprocessável.
+- `run_full_sync`: agenda full sync da conta para reconstruir o deltaLink sem alterar `event_links` válidos.
 - `rehydrate_event`: agenda job `admin_event_rehydrate`.
 - `run_range_sync`: agenda sync range para a conta e período do evento.
 - `mark_requires_manual_review`: registra que a correção automática não é segura.
@@ -135,7 +146,9 @@ Permissões:
 
 ## Painel admin
 
-O menu **Reconciliação** exibe cards executivos, status de scheduler e auto-repair, top finding codes, alertas abertos, filtros rápidos e a lista de findings persistidos. O dashboard principal também mostra findings abertos, críticos e alertas.
+O menu **Reconciliação** exibe cards executivos, status de scheduler e auto-repair, top finding codes, alertas abertos, filtros rápidos e a lista de findings persistidos. Quando scheduler ou auto-repair estiverem desligados por variavel de ambiente, o painel mostra "inativo por configuração". O dashboard principal também mostra findings abertos, críticos, alertas e os motivos objetivos do status geral "Atenção".
+
+Os filtros booleanos da API aceitam `true`, `false`, `1` e `0` em query string. A busca textual faz correspondencia parcial por owner, finding code, acao recomendada e mensagem.
 
 Use **Executar** apenas quando o painel indicar ação segura. Use **Ignorar** para achados revisados manualmente e sem ação necessária.
 

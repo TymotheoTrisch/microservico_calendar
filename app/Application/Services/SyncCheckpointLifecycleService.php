@@ -37,4 +37,17 @@ class SyncCheckpointLifecycleService
     {
         return $this->repository->findByProviderAndKey($provider, $checkpointKey);
     }
+
+    /**
+     * @param  array<string, mixed>|null  $metadata
+     */
+    public function invalidate(
+        string $provider,
+        string $checkpointKey,
+        ?string $calendarAccountId,
+        string $reason,
+        ?array $metadata = null,
+    ): SyncCheckpoint {
+        return $this->repository->invalidate($provider, $checkpointKey, $calendarAccountId, $reason, $metadata);
+    }
 }

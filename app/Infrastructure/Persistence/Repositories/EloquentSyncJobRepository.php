@@ -8,7 +8,7 @@ use App\Application\DTOs\SyncStatusOutput;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Persistence\Models\SyncCheckpointModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
-use DateTimeInterface;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Database\Eloquent\Builder;
 
 class EloquentSyncJobRepository implements SyncJobRepositoryInterface
@@ -24,6 +24,10 @@ class EloquentSyncJobRepository implements SyncJobRepositoryInterface
         'graph_calendar_global_cancel',
         'graph_calendar_global_forward',
     ];
+
+    public function __construct(private readonly OperationalDateTimeFormatter $dateTimeFormatter)
+    {
+    }
 
     public function getSyncStatus(?CalendarEventQueryFilters $filters = null): SyncStatusOutput
     {
@@ -76,15 +80,15 @@ class EloquentSyncJobRepository implements SyncJobRepositoryInterface
             'status' => $job->status,
             'provider' => $job->provider,
             'calendar_account_id' => $job->calendar_account_id,
-            'started_at' => $job->started_at?->format(DateTimeInterface::ATOM),
-            'finished_at' => $job->finished_at?->format(DateTimeInterface::ATOM),
+            'started_at' => $this->formatDate($job->started_at),
+            'finished_at' => $this->formatDate($job->finished_at),
             'checkpoint_token' => $job->checkpoint_token,
             'processed_count' => (int) $job->processed_count,
             'failed_count' => (int) $job->failed_count,
             'error_code' => $job->error_code,
             'error_message' => $job->error_message,
-            'created_at' => $job->created_at?->format(DateTimeInterface::ATOM),
-            'updated_at' => $job->updated_at?->format(DateTimeInterface::ATOM),
+            'created_at' => $this->formatDate($job->created_at),
+            'updated_at' => $this->formatDate($job->updated_at),
         ];
     }
 
@@ -117,7 +121,7 @@ class EloquentSyncJobRepository implements SyncJobRepositoryInterface
                     'leader_email' => $account->leader_email,
                     'organization_resolution_status' => $account->organization_resolution_status,
                     'organization_resolution_source' => $account->organization_resolution_source,
-                    'last_synced_at' => $checkpoint?->synced_at?->format(DateTimeInterface::ATOM),
+                    'last_synced_at' => $this->formatDate($checkpoint?->synced_at),
                     'checkpoint_token' => $checkpoint?->checkpoint_token,
                     'last_job_status' => $lastSyncJob?->status,
                     'last_job_error_code' => $lastSyncJob?->error_code,
@@ -149,9 +153,16 @@ class EloquentSyncJobRepository implements SyncJobRepositoryInterface
                 'calendar_account_id' => $job->calendar_account_id,
                 'error_code' => $job->error_code,
                 'error_message' => $job->error_message,
-                'updated_at' => $job->updated_at?->format(DateTimeInterface::ATOM),
+                'updated_at' => $this->formatDate($job->updated_at),
             ])
             ->all();
+    }
+
+    private function formatDate(mixed $value): ?string
+    {
+        return $value instanceof \DateTimeInterface || is_string($value)
+            ? $this->dateTimeFormatter->format($value)
+            : null;
     }
 
     /**

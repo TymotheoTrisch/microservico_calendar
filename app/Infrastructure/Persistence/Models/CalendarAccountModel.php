@@ -25,8 +25,11 @@ class CalendarAccountModel extends Model
         return [
             'external_identifiers' => 'array',
             'sync_enabled' => 'boolean',
+            'requires_resync' => 'boolean',
             'organization_resolved_at' => 'immutable_datetime',
             'last_synced_at' => 'immutable_datetime',
+            'last_successful_sync_at' => 'immutable_datetime',
+            'last_failed_sync_at' => 'immutable_datetime',
             'created_at' => 'immutable_datetime',
             'updated_at' => 'immutable_datetime',
             'deleted_at' => 'immutable_datetime',
@@ -37,4 +40,5 @@ class CalendarAccountModel extends Model
     {
         return $this->hasMany(CalendarEventModel::class, 'calendar_account_id');
     }
+
 }

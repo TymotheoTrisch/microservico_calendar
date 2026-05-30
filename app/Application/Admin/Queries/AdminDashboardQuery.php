@@ -7,10 +7,15 @@ use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Infrastructure\Persistence\Models\CalendarEventReconciliationFindingModel;
 use App\Infrastructure\Persistence\Models\ReconciliationAlertModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Support\Facades\Schema;
 
 final class AdminDashboardQuery
 {
+    public function __construct(private readonly OperationalDateTimeFormatter $dateTimeFormatter)
+    {
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -33,21 +38,47 @@ final class AdminDashboardQuery
             ? ReconciliationAlertModel::query()->where('status', 'open')->count()
             : 0;
 
+        $statusReasons = [];
+
+        if ($failedJobs > 0) {
+            $statusReasons[] = [
+                'code' => 'failed_jobs',
+                'message' => sprintf('%d job(s) com erro exigem análise operacional.', $failedJobs),
+            ];
+        }
+
+        if ($criticalReconciliation > 0) {
+            $statusReasons[] = [
+                'code' => 'critical_reconciliation_findings',
+                'message' => sprintf('%d finding(s) crítico(s) de reconciliação estão abertos.', $criticalReconciliation),
+            ];
+        }
+
+        if ($openAlerts > 0) {
+            $statusReasons[] = [
+                'code' => 'open_reconciliation_alerts',
+                'message' => sprintf('%d alerta(s) de reconciliação estão abertos.', $openAlerts),
+            ];
+        }
+
         return [
-            'status' => $failedJobs > 0 || $criticalReconciliation > 0 || $openAlerts > 0 ? 'attention' : 'operational',
+            'status' => $statusReasons !== [] ? 'attention' : 'operational',
+            'status_reasons' => $statusReasons,
             'metrics' => [
                 'events_monitored' => $events,
                 'jobs_pending' => $pendingJobs,
                 'jobs_failed' => $failedJobs,
                 'graph_accounts' => $accounts,
-                'last_sync_at' => $lastSync,
+                'last_sync_at' => $this->dateTimeFormatter->format($lastSync),
             ],
             'reconciliation' => [
                 'total_open' => $openReconciliation,
                 'total_critical' => $criticalReconciliation,
                 'open_alerts' => $openAlerts,
                 'scheduler_enabled' => (bool) config('services.reconciliation.scheduler_enabled', false),
+                'scheduler_interval_minutes' => (int) config('services.reconciliation.scheduler_interval_minutes', 15),
                 'auto_repair_enabled' => (bool) config('services.reconciliation.auto_repair_enabled', false),
+                'auto_repair_policy' => 'safe_actions_only',
             ],
         ];
     }

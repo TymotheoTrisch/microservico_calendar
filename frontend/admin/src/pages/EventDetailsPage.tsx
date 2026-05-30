@@ -11,6 +11,7 @@ import { TelemetryTimeline } from '../features/events/TelemetryTimeline';
 import { PageHeader } from '../shared/components/PageHeader';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
 
 export function EventDetailsPage() {
   const { id } = useParams();
@@ -90,6 +91,10 @@ export function EventDetailsPage() {
           <>
             <EventSummaryCards detail={detail.data} />
             <Card className="space-y-3">
+              {(() => {
+                const actionState = eventActionState(detail.data);
+                return (
+                  <>
               <div>
                 <h2 className="text-lg font-semibold text-ink">Ações operacionais</h2>
                 <p className="mt-1 text-sm text-slate-600">
@@ -97,17 +102,26 @@ export function EventDetailsPage() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" disabled={action.isPending} onClick={() => runEventAction('reprocess')}>
-                  Reprocessar operação falha
-                </Button>
-                <Button type="button" variant="secondary" disabled={action.isPending} onClick={() => runEventAction('rehydrate')}>
+                {actionState.canReprocess ? (
+                  <Button type="button" disabled={action.isPending} onClick={() => runEventAction('reprocess')}>
+                    Reprocessar operação falha
+                  </Button>
+                ) : null}
+                {actionState.canRehydrate ? (
+                <Button type="button" variant="secondary" disabled={action.isPending} title="Busca novamente os dados completos no Graph via job para corrigir evento incompleto." onClick={() => runEventAction('rehydrate')}>
                   Reidratar dados
                 </Button>
-                <Button type="button" variant="danger" disabled={action.isPending} onClick={() => runEventAction('repair')}>
+                ) : null}
+                <Button type="button" variant="danger" disabled={action.isPending || !actionState.canRepair} title={actionState.canRepair ? 'Avalia reparo seguro sem recriar Graph às cegas.' : 'Ação indisponível: não há estratégia segura para recriar/corrigir vínculo Graph.'} onClick={() => runEventAction('repair')}>
                   Reparar publicação
                 </Button>
               </div>
               <p className="text-xs text-slate-500">Ação recomendada: {translateRecommendedAction(detail.data.summary.recommended_action)}</p>
+              {!actionState.canReprocess ? <p className="text-xs text-slate-500">Reprocessamento só aparece quando há operação falha reprocessável.</p> : null}
+              <p className="text-xs text-slate-500">Reidratar dados busca novamente os dados completos no Graph via job para corrigir evento incompleto.</p>
+                  </>
+                );
+              })()}
             </Card>
             <Card>
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -133,13 +147,14 @@ export function EventDetailsPage() {
             </Card>
 
             <div className="grid gap-4 xl:grid-cols-2">
-              <JsonPreview title="Publication" data={detail.data.publication} defaultOpen />
-              <JsonPreview title="Publication diagnostics" data={detail.data.publication_diagnostics} defaultOpen />
-              <JsonPreview title="Event link" data={detail.data.event_link} />
-              <JsonPreview title="Latest sync job" data={detail.data.latest_sync_job} />
-              <JsonPreview title="Latest integration error" data={detail.data.latest_integration_error} />
-              <JsonPreview title="Latest audit log" data={detail.data.latest_audit_log} />
+              <OperationalRecord title="Publicação" data={detail.data.publication} empty="Nenhuma publicação relacionada." />
+              <OperationalRecord title="Diagnostics de publicação" data={detail.data.publication_diagnostics} empty="Nenhum diagnostic de publicação relacionado." />
+              <OperationalRecord title="Link Graph" data={detail.data.event_link} empty="Nenhum vínculo Graph relacionado." />
+              <OperationalRecord title="Job mais recente" data={detail.data.latest_sync_job} empty="Nenhum job relacionado encontrado." />
+              <OperationalRecord title="Último erro de integração" data={detail.data.latest_integration_error} empty="Nenhum erro de integração relacionado." />
+              <OperationalRecord title="Última auditoria" data={detail.data.latest_audit_log} empty="Nenhuma auditoria relacionada." />
             </div>
+            <JsonPreview title="Ver payload técnico do evento" data={detail.data} />
           </>
         ) : null}
 
@@ -186,9 +201,9 @@ export function EventDetailsPage() {
             <>
               <TelemetryTimeline telemetry={telemetry.data} />
               <div className="grid gap-4 xl:grid-cols-3">
-                <JsonPreview title="Jobs" data={telemetry.data.sync_jobs} />
-                <JsonPreview title="Integration errors" data={telemetry.data.integration_errors} />
-                <JsonPreview title="Audit logs" data={telemetry.data.audit_logs} />
+                <OperationalList title="Jobs" items={telemetry.data.sync_jobs} empty="Nenhum job relacionado encontrado." />
+                <OperationalList title="Erros de integração" items={telemetry.data.integration_errors} empty="Nenhum erro de integração relacionado." />
+                <OperationalList title="Auditorias" items={telemetry.data.audit_logs} empty="Nenhuma auditoria relacionada." />
               </div>
               <Card className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -237,7 +252,7 @@ export function EventDetailsPage() {
                 ) : (
                   <p className="text-sm text-slate-600">Nenhum finding atual de reconciliação para este evento.</p>
                 )}
-                <JsonPreview title="Resumo de reconciliação" data={telemetry.data.reconciliation ?? reconciliationAnalyze.data ?? null} />
+                <JsonPreview title="Ver payload técnico de reconciliação" data={telemetry.data.reconciliation ?? reconciliationAnalyze.data ?? null} />
               </Card>
             </>
           ) : null}
@@ -257,6 +272,81 @@ export function EventDetailsPage() {
       action.mutate(type);
     }
   }
+}
+
+function eventActionState(detail: { summary: { has_failed_operation: boolean; recommended_action: string }; publication_diagnostics: Record<string, unknown> | null; event: Record<string, unknown> }) {
+  const diagnostics = detail.publication_diagnostics ?? {};
+  const flags = Array.isArray(diagnostics.flags) ? diagnostics.flags.map(String) : [];
+  const metadata = typeof detail.event.metadata === 'object' && detail.event.metadata !== null ? detail.event.metadata as Record<string, unknown> : {};
+
+  return {
+    canReprocess: detail.summary.has_failed_operation && detail.summary.recommended_action === 'reprocess_failed_job',
+    canRehydrate:
+      detail.summary.recommended_action === 'rehydrate_event'
+      || flags.includes('graph_payload_limited')
+      || flags.includes('external_event_incomplete')
+      || metadata.graph_payload_limited === true
+      || metadata.graph_payload_limited === 'true',
+    canRepair: detail.summary.recommended_action === 'repair_missing_graph_link',
+  };
+}
+
+function OperationalRecord({ title, data, empty }: { title: string; data: Record<string, unknown> | null; empty: string }) {
+  const entries = data ? Object.entries(data).filter(([, value]) => value !== null && value !== undefined && typeof value !== 'object').slice(0, 8) : [];
+
+  return (
+    <Card>
+      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      {entries.length > 0 ? (
+        <dl className="mt-3 grid gap-2 text-sm">
+          {entries.map(([key, value]) => (
+            <div key={key} className="grid gap-1 md:grid-cols-[160px_1fr]">
+              <dt className="text-slate-500">{key}</dt>
+              <dd className="break-words font-medium text-ink">{formatOperationalRecordValue(key, value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="mt-2 text-sm text-slate-600">{empty}</p>
+      )}
+    </Card>
+  );
+}
+
+function OperationalList({ title, items, empty }: { title: string; items: Record<string, unknown>[]; empty: string }) {
+  return (
+    <Card>
+      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      {items.length > 0 ? (
+        <div className="mt-3 space-y-2">
+          {items.slice(0, 5).map((item, index) => (
+            <div key={String(item.id ?? index)} className="rounded-md border border-border p-2 text-sm">
+              <p className="font-medium text-ink">{String(item.job_type ?? item.operation ?? item.error_code ?? item.id ?? 'Registro')}</p>
+              <p className="text-xs text-slate-500">{formatOperationalListSubtitle(item)}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-slate-600">{empty}</p>
+      )}
+    </Card>
+  );
+}
+
+function formatOperationalRecordValue(key: string, value: unknown): string {
+  if (['created_at', 'updated_at', 'started_at', 'completed_at', 'finished_at', 'last_synced_at'].includes(key)) {
+    return formatOperationalDateTime(value);
+  }
+
+  return String(value);
+}
+
+function formatOperationalListSubtitle(item: Record<string, unknown>): string {
+  if (item.status != null) {
+    return String(item.status);
+  }
+
+  return formatOperationalDateTime(item.created_at ?? item.updated_at);
 }
 
 function Field({ label, value }: { label: string; value: string }) {

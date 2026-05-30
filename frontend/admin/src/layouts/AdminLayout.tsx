@@ -33,6 +33,7 @@ const menu = [
   { to: '/admin/security/users', label: 'Usuários admin', icon: ShieldPlus },
   { to: '/admin/security/roles', label: 'Roles', icon: ShieldCheck },
   { to: '/admin/security/sessions', label: 'Sessões', icon: Users },
+  { to: '/admin/security/jwt', label: 'Tokens', icon: ScanSearch },
 ];
 
 export function AdminLayout() {

@@ -8,6 +8,7 @@ import { StatusBadge } from '../shared/components/StatusBadge';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
 
 export function ReconciliationDetailsPage() {
   const { id } = useParams();
@@ -60,8 +61,8 @@ export function ReconciliationDetailsPage() {
               <Field label="Ação recomendada" value={query.data.recommended_action ?? '-'} />
               <Field label="Owner" value={query.data.owner_email ?? String(query.data.account?.owner_email ?? '-')} />
               <Field label="Conta" value={query.data.calendar_account_id ?? '-'} />
-              <Field label="Detectado em" value={query.data.detected_at ?? query.data.created_at ?? '-'} />
-              <Field label="Resolvido em" value={query.data.resolved_at ?? '-'} />
+              <Field label="Detectado em" value={formatOperationalDateTime(query.data.detected_at ?? query.data.created_at)} />
+              <Field label="Resolvido em" value={formatOperationalDateTime(query.data.resolved_at)} />
             </Card>
 
             <Card className="space-y-3">

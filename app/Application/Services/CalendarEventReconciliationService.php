@@ -12,6 +12,7 @@ use App\Infrastructure\Persistence\Models\ReconciliationAlertModel;
 use App\Infrastructure\Persistence\Models\SyncCheckpointModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use App\Support\Exceptions\CalendarEventNotFoundException;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -38,6 +39,7 @@ final class CalendarEventReconciliationService
         private readonly AdminOperationalActionService $adminOperationalActionService,
         private readonly AuditTrailService $auditTrailService,
         private readonly ReconciliationRepairPolicy $repairPolicy,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
     ) {
     }
 
@@ -343,6 +345,7 @@ final class CalendarEventReconciliationService
                 'reprocess_failed_job' => $this->reprocessFailedJob($finding, $event),
                 'rehydrate_event' => $this->adminOperationalActionService->rehydrateEvent($eventId),
                 'run_range_sync' => $this->runRangeSync($event),
+                'run_full_sync' => $this->runFullSync($event),
                 'refresh_publication_diagnostics' => $this->analyzeEvent($eventId),
                 default => $this->blockedAction($finding, "Action {$action} is not supported by reconciliation."),
             };
@@ -532,10 +535,24 @@ final class CalendarEventReconciliationService
 
         $lastAccountJob = $this->lastAccountSyncJob($event);
         if ($lastAccountJob instanceof SyncJobModel && (string) $lastAccountJob->getAttribute('status') === 'failed') {
-            $findings[] = $this->finding('last_sync_failed', 'error', 'Ultimo sync da conta do evento falhou.', 'reprocess_failed_job', true, true, [
+            $errorCode = (string) $lastAccountJob->getAttribute('error_code');
+            $errorMessage = (string) $lastAccountJob->getAttribute('error_message');
+            $findingCode = $this->isExpiredDeltaTokenFailure($errorCode, $errorMessage)
+                ? 'sync_checkpoint_expired'
+                : match ($errorCode) {
+                    'GRAPH_AUTHENTICATION_FAILED' => 'graph_auth_failed',
+                    'GRAPH_RATE_LIMITED' => 'graph_throttled',
+                    default => 'incremental_sync_failed',
+                };
+            $recommendedAction = $findingCode === 'sync_checkpoint_expired' ? 'run_full_sync' : 'manual_review';
+            $autoRepairable = $findingCode === 'sync_checkpoint_expired' && $this->hasNoActiveAccountSyncJob((string) $event->getAttribute('calendar_account_id'));
+
+            $findings[] = $this->finding($findingCode, 'error', 'Ultimo sync da conta do evento falhou; o vinculo do evento pode continuar valido.', $recommendedAction, $autoRepairable, $autoRepairable, [
                 'failed_sync_job_id' => $lastAccountJob->getAttribute('id'),
                 'job_type' => $lastAccountJob->getAttribute('job_type'),
-                'error_code' => $lastAccountJob->getAttribute('error_code'),
+                'error_code' => $errorCode,
+                'account_sync_failure' => true,
+                'event_link_semantics' => 'event_link_state_is_separate_from_account_sync_state',
             ]);
         }
 
@@ -582,7 +599,7 @@ final class CalendarEventReconciliationService
             'auto_repairable' => $autoRepairable,
             'safe_to_run' => $safeToRun,
             'evidence' => array_merge(['message' => $message], $evidence),
-            'created_at' => now()->toIso8601String(),
+            'created_at' => $this->formatDate(now()),
         ];
     }
 
@@ -660,6 +677,32 @@ final class CalendarEventReconciliationService
             'sync_job_id' => $accepted->syncJobId,
             'status' => $accepted->status,
             'next_step' => 'Acompanhe o sync range em Jobs e atualize a telemetry do evento.',
+        ];
+    }
+
+    private function runFullSync(CalendarEventModel $event): array
+    {
+        $accountId = $event->getAttribute('calendar_account_id');
+
+        if (! is_string($accountId) || $accountId === '') {
+            return [
+                'operation' => 'run_full_sync',
+                'status' => 'blocked',
+                'error_code' => 'RECONCILIATION_ACCOUNT_CONTEXT_MISSING',
+                'next_step' => 'Conta insuficiente para agendar sync completo.',
+            ];
+        }
+
+        $accepted = $this->syncAdministrationService->requestFullSync(
+            $accountId,
+            (string) ($event->getAttribute('source_system') ?: 'calendar_global'),
+        );
+
+        return [
+            'operation' => 'run_full_sync',
+            'sync_job_id' => $accepted->syncJobId,
+            'status' => $accepted->status,
+            'next_step' => 'Acompanhe o sync completo em Jobs; ele cria novo deltaLink seguro sem recriar publicacao.',
         ];
     }
 
@@ -840,6 +883,7 @@ final class CalendarEventReconciliationService
         return SyncJobModel::query()
             ->where('calendar_account_id', $accountId)
             ->whereIn('job_type', ['sync_full_account', 'sync_incremental_account', 'sync_range_account'])
+            ->where('status', '!=', 'superseded')
             ->orderByDesc('updated_at')
             ->orderByDesc('created_at')
             ->first();
@@ -890,6 +934,34 @@ final class CalendarEventReconciliationService
             ->where('calendar_account_id', $accountId)
             ->where('provider', 'microsoft_graph')
             ->exists();
+    }
+
+    private function hasNoActiveAccountSyncJob(string $accountId): bool
+    {
+        if ($accountId === '') {
+            return false;
+        }
+
+        return ! SyncJobModel::query()
+            ->where('calendar_account_id', $accountId)
+            ->whereIn('job_type', ['sync_full_account', 'sync_incremental_account', 'sync_range_account'])
+            ->whereIn('status', ['pending', 'processing'])
+            ->exists();
+    }
+
+    private function isExpiredDeltaTokenFailure(?string $errorCode, ?string $errorMessage): bool
+    {
+        if ($errorCode === 'GRAPH_DELTA_TOKEN_EXPIRED') {
+            return true;
+        }
+
+        $message = mb_strtolower((string) $errorMessage);
+
+        return $errorCode === 'GRAPH_PERMANENT_ERROR'
+            && (str_contains($message, 'syncstatenotfound')
+                || str_contains($message, 'sync state generation')
+                || str_contains($message, 'deltatoken')
+                || str_contains($message, 'delta token'));
     }
 
     private function eventHasRangeSyncContext(CalendarEventModel $event): bool
@@ -1042,6 +1114,8 @@ final class CalendarEventReconciliationService
 
     private function formatDate(mixed $value): ?string
     {
-        return $value instanceof DateTimeInterface ? $value->format(DateTimeInterface::ATOM) : null;
+        return $value instanceof DateTimeInterface || is_string($value)
+            ? $this->dateTimeFormatter->format($value)
+            : null;
     }
 }

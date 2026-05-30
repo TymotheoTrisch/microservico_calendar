@@ -8,7 +8,9 @@ use App\Application\Services\CalendarEventReconciliationService;
 use App\Application\Services\EntraOrganizationGroupSyncService;
 use App\Application\Services\GraphIncompleteEventRehydrationService;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
+use Illuminate\Support\Str;
 
 Artisan::command('sync:incremental-all', function (): void {
     /** @var SyncAdministrationService $service */
@@ -17,6 +19,306 @@ Artisan::command('sync:incremental-all', function (): void {
 
     $this->info("Queued {$queued} incremental sync job(s).");
 });
+
+Artisan::command('sync:classify-obsolete-failed-jobs
+    {--dry-run : Report obsolete failed jobs without writing}
+    {--apply : Mark obsolete failed jobs as superseded and normalize expired delta errors}
+    {--limit=1000 : Maximum jobs to update per execution}', function (): int {
+        $apply = (bool) $this->option('apply');
+        $dryRun = (bool) $this->option('dry-run');
+
+        if ($apply === $dryRun) {
+            $this->error('Inform exactly one of --dry-run or --apply.');
+
+            return self::FAILURE;
+        }
+
+        $limit = max(1, min(10000, (int) $this->option('limit')));
+        $expiredQuery = DB::table('sync_jobs')
+            ->where('status', 'failed')
+            ->whereIn('job_type', ['sync_incremental_account', 'sync_full_account'])
+            ->where(function ($query): void {
+                $query->where('error_code', 'GRAPH_DELTA_TOKEN_EXPIRED')
+                    ->orWhere(function ($inner): void {
+                        $inner->where('error_code', 'GRAPH_PERMANENT_ERROR')
+                            ->where(function ($message): void {
+                                $message->where('error_message', 'like', '%SyncStateNotFound%')
+                                    ->orWhere('error_message', 'like', '%410 Gone%')
+                                    ->orWhere('error_message', 'like', '%deltatoken%');
+                            });
+                    });
+            });
+
+        $expiredCount = (clone $expiredQuery)->count();
+        $accountIds = (clone $expiredQuery)
+            ->whereNotNull('calendar_account_id')
+            ->distinct()
+            ->pluck('calendar_account_id')
+            ->all();
+
+        $latestIds = [];
+        foreach ($accountIds as $accountId) {
+            $latestId = (clone $expiredQuery)
+                ->where('calendar_account_id', $accountId)
+                ->orderByDesc('updated_at')
+                ->orderByDesc('created_at')
+                ->value('id');
+
+            if ($latestId !== null) {
+                $latestIds[] = $latestId;
+            }
+        }
+
+        $obsoleteIds = (clone $expiredQuery)
+            ->whereNotIn('id', $latestIds)
+            ->orderBy('updated_at')
+            ->limit($limit)
+            ->pluck('id')
+            ->all();
+
+        if ($apply && $obsoleteIds !== []) {
+            DB::table('sync_jobs')
+                ->whereIn('id', $obsoleteIds)
+                ->update([
+                    'status' => 'superseded',
+                    'error_code' => 'GRAPH_DELTA_TOKEN_EXPIRED',
+                    'error_message' => DB::raw("coalesce(error_message, 'Expired Microsoft Graph delta checkpoint was superseded by a newer failed job.')"),
+                    'updated_at' => now(),
+                ]);
+        }
+
+        $checkpointsInvalidated = 0;
+        if ($apply && $accountIds !== []) {
+            DB::table('calendar_accounts')
+                ->whereIn('id', $accountIds)
+                ->update([
+                    'requires_resync' => true,
+                    'checkpoint_status' => 'expired',
+                    'sync_mode' => 'sync_incremental_account',
+                    'last_failed_sync_at' => now(),
+                    'last_sync_error_code' => 'GRAPH_DELTA_TOKEN_EXPIRED',
+                    'last_sync_error_message' => 'Microsoft Graph delta checkpoint expired; full account sync is required.',
+                    'updated_at' => now(),
+                ]);
+
+            $checkpoints = DB::table('sync_checkpoints')
+                ->where('provider', 'microsoft_graph')
+                ->whereIn('calendar_account_id', $accountIds)
+                ->get(['id', 'metadata']);
+
+            foreach ($checkpoints as $checkpoint) {
+                $metadata = json_decode((string) ($checkpoint->metadata ?? '{}'), true);
+                $metadata = is_array($metadata) ? $metadata : [];
+                $metadata['checkpoint_status'] = 'expired';
+                $metadata['invalidated_reason'] = 'GRAPH_DELTA_TOKEN_EXPIRED';
+                $metadata['invalidated_by'] = 'sync:classify-obsolete-failed-jobs';
+                $metadata['invalidated_at'] = now()->utc()->format('Y-m-d\TH:i:s\Z');
+
+                DB::table('sync_checkpoints')
+                    ->where('id', $checkpoint->id)
+                    ->update([
+                        'checkpoint_token' => null,
+                        'metadata' => json_encode($metadata, JSON_UNESCAPED_SLASHES),
+                        'updated_at' => now(),
+                    ]);
+                $checkpointsInvalidated++;
+            }
+        }
+
+        $this->line(json_encode([
+            'dry_run' => $dryRun,
+            'expired_delta_failed_jobs' => $expiredCount,
+            'accounts_requiring_resync' => count($accountIds),
+            'checkpoints_invalidated' => $checkpointsInvalidated,
+            'latest_failed_jobs_preserved' => count($latestIds),
+            'obsolete_jobs_matched' => count($obsoleteIds),
+            'obsolete_jobs_marked_superseded' => $apply ? count($obsoleteIds) : 0,
+            'limit' => $limit,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return self::SUCCESS;
+    });
+
+Artisan::command('ops:inspect-operational-timezones
+    {--dry-run : Inspect operational timestamp columns without writing}', function (): int {
+        if (! (bool) $this->option('dry-run')) {
+            $this->error('This command is read-only. Run with --dry-run.');
+
+            return self::FAILURE;
+        }
+
+        $tables = [
+            'sync_jobs',
+            'sync_checkpoints',
+            'audit_logs',
+            'integration_errors',
+            'calendar_event_reconciliation_findings',
+            'reconciliation_alerts',
+            'admin_sessions',
+            'admin_users',
+            'calendar_accounts',
+        ];
+
+        $columns = DB::table('information_schema.columns')
+            ->select(['table_name', 'column_name', 'data_type'])
+            ->where('table_schema', 'public')
+            ->whereIn('table_name', $tables)
+            ->where(function ($query): void {
+                $query->where('column_name', 'like', '%_at')
+                    ->orWhereIn('column_name', ['created_at', 'updated_at']);
+            })
+            ->orderBy('table_name')
+            ->orderBy('column_name')
+            ->get();
+
+        $suspicious = $columns
+            ->filter(static fn ($column): bool => $column->data_type !== 'timestamp with time zone')
+            ->values()
+            ->map(static fn ($column): array => [
+                'table' => $column->table_name,
+                'column' => $column->column_name,
+                'data_type' => $column->data_type,
+            ])
+            ->all();
+
+        $samples = [];
+        foreach ($tables as $table) {
+            if (! DB::getSchemaBuilder()->hasTable($table)) {
+                continue;
+            }
+
+            $samples[$table] = DB::table($table)->count();
+        }
+
+        $this->line(json_encode([
+            'dry_run' => true,
+            'database_timezone' => DB::selectOne("select current_setting('TimeZone') as timezone")?->timezone,
+            'application_timezone' => config('app.timezone'),
+            'operational_tables' => $samples,
+            'timestamp_columns_checked' => $columns->count(),
+            'suspicious_columns' => $suspicious,
+            'events_table_excluded' => true,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return self::SUCCESS;
+    });
+
+Artisan::command('ops:normalize-operational-timezones
+    {--dry-run : Report operational timestamp normalization without writing}
+    {--apply : Convert operational timestamps previously stored as local wall-clock UTC}
+    {--confirm= : Required with --apply; use normalize-operational-timezones}
+    {--force-repeat : Allow a repeated apply after a previous normalization marker}', function (): int {
+        $apply = (bool) $this->option('apply');
+        $dryRun = (bool) $this->option('dry-run');
+
+        if ($apply === $dryRun) {
+            $this->error('Inform exactly one of --dry-run or --apply.');
+
+            return self::FAILURE;
+        }
+
+        if ($apply && (string) $this->option('confirm') !== 'normalize-operational-timezones') {
+            $this->error('Use --confirm=normalize-operational-timezones to apply.');
+
+            return self::FAILURE;
+        }
+
+        $markerOperation = 'operational_timezone_normalization_applied';
+        if ($apply && ! (bool) $this->option('force-repeat')) {
+            $alreadyApplied = DB::table('audit_logs')
+                ->where('operation_type', $markerOperation)
+                ->where('entity_type', 'operational_timezone')
+                ->where('status', 'completed')
+                ->exists();
+
+            if ($alreadyApplied) {
+                $this->error('Operational timezone normalization was already applied. Use --force-repeat only after a fresh dry-run and explicit DBA review.');
+
+                return self::FAILURE;
+            }
+        }
+
+        $timezone = (string) config('database.connections.pgsql.timezone', config('app.timezone', 'UTC'));
+        $tables = [
+            'sync_jobs',
+            'sync_checkpoints',
+            'audit_logs',
+            'integration_errors',
+            'calendar_event_reconciliation_findings',
+            'reconciliation_alerts',
+            'admin_sessions',
+            'admin_users',
+            'calendar_accounts',
+            'event_links',
+        ];
+
+        $columns = DB::table('information_schema.columns')
+            ->select(['table_name', 'column_name'])
+            ->where('table_schema', 'public')
+            ->whereIn('table_name', $tables)
+            ->where('data_type', 'timestamp with time zone')
+            ->where(function ($query): void {
+                $query->where('column_name', 'like', '%_at')
+                    ->orWhereIn('column_name', ['created_at', 'updated_at']);
+            })
+            ->orderBy('table_name')
+            ->orderBy('column_name')
+            ->get();
+
+        $summary = [];
+        foreach ($columns as $column) {
+            $table = (string) $column->table_name;
+            $name = (string) $column->column_name;
+            $count = DB::table($table)->whereNotNull($name)->count();
+
+            if ($apply && $count > 0) {
+                DB::update(
+                    sprintf(
+                        'update "%s" set "%s" = ("%s" at time zone ?) at time zone ? where "%s" is not null',
+                        str_replace('"', '""', $table),
+                        str_replace('"', '""', $name),
+                        str_replace('"', '""', $name),
+                        str_replace('"', '""', $name),
+                    ),
+                    ['UTC', $timezone],
+                );
+            }
+
+            $summary[] = [
+                'table' => $table,
+                'column' => $name,
+                'non_null_rows' => $count,
+                'updated' => $apply ? $count : 0,
+            ];
+        }
+
+        if ($apply) {
+            DB::table('audit_logs')->insert([
+                'id' => (string) Str::uuid(),
+                'source_system' => 'admin',
+                'operation_type' => $markerOperation,
+                'entity_type' => 'operational_timezone',
+                'entity_id' => 'ops:normalize-operational-timezones',
+                'status' => 'completed',
+                'metadata' => json_encode([
+                    'timezone_used_to_interpret_stored_wall_clock' => $timezone,
+                    'events_tables_excluded' => ['calendar_events', 'calendar_event_read_models'],
+                    'columns' => $summary,
+                ], JSON_UNESCAPED_SLASHES),
+                'created_at' => now(),
+            ]);
+        }
+
+        $this->line(json_encode([
+            'dry_run' => $dryRun,
+            'apply' => $apply,
+            'timezone_used_to_interpret_stored_wall_clock' => $timezone,
+            'events_tables_excluded' => ['calendar_events', 'calendar_event_read_models'],
+            'columns' => $summary,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return self::SUCCESS;
+    });
 
 Artisan::command('graph:rehydrate-incomplete-events
     {--calendar-account-id= : Calendar account UUID}

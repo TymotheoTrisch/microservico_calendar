@@ -46,7 +46,15 @@ ADMIN_ENTRA_JWKS_CACHE_SECONDS=3600
 ADMIN_SESSION_TTL_MINUTES=480
 ADMIN_SESSION_REFRESH_GRACE_MINUTES=15
 ADMIN_BOOTSTRAP_ENABLED=true
+ADMIN_ENTRA_AUTO_PROVISION_ENABLED=false
+ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT=true
+ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_ROLE=operations_viewer
+ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_CALENDAR_PROFILE=own_read_only
+ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_DOMAINS=secullum.com.br
+ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_GROUP_IDS=
 ```
+
+Auto-provisionamento Entra e desligado por padrao. Quando habilitado, o backend so cria `admin_users` automaticamente se a politica permitir dominio/grupo e, por padrao, se existir `calendar_accounts.owner_email` ativo igual ao email do token. O vinculo fica em `admin_users.calendar_account_id`; o perfil de calendario fica em `admin_user_calendar_access`. `calendar_accounts` sao recursos Outlook e nao usuarios administrativos.
 
 Bootstrap inicial:
 

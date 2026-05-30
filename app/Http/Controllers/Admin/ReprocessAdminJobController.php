@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Application\Admin\Actions\AdminCalendarAccessService;
 use App\Application\Services\SyncAdministrationService;
 use App\Application\Services\AuditTrailService;
 use App\Http\Controllers\Controller;
@@ -14,11 +15,11 @@ use Illuminate\Http\Request;
 
 final class ReprocessAdminJobController extends Controller
 {
-    public function __invoke(Request $request, SyncAdministrationService $syncAdministrationService, AuditTrailService $auditTrail, string $syncJobId): JsonResponse
+    public function __invoke(Request $request, SyncAdministrationService $syncAdministrationService, AuditTrailService $auditTrail, AdminCalendarAccessService $calendarAccess, string $syncJobId): JsonResponse
     {
         $job = SyncJobModel::query()->find($syncJobId);
 
-        if (! $job instanceof SyncJobModel) {
+        if (! $job instanceof SyncJobModel || ! $this->canWriteJob($job, $calendarAccess)) {
             return AdminApiResponse::error($request, 'admin.sync_job_not_found', 'O job solicitado nao foi encontrado.', 404);
         }
 
@@ -61,5 +62,27 @@ final class ReprocessAdminJobController extends Controller
             'status' => $accepted->status,
             'next_step' => 'Acompanhe o novo job em Jobs e atualize a tela de detalhes.',
         ], 202);
+    }
+
+    private function canWriteJob(SyncJobModel $job, AdminCalendarAccessService $calendarAccess): bool
+    {
+        $payload = $job->getAttribute('payload');
+        $accountId = (string) ($job->getAttribute('calendar_account_id') ?? (is_array($payload) ? ($payload['calendar_account_id'] ?? '') : ''));
+
+        if ($accountId !== '' && $calendarAccess->canWriteAccount($accountId)) {
+            return true;
+        }
+
+        $eventId = is_array($payload) ? ($payload['event_id'] ?? $payload['calendar_event_id'] ?? null) : null;
+
+        if (is_string($eventId) && $eventId !== '') {
+            return $calendarAccess->canWriteEvent($eventId);
+        }
+
+        if ($calendarAccess->canWriteAll()) {
+            return true;
+        }
+
+        return false;
     }
 }

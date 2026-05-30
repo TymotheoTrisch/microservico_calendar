@@ -2,12 +2,17 @@
 
 namespace App\Application\Admin\Queries;
 
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
 final class AdminHealthQuery
 {
+    public function __construct(private readonly OperationalDateTimeFormatter $dateTimeFormatter)
+    {
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -29,7 +34,10 @@ final class AdminHealthQuery
             'status' => $overall,
             'environment' => app()->environment(),
             'version' => config('app.service_slug', config('app.name')),
-            'server_time' => now()->toIso8601String(),
+            'server_time' => $this->dateTimeFormatter->format(now()),
+            'server_time_utc' => $this->dateTimeFormatter->format(now()),
+            'application_timezone' => (string) config('app.timezone', 'UTC'),
+            'display_timezone' => (string) config('admin.display_timezone', 'America/Sao_Paulo'),
             'checks' => $checks,
         ];
     }
@@ -50,7 +58,7 @@ final class AdminHealthQuery
         try {
             DB::select('select 1');
 
-            return ['name' => 'database', 'status' => 'ok', 'details' => []];
+            return ['name' => 'database', 'status' => 'ok', 'details' => (object) []];
         } catch (\Throwable $throwable) {
             return ['name' => 'database', 'status' => 'down', 'details' => ['error' => $throwable::class]];
         }

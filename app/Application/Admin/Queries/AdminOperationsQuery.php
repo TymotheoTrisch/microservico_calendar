@@ -2,13 +2,16 @@
 
 namespace App\Application\Admin\Queries;
 
+use App\Application\Admin\Actions\AdminCalendarAccessService;
 use App\Infrastructure\Persistence\Models\ApiConsumerModel;
 use App\Infrastructure\Persistence\Models\AuditLogModel;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
+use App\Infrastructure\Persistence\Models\SyncCheckpointModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use App\Support\Exceptions\SyncJobNotFoundException;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -16,7 +19,11 @@ use Illuminate\Support\Facades\Schema;
 
 final class AdminOperationsQuery
 {
-    public function __construct(private readonly SensitiveDataSanitizer $sanitizer)
+    public function __construct(
+        private readonly SensitiveDataSanitizer $sanitizer,
+        private readonly AdminCalendarAccessService $calendarAccess,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
+    )
     {
     }
 
@@ -35,12 +42,14 @@ final class AdminOperationsQuery
             ];
         }
 
+        $jobs = $this->jobsBaseQuery([]);
+
         return [
-            'pending_jobs' => SyncJobModel::query()->whereIn('status', ['pending', 'processing', 'queued', 'running'])->count(),
-            'failed_jobs' => SyncJobModel::query()->where('status', 'failed')->count(),
-            'last_job' => $this->mapSyncJob(SyncJobModel::query()->orderByDesc('updated_at')->orderByDesc('created_at')->first()),
+            'pending_jobs' => (clone $jobs)->whereIn('status', ['pending', 'processing', 'queued', 'running'])->count(),
+            'failed_jobs' => (clone $jobs)->where('status', 'failed')->count(),
+            'last_job' => $this->mapSyncJob((clone $jobs)->where('status', '!=', 'superseded')->orderByDesc('updated_at')->orderByDesc('created_at')->first()),
             'account_statuses' => $this->accounts(['per_page' => 100])['items'],
-            'reprocessable_jobs' => SyncJobModel::query()
+            'reprocessable_jobs' => (clone $jobs)
                 ->where('status', 'failed')
                 ->orderByDesc('updated_at')
                 ->limit(20)
@@ -65,6 +74,14 @@ final class AdminOperationsQuery
             'provider_calendar_id' => $account->getAttribute('provider_calendar_id'),
             'sync_enabled' => (bool) $account->getAttribute('sync_enabled'),
             'last_synced_at' => $this->formatDate($account->getAttribute('last_synced_at')),
+            'last_successful_sync_at' => $this->formatDate($account->getAttribute('last_successful_sync_at') ?? $account->getAttribute('last_synced_at')),
+            'last_failed_sync_at' => $this->formatDate($account->getAttribute('last_failed_sync_at')),
+            'requires_resync' => (bool) $account->getAttribute('requires_resync'),
+            'checkpoint_status' => $account->getAttribute('checkpoint_status') ?? 'unknown',
+            'sync_mode' => $account->getAttribute('sync_mode'),
+            'last_sync_error_code' => $account->getAttribute('last_sync_error_code'),
+            'last_sync_error_message' => $this->sanitizer->sanitizeMessage($account->getAttribute('last_sync_error_message')),
+            'checkpoint' => $this->mapAccountCheckpoint((string) $account->getAttribute('id')),
             'team_code' => $account->getAttribute('team_code'),
             'team_name' => $account->getAttribute('team_name'),
             'sector_code' => $account->getAttribute('sector_code'),
@@ -79,11 +96,13 @@ final class AdminOperationsQuery
             'latest_job' => $this->mapSyncJob(
                 SyncJobModel::query()
                     ->where('calendar_account_id', $account->getAttribute('id'))
+                    ->where('status', '!=', 'superseded')
                     ->orderByDesc('updated_at')
                     ->orderByDesc('created_at')
                     ->first(),
                 false,
             ),
+            'admin_governance' => $this->calendarAccess->accountGovernance($account),
         ]);
     }
 
@@ -93,7 +112,7 @@ final class AdminOperationsQuery
      */
     public function jobs(array $filters): array
     {
-        $query = SyncJobModel::query();
+        $query = $this->jobsBaseQuery($filters);
 
         foreach (['status', 'job_type', 'source_system', 'provider', 'calendar_account_id'] as $field) {
             if (($filters[$field] ?? null) !== null && $filters[$field] !== '') {
@@ -104,7 +123,8 @@ final class AdminOperationsQuery
         if (($filters['search'] ?? '') !== '') {
             $search = mb_strtolower((string) $filters['search']);
             $query->where(function (Builder $query) use ($search): void {
-                $query->whereRaw('lower(job_type) like ?', ['%'.$search.'%'])
+                $query->whereRaw('lower(cast(id as text)) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(job_type) like ?', ['%'.$search.'%'])
                     ->orWhereRaw('lower(error_code) like ?', ['%'.$search.'%'])
                     ->orWhereRaw('lower(error_message) like ?', ['%'.$search.'%']);
             });
@@ -120,7 +140,7 @@ final class AdminOperationsQuery
     {
         $job = SyncJobModel::query()->with('account')->find($syncJobId);
 
-        if (! $job instanceof SyncJobModel) {
+        if (! $job instanceof SyncJobModel || ! $this->canReadJob($job)) {
             throw new SyncJobNotFoundException($syncJobId);
         }
 
@@ -142,8 +162,8 @@ final class AdminOperationsQuery
                 'owner_email' => $event->getAttribute('owner_email'),
                 'source_system' => $event->getAttribute('source_system'),
                 'status' => $event->getAttribute('status'),
-                'starts_at' => $this->formatDate($event->getAttribute('starts_at')),
-                'ends_at' => $this->formatDate($event->getAttribute('ends_at')),
+                'starts_at' => $this->formatEventDate($event->getAttribute('starts_at')),
+                'ends_at' => $this->formatEventDate($event->getAttribute('ends_at')),
                 'deleted_at' => $this->formatDate($event->getAttribute('deleted_at')),
             ] : null,
             'related_account' => $account instanceof CalendarAccountModel ? [
@@ -189,6 +209,7 @@ final class AdminOperationsQuery
     public function integrationErrors(array $filters): array
     {
         $query = IntegrationErrorModel::query();
+        $this->applyOperationalEntityScope($query);
 
         foreach (['provider', 'operation_type', 'entity_type', 'entity_id', 'source_system', 'error_code'] as $field) {
             if (($filters[$field] ?? null) !== null && $filters[$field] !== '') {
@@ -198,6 +219,17 @@ final class AdminOperationsQuery
 
         if (array_key_exists('retryable', $filters)) {
             $query->where('retryable', (bool) $filters['retryable']);
+        }
+
+        if (($filters['search'] ?? '') !== '') {
+            $search = mb_strtolower((string) $filters['search']);
+            $query->where(function (Builder $query) use ($search): void {
+                $query->whereRaw('lower(cast(id as text)) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(operation_type) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(entity_id) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(error_code) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(error_message) like ?', ['%'.$search.'%']);
+            });
         }
 
         return $this->paginate($query->orderByDesc('occurred_at')->orderByDesc('created_at'), $filters, fn (IntegrationErrorModel $error): array => [
@@ -223,11 +255,26 @@ final class AdminOperationsQuery
     public function auditLogs(array $filters): array
     {
         $query = AuditLogModel::query();
+        $this->applyOperationalEntityScope($query);
 
         foreach (['request_id', 'correlation_id', 'source_system', 'operation_type', 'entity_type', 'entity_id', 'provider', 'status'] as $field) {
             if (($filters[$field] ?? null) !== null && $filters[$field] !== '') {
                 $query->where($field, $filters[$field]);
             }
+        }
+
+        if (($filters['search'] ?? '') !== '') {
+            $search = mb_strtolower((string) $filters['search']);
+            $query->where(function (Builder $query) use ($search): void {
+                $query->whereRaw('lower(cast(id as text)) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(cast(request_id as text)) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(cast(correlation_id as text)) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(operation_type) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(entity_type) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(entity_id) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(error_code) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(error_message) like ?', ['%'.$search.'%']);
+            });
         }
 
         return $this->paginate($query->orderByDesc('created_at'), $filters, fn (AuditLogModel $log): array => [
@@ -251,15 +298,36 @@ final class AdminOperationsQuery
     /**
      * @return array<string, mixed>
      */
-    public function consumers(): array
+    public function consumers(array $filters = []): array
     {
         if (! $this->hasTable('api_consumers')) {
             return ['items' => []];
         }
 
+        $query = ApiConsumerModel::with(['scopes', 'operations', 'grants']);
+
+        foreach (['consumer_id', 'source_system'] as $field) {
+            if (($filters[$field] ?? null) !== null && $filters[$field] !== '') {
+                $query->where($field, $filters[$field]);
+            }
+        }
+
+        if (($filters['status'] ?? '') !== '') {
+            $query->where('enabled', $filters['status'] === 'enabled');
+        }
+
+        if (($filters['search'] ?? '') !== '') {
+            $search = mb_strtolower((string) $filters['search']);
+            $query->where(function (Builder $query) use ($search): void {
+                $query->whereRaw('lower(consumer_id) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(display_name) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(entra_app_id) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(source_system) like ?', ['%'.$search.'%']);
+            });
+        }
+
         return [
-            'items' => ApiConsumerModel::with(['scopes', 'operations', 'grants'])
-                ->orderBy('consumer_id')
+            'items' => $query->orderBy('consumer_id')
                 ->get()
                 ->map(fn (ApiConsumerModel $consumer): array => [
                     'id' => $consumer->getAttribute('id'),
@@ -288,9 +356,9 @@ final class AdminOperationsQuery
     /**
      * @return array<string, mixed>
      */
-    public function organization(): array
+    public function organization(array $filters = []): array
     {
-        $accounts = $this->accountsBaseQuery(['per_page' => 1000])->get();
+        $accounts = $this->accountsBaseQuery([...$filters, 'per_page' => 1000])->get();
 
         return [
             'teams' => $accounts
@@ -314,11 +382,115 @@ final class AdminOperationsQuery
                 ->values()
                 ->all(),
             'resolution' => [
-                'resolved' => CalendarAccountModel::query()->where('organization_resolution_status', 'resolved')->count(),
-                'pending' => CalendarAccountModel::query()->where('organization_resolution_status', 'pending')->count(),
-                'conflict' => CalendarAccountModel::query()->where('organization_resolution_status', 'conflict')->count(),
+                'resolved' => (clone $this->accountsBaseQuery([]))->where('organization_resolution_status', 'resolved')->count(),
+                'pending' => (clone $this->accountsBaseQuery([]))->where('organization_resolution_status', 'pending')->count(),
+                'conflict' => (clone $this->accountsBaseQuery([]))->where('organization_resolution_status', 'conflict')->count(),
             ],
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Builder<SyncJobModel>
+     */
+    private function jobsBaseQuery(array $filters): Builder
+    {
+        $query = SyncJobModel::query();
+
+        if (! $this->calendarAccess->canReadAll()) {
+            $accountIds = $this->calendarAccess->readableAccountIds();
+            $eventIds = $this->calendarAccess->applyReadableEvents(CalendarEventModel::query())
+                ->pluck('id')
+                ->map(static fn ($id): string => (string) $id)
+                ->all();
+
+            $query->where(function (Builder $scope) use ($accountIds, $eventIds): void {
+                if ($accountIds === [] && $eventIds === []) {
+                    $scope->whereRaw('1 = 0');
+
+                    return;
+                }
+
+                if ($accountIds !== []) {
+                    $scope->orWhereIn('calendar_account_id', $accountIds)
+                        ->orWhereIn('payload->calendar_account_id', $accountIds);
+                }
+
+                if ($eventIds !== []) {
+                    $scope->orWhereIn('payload->event_id', $eventIds)
+                        ->orWhereIn('payload->calendar_event_id', $eventIds);
+                }
+            });
+        }
+
+        return $query;
+    }
+
+    private function applyOperationalEntityScope(Builder $query): void
+    {
+        if ($this->calendarAccess->canReadAll()) {
+            return;
+        }
+
+        $accountIds = $this->calendarAccess->readableAccountIds();
+        $eventIds = $this->calendarAccess->applyReadableEvents(CalendarEventModel::query())
+            ->pluck('id')
+            ->map(static fn ($id): string => (string) $id)
+            ->all();
+        $table = $query->getModel()->getTable();
+        $hasPayload = Schema::hasColumn($table, 'payload');
+        $hasMetadata = Schema::hasColumn($table, 'metadata');
+
+        $query->where(function (Builder $scope) use ($accountIds, $eventIds, $hasPayload, $hasMetadata): void {
+            if ($accountIds === [] && $eventIds === []) {
+                $scope->whereRaw('1 = 0');
+
+                return;
+            }
+
+            if ($accountIds !== []) {
+                $scope->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_account')->whereIn('entity_id', $accountIds));
+
+                if ($hasMetadata) {
+                    $scope->orWhereIn('metadata->calendar_account_id', $accountIds);
+                }
+
+                if ($hasPayload) {
+                    $scope->orWhereIn('payload->calendar_account_id', $accountIds);
+                }
+            }
+
+            if ($eventIds !== []) {
+                $scope->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_event')->whereIn('entity_id', $eventIds));
+
+                if ($hasMetadata) {
+                    $scope->orWhereIn('metadata->event_id', $eventIds)
+                        ->orWhereIn('metadata->calendar_event_id', $eventIds);
+                }
+
+                if ($hasPayload) {
+                    $scope->orWhereIn('payload->event_id', $eventIds)
+                        ->orWhereIn('payload->calendar_event_id', $eventIds);
+                }
+            }
+        });
+    }
+
+    private function canReadJob(SyncJobModel $job): bool
+    {
+        if ($this->calendarAccess->canReadAll()) {
+            return true;
+        }
+
+        $payload = $job->getAttribute('payload');
+        $eventId = $this->eventIdFromPayload($payload);
+        $accountId = (string) ($job->getAttribute('calendar_account_id') ?? (is_array($payload) ? ($payload['calendar_account_id'] ?? '') : ''));
+
+        if ($accountId !== '' && $this->calendarAccess->canReadAccount($accountId)) {
+            return true;
+        }
+
+        return $eventId !== null && $this->calendarAccess->canReadEvent($eventId);
     }
 
     /**
@@ -346,7 +518,7 @@ final class AdminOperationsQuery
      */
     private function accountsBaseQuery(array $filters): Builder
     {
-        $query = CalendarAccountModel::query();
+        $query = $this->calendarAccess->applyReadableAccounts(CalendarAccountModel::query());
 
         if (($filters['include_deleted'] ?? false) === true) {
             $query->withTrashed();
@@ -362,6 +534,10 @@ final class AdminOperationsQuery
             $search = mb_strtolower((string) $filters['search']);
             $query->where(function (Builder $query) use ($search): void {
                 $query->whereRaw('lower(owner_email) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(provider_account_id) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(provider_calendar_id) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(team_code) like ?', ['%'.$search.'%'])
+                    ->orWhereRaw('lower(sector_code) like ?', ['%'.$search.'%'])
                     ->orWhereRaw('lower(team_name) like ?', ['%'.$search.'%'])
                     ->orWhereRaw('lower(sector_name) like ?', ['%'.$search.'%']);
             });
@@ -528,14 +704,62 @@ final class AdminOperationsQuery
         return $items;
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function mapAccountCheckpoint(string $calendarAccountId): ?array
+    {
+        $checkpoint = SyncCheckpointModel::query()
+            ->where('calendar_account_id', $calendarAccountId)
+            ->where('provider', 'microsoft_graph')
+            ->latest('updated_at')
+            ->first();
+
+        if (! $checkpoint instanceof SyncCheckpointModel) {
+            return null;
+        }
+
+        return [
+            'provider' => $checkpoint->getAttribute('provider'),
+            'checkpoint_key' => $checkpoint->getAttribute('checkpoint_key'),
+            'checkpoint_status' => $checkpoint->getAttribute('metadata')['checkpoint_status'] ?? 'valid',
+            'has_token' => is_string($checkpoint->getAttribute('checkpoint_token')) && trim((string) $checkpoint->getAttribute('checkpoint_token')) !== '',
+            'synced_at' => $this->formatDate($checkpoint->getAttribute('synced_at')),
+            'updated_at' => $this->formatDate($checkpoint->getAttribute('updated_at')),
+            'metadata' => $this->sanitizer->maskArray($checkpoint->getAttribute('metadata') ?? []),
+        ];
+    }
+
     private function jobRecommendedAction(SyncJobModel $job): string
     {
+        if ($this->isExpiredDeltaTokenFailure(
+            (string) $job->getAttribute('error_code'),
+            (string) $job->getAttribute('error_message'),
+        )) {
+            return 'run_full_sync';
+        }
+
         return match ((string) $job->getAttribute('status')) {
             'failed' => 'reprocess_failed_job',
             'pending', 'processing' => 'wait_for_worker',
             'completed' => 'none',
             default => 'inspect_job',
         };
+    }
+
+    private function isExpiredDeltaTokenFailure(?string $errorCode, ?string $errorMessage): bool
+    {
+        if ($errorCode === 'GRAPH_DELTA_TOKEN_EXPIRED') {
+            return true;
+        }
+
+        $message = mb_strtolower((string) $errorMessage);
+
+        return $errorCode === 'GRAPH_PERMANENT_ERROR'
+            && (str_contains($message, 'syncstatenotfound')
+                || str_contains($message, 'sync state generation')
+                || str_contains($message, 'deltatoken')
+                || str_contains($message, 'delta token'));
     }
 
     private function hasTable(string $table): bool
@@ -548,6 +772,13 @@ final class AdminOperationsQuery
     }
 
     private function formatDate(mixed $value): ?string
+    {
+        return $value instanceof DateTimeInterface || is_string($value)
+            ? $this->dateTimeFormatter->format($value)
+            : null;
+    }
+
+    private function formatEventDate(mixed $value): ?string
     {
         return $value instanceof DateTimeInterface ? $value->format(DateTimeInterface::ATOM) : null;
     }

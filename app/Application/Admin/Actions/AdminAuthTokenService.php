@@ -8,10 +8,15 @@ use App\Domain\Admin\Policies\AdminPermissionCatalog;
 use App\Infrastructure\Persistence\Models\AdminRoleModel;
 use App\Infrastructure\Persistence\Models\AdminRolePermissionModel;
 use App\Infrastructure\Persistence\Models\AdminSessionModel;
+use App\Infrastructure\Persistence\Models\AdminCalendarAccessProfileModel;
+use App\Infrastructure\Persistence\Models\AdminUserCalendarAccessModel;
 use App\Infrastructure\Persistence\Models\AdminUserModel;
+use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Security\AdminEntraJwtValidator;
 use App\Infrastructure\Security\EntraJwtValidationException;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +29,7 @@ final class AdminAuthTokenService
     public function __construct(
         private readonly AdminEntraJwtValidator $entraValidator,
         private readonly AdminSecurityAuditService $audit,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
     ) {
     }
 
@@ -124,15 +130,31 @@ final class AdminAuthTokenService
 
         if (! $user instanceof AdminUserModel) {
             if (! $this->canAutoProvision($claims)) {
-                $this->audit->record($request, 'admin_entra_login_failed', 'failed', 'admin_user', null, 'ADMIN_USER_NOT_REGISTERED', 'Admin user is not registered.', [
-                    'email' => $claims->email,
-                    'entra_object_id' => $claims->objectId,
-                ]);
+                $denial = $this->autoProvisionDenial($claims);
+                $this->audit->record(
+                    $request,
+                    $denial['operation'],
+                    'blocked',
+                    'admin_user',
+                    null,
+                    $denial['code'],
+                    $denial['message'],
+                    [
+                        'email' => $claims->email,
+                        'entra_object_id' => $claims->objectId,
+                    ],
+                );
 
                 return null;
             }
 
-            $user = $this->ensureBootstrapUser($claims->email, $claims->name, $claims);
+            $user = $this->autoProvisionUser($claims);
+            $this->audit->record($request, 'admin_user_auto_provisioned', 'success', 'admin_user', (string) $user->id, metadata: [
+                'email' => $user->email,
+                'entra_object_id' => $claims->objectId,
+                'calendar_account_id' => $user->getAttribute('calendar_account_id'),
+                'calendar_access_profile' => (string) config('admin.auth.auto_provision_default_calendar_profile', 'own_read_only'),
+            ]);
         }
 
         if ((string) $user->status !== 'active' || $user->disabled_at !== null) {
@@ -147,6 +169,7 @@ final class AdminAuthTokenService
             'name' => $claims->name,
             'last_login_at' => now(),
         ])->save();
+        $this->linkCalendarAccountOnLogin($user, $claims, $request);
 
         $session = $this->issueSession($user->fresh(['roles.permissions']), $request);
         $this->audit->record($request, 'admin_entra_login_success', 'success', 'admin_user', (string) $user->id, metadata: [
@@ -415,7 +438,7 @@ final class AdminAuthTokenService
 
         return [
             'token' => $token,
-            'expires_at' => $expiresAt->toIso8601String(),
+            'expires_at' => $this->dateTimeFormatter->format($expiresAt),
             'user' => $this->actorFromUser($user)->toArray(),
         ];
     }
@@ -503,7 +526,15 @@ final class AdminAuthTokenService
         $catalogOrder = array_flip(AdminPermissionCatalog::all());
         usort($permissions, static fn (string $left, string $right): int => ($catalogOrder[$left] ?? 999) <=> ($catalogOrder[$right] ?? 999));
 
-        return new AdminActor((string) $user->id, (string) $user->email, (string) $user->name, $roles, $permissions, (bool) $user->must_change_password);
+        return new AdminActor(
+            (string) $user->id,
+            (string) $user->email,
+            (string) $user->name,
+            $roles,
+            $permissions,
+            (bool) $user->must_change_password,
+            is_string($user->calendar_account_id ?? null) ? (string) $user->calendar_account_id : null,
+        );
     }
 
     /**
@@ -552,9 +583,199 @@ final class AdminAuthTokenService
 
     private function canAutoProvision(AdminEntraJwtClaims $claims): bool
     {
+        return $this->canAutoProvisionBootstrapUser($claims)
+            || $this->autoProvisionPolicyAllows($claims);
+    }
+
+    private function canAutoProvisionBootstrapUser(AdminEntraJwtClaims $claims): bool
+    {
         return (bool) config('admin.auth.bootstrap_enabled', true)
             && trim((string) config('admin.auth.bootstrap_email')) !== ''
             && hash_equals(Str::lower((string) config('admin.auth.bootstrap_email')), Str::lower($claims->email));
+    }
+
+    private function autoProvisionUser(AdminEntraJwtClaims $claims): AdminUserModel
+    {
+        if ($this->canAutoProvisionBootstrapUser($claims)) {
+            return $this->ensureBootstrapUser($claims->email, $claims->name, $claims);
+        }
+
+        $account = $this->calendarAccountForClaims($claims);
+
+        if (! $this->autoProvisionPolicyAllows($claims) || ((bool) config('admin.auth.auto_provision_require_calendar_account', true) && ! $account instanceof CalendarAccountModel)) {
+            throw new RuntimeException('Admin Entra auto-provisioning is not available for this user.');
+        }
+
+        $role = (string) config('admin.auth.auto_provision_default_role', 'operations_viewer');
+        $profileCode = (string) config('admin.auth.auto_provision_default_calendar_profile', 'own_read_only');
+
+        return DB::transaction(function () use ($claims, $role, $account, $profileCode): AdminUserModel {
+            $user = $this->bootstrapUser($claims->email, $claims->name, $claims->objectId, $role);
+
+            if ($account instanceof CalendarAccountModel && Schema::hasColumn('admin_users', 'calendar_account_id')) {
+                $user->forceFill(['calendar_account_id' => $account->getAttribute('id')])->save();
+            }
+
+            $this->assignUserCalendarProfile($user, $profileCode);
+
+            return $user->fresh(['roles.permissions']);
+        });
+    }
+
+    private function autoProvisionPolicyAllows(AdminEntraJwtClaims $claims): bool
+    {
+        if (! (bool) config('admin.auth.auto_provision_enabled', false)) {
+            return false;
+        }
+
+        $domains = array_values(array_filter(array_map(
+            static fn (string $domain): string => Str::lower(trim($domain)),
+            (array) config('admin.auth.auto_provision_allowed_domains', []),
+        )));
+
+        if ($domains !== []) {
+            $emailDomain = Str::lower((string) Str::after($claims->email, '@'));
+
+            if (! in_array($emailDomain, $domains, true)) {
+                return false;
+            }
+        }
+
+        $allowedGroups = array_values(array_filter(array_map('strval', (array) config('admin.auth.auto_provision_allowed_group_ids', []))));
+
+        if ($allowedGroups !== []) {
+            $claimGroups = array_values(array_filter(array_map('strval', (array) ($claims->rawClaims['groups'] ?? []))));
+
+            if (array_intersect($allowedGroups, $claimGroups) === []) {
+                return false;
+            }
+        }
+
+        if ((bool) config('admin.auth.auto_provision_require_calendar_account', true) && ! $this->calendarAccountForClaims($claims) instanceof CalendarAccountModel) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array{operation: string, code: string, message: string}
+     */
+    private function autoProvisionDenial(AdminEntraJwtClaims $claims): array
+    {
+        if (! (bool) config('admin.auth.auto_provision_enabled', false)) {
+            return [
+                'operation' => 'admin_user_login_denied_no_policy',
+                'code' => 'ADMIN_ENTRA_AUTO_PROVISION_DISABLED',
+                'message' => 'Admin Entra auto-provisioning is disabled and the user is not registered.',
+            ];
+        }
+
+        $domains = array_values(array_filter(array_map(
+            static fn (string $domain): string => Str::lower(trim($domain)),
+            (array) config('admin.auth.auto_provision_allowed_domains', []),
+        )));
+
+        if ($domains !== []) {
+            $emailDomain = Str::lower((string) Str::after($claims->email, '@'));
+
+            if (! in_array($emailDomain, $domains, true)) {
+                return [
+                    'operation' => 'admin_user_login_denied_no_policy',
+                    'code' => 'ADMIN_ENTRA_AUTO_PROVISION_DOMAIN_DENIED',
+                    'message' => 'Admin Entra auto-provisioning policy denied the email domain.',
+                ];
+            }
+        }
+
+        $allowedGroups = array_values(array_filter(array_map('strval', (array) config('admin.auth.auto_provision_allowed_group_ids', []))));
+
+        if ($allowedGroups !== []) {
+            $claimGroups = array_values(array_filter(array_map('strval', (array) ($claims->rawClaims['groups'] ?? []))));
+
+            if (array_intersect($allowedGroups, $claimGroups) === []) {
+                return [
+                    'operation' => 'admin_user_login_denied_no_policy',
+                    'code' => 'ADMIN_ENTRA_AUTO_PROVISION_GROUP_DENIED',
+                    'message' => 'Admin Entra auto-provisioning policy denied the user groups.',
+                ];
+            }
+        }
+
+        if ((bool) config('admin.auth.auto_provision_require_calendar_account', true) && ! $this->calendarAccountForClaims($claims) instanceof CalendarAccountModel) {
+            return [
+                'operation' => 'admin_user_login_denied_no_calendar_account',
+                'code' => 'ADMIN_ENTRA_AUTO_PROVISION_NO_CALENDAR_ACCOUNT',
+                'message' => 'Admin Entra auto-provisioning requires an enabled calendar_account with owner_email matching the user.',
+            ];
+        }
+
+        return [
+            'operation' => 'admin_user_login_denied_no_policy',
+            'code' => 'ADMIN_ENTRA_AUTO_PROVISION_POLICY_DENIED',
+            'message' => 'Admin Entra auto-provisioning policy denied the user.',
+        ];
+    }
+
+    private function calendarAccountForClaims(AdminEntraJwtClaims $claims): ?CalendarAccountModel
+    {
+        if (! Schema::hasTable('calendar_accounts')) {
+            return null;
+        }
+
+        $account = CalendarAccountModel::query()
+            ->whereRaw('lower(owner_email) = ?', [Str::lower($claims->email)])
+            ->where('sync_enabled', true)
+            ->first();
+
+        return $account instanceof CalendarAccountModel ? $account : null;
+    }
+
+    private function linkCalendarAccountOnLogin(AdminUserModel $user, AdminEntraJwtClaims $claims, Request $request): void
+    {
+        if (! Schema::hasColumn('admin_users', 'calendar_account_id') || $user->calendar_account_id !== null) {
+            return;
+        }
+
+        $account = $this->calendarAccountForClaims($claims);
+
+        if (! $account instanceof CalendarAccountModel) {
+            return;
+        }
+
+        try {
+            $user->forceFill(['calendar_account_id' => $account->getAttribute('id')])->save();
+            $this->audit->record($request, 'admin_user_linked_calendar_account', 'success', 'admin_user', (string) $user->id, metadata: [
+                'calendar_account_id' => $account->getAttribute('id'),
+                'owner_email' => $account->getAttribute('owner_email'),
+            ]);
+        } catch (\Throwable) {
+            $this->audit->record($request, 'admin_user_link_calendar_account_skipped', 'blocked', 'admin_user', (string) $user->id, 'ADMIN_CALENDAR_ACCOUNT_ALREADY_LINKED', 'Calendar account is already linked to another admin user.', [
+                'calendar_account_id' => $account->getAttribute('id'),
+            ]);
+        }
+    }
+
+    private function assignUserCalendarProfile(AdminUserModel $user, string $profileCode): void
+    {
+        if (! Schema::hasTable('admin_user_calendar_access') || ! Schema::hasTable('admin_calendar_access_profiles')) {
+            return;
+        }
+
+        $profile = AdminCalendarAccessProfileModel::query()->where('code', $profileCode)->first();
+
+        if (! $profile instanceof AdminCalendarAccessProfileModel) {
+            return;
+        }
+
+        AdminUserCalendarAccessModel::query()->updateOrCreate(
+            ['user_id' => $user->id],
+            [
+                'id' => (string) (AdminUserCalendarAccessModel::query()->where('user_id', $user->id)->value('id') ?: Str::uuid()),
+                'profile_id' => $profile->id,
+                'updated_at' => now(),
+            ],
+        );
     }
 
     private function assertAuthEnabled(): void

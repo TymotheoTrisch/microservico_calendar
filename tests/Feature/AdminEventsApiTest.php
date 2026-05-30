@@ -49,6 +49,103 @@ class AdminEventsApiTest extends TestCase
             ->assertJsonPath('error.code', 'admin.permission_denied');
     }
 
+    public function test_non_platform_admin_without_calendar_profile_sees_no_events(): void
+    {
+        config()->set('admin.auth.bootstrap_email', 'own.scope@example.test');
+        config()->set('admin.auth.bootstrap_roles', ['operations_viewer']);
+
+        $own = $this->createEvent(ownerEmail: 'own.scope@example.test');
+        $other = $this->createEvent(ownerEmail: 'other.scope@example.test');
+
+        $response = $this->withHeaders($this->adminHeaders(email: 'own.scope@example.test'))
+            ->getJson('/api/admin/events')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertNotContains($own, $ids);
+        $this->assertNotContains($other, $ids);
+    }
+
+    public function test_calendar_access_profile_on_admin_user_scopes_events(): void
+    {
+        $adminToken = $this->adminHeaders();
+
+        foreach ([
+            'own_read_only' => ['profile-own-read@example.test', ['own-profile-read'], ['other-profile-read']],
+            'own_read_write' => ['profile-own-write@example.test', ['own-profile-write'], ['other-profile-write']],
+        ] as $profile => [$email, $visibleTitles, $hiddenTitles]) {
+            $this->createEvent(ownerEmail: $email, title: $visibleTitles[0]);
+            $this->createEvent(ownerEmail: 'other.'.$email, title: $hiddenTitles[0]);
+            $this->createLocalUserWithProfile($adminToken, $email, $profile, 'operations_viewer');
+
+            $titles = array_column(
+                $this->withHeaders($this->adminHeaders(email: $email, password: 'ScopedPassword#123'))
+                    ->getJson('/api/admin/events')
+                    ->assertOk()
+                    ->json('data.items'),
+                'title',
+            );
+
+            $this->assertContains($visibleTitles[0], $titles);
+            $this->assertNotContains($hiddenTitles[0], $titles);
+        }
+    }
+
+    public function test_admin_event_visibility_uses_calendar_access_profile_scope(): void
+    {
+        $adminToken = $this->adminHeaders();
+        $own = $this->createEvent(ownerEmail: 'team.scope@example.test', title: 'own-visible', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $team = $this->createEvent(ownerEmail: 'team.peer@example.test', title: 'team-visible', teamCode: 'team-scope', sectorCode: 'sector-other');
+        $sector = $this->createEvent(ownerEmail: 'sector.peer@example.test', title: 'sector-visible', teamCode: 'team-other', sectorCode: 'sector-scope');
+        $outside = $this->createEvent(ownerEmail: 'outside@example.test', title: 'outside-hidden', teamCode: 'team-other', sectorCode: 'sector-other');
+        $this->createLocalUserWithProfile($adminToken, 'team.scope@example.test', 'own_write_team_sector_read', 'operations_viewer');
+
+        $ids = array_column(
+            $this->withHeaders($this->adminHeaders(email: 'team.scope@example.test', password: 'ScopedPassword#123'))
+                ->getJson('/api/admin/events')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($own, $ids);
+        $this->assertContains($team, $ids);
+        $this->assertContains($sector, $ids);
+        $this->assertNotContains($outside, $ids);
+
+        $noScopeOwn = $this->createEvent(ownerEmail: 'no-scope@example.test', title: 'no-scope-own', teamCode: null, sectorCode: null);
+        $noScopeOther = $this->createEvent(ownerEmail: 'no-scope-other@example.test', title: 'no-scope-other', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $this->createLocalUserWithProfile($adminToken, 'no-scope@example.test', 'own_write_team_sector_write', 'operations_viewer');
+
+        $noScopeIds = array_column(
+            $this->withHeaders($this->adminHeaders(email: 'no-scope@example.test', password: 'ScopedPassword#123'))
+                ->getJson('/api/admin/events')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($noScopeOwn, $noScopeIds);
+        $this->assertNotContains($noScopeOther, $noScopeIds);
+    }
+
+    public function test_platform_admin_sees_all_events(): void
+    {
+        $first = $this->createEvent(ownerEmail: 'platform.first@example.test');
+        $second = $this->createEvent(ownerEmail: 'platform.second@example.test');
+
+        $ids = array_column(
+            $this->withHeaders($this->adminHeaders())
+                ->getJson('/api/admin/events')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($first, $ids);
+        $this->assertContains($second, $ids);
+    }
+
     public function test_list_filters_by_owner_email(): void
     {
         $allowed = $this->createEvent(ownerEmail: 'owner.allowed@example.test');
@@ -192,11 +289,11 @@ class AdminEventsApiTest extends TestCase
     /**
      * @return array<string, string>
      */
-    private function adminHeaders(): array
+    private function adminHeaders(string $email = 'admin@local', string $password = 'secret-admin-password'): array
     {
         $token = $this->postJson('/api/admin/auth/login', [
-            'email' => 'admin@local',
-            'password' => 'secret-admin-password',
+            'email' => $email,
+            'password' => $password,
         ])->json('data.token');
 
         return [
@@ -331,5 +428,27 @@ class AdminEventsApiTest extends TestCase
         ]);
 
         return $jobId;
+    }
+
+    /**
+     * @param  array<string, string>  $adminHeaders
+     */
+    private function createLocalUserWithProfile(array $adminHeaders, string $email, string $profile, string $role): string
+    {
+        $accountId = DB::table('calendar_accounts')->where('owner_email', mb_strtolower($email))->value('id');
+
+        return (string) $this->withHeaders($adminHeaders)
+            ->postJson('/api/admin/security/users', [
+                'email' => $email,
+                'name' => $email,
+                'password' => 'ScopedPassword#123',
+                'roles' => [$role],
+                'status' => 'active',
+                'must_change_password' => false,
+                'calendar_account_id' => $accountId,
+                'calendar_access_profile' => $profile,
+            ])
+            ->assertCreated()
+            ->json('data.id');
     }
 }

@@ -24,6 +24,7 @@ final class AdminPermissionCatalog
     public const CONSUMERS_MANAGE = 'admin.consumers.manage';
     public const USERS_MANAGE = 'admin.users.manage';
     public const ROLES_MANAGE = 'admin.roles.manage';
+    public const CALENDAR_ACCESS_MANAGE = 'admin.calendar_access.manage';
     public const SESSIONS_MANAGE = 'admin.sessions.manage';
     public const SECURITY_READ = 'admin.security.read';
 
@@ -53,6 +54,7 @@ final class AdminPermissionCatalog
             self::CONSUMERS_MANAGE,
             self::USERS_MANAGE,
             self::ROLES_MANAGE,
+            self::CALENDAR_ACCESS_MANAGE,
             self::SESSIONS_MANAGE,
             self::SECURITY_READ,
         ];
@@ -114,6 +116,7 @@ final class AdminPermissionCatalog
                     self::SECURITY_READ,
                     self::USERS_MANAGE,
                     self::ROLES_MANAGE,
+                    self::CALENDAR_ACCESS_MANAGE,
                     self::SESSIONS_MANAGE,
                     self::TOKENS_MANAGE,
                     self::CONSUMERS_MANAGE,

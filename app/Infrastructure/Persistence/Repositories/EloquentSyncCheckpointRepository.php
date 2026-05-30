@@ -26,6 +26,27 @@ class EloquentSyncCheckpointRepository implements SyncCheckpointRepositoryInterf
         return $model !== null ? $this->mapper->toDomain($model) : null;
     }
 
+    public function invalidate(
+        string $provider,
+        string $checkpointKey,
+        ?string $calendarAccountId,
+        string $reason,
+        ?array $metadata = null,
+    ): SyncCheckpoint {
+        return $this->upsert(
+            provider: $provider,
+            checkpointKey: $checkpointKey,
+            calendarAccountId: $calendarAccountId,
+            checkpointToken: null,
+            syncedAt: new DateTimeImmutable(),
+            metadata: array_merge($metadata ?? [], [
+                'checkpoint_status' => 'expired',
+                'invalidated_reason' => $reason,
+                'invalidated_at' => now()->toAtomString(),
+            ]),
+        );
+    }
+
     public function upsert(
         string $provider,
         string $checkpointKey,

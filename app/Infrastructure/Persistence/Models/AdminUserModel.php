@@ -4,7 +4,9 @@ namespace App\Infrastructure\Persistence\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class AdminUserModel extends Model
@@ -33,6 +35,16 @@ class AdminUserModel extends Model
             'locked_until' => 'immutable_datetime',
             'disabled_at' => 'immutable_datetime',
         ];
+    }
+
+    public function calendarAccount(): BelongsTo
+    {
+        return $this->belongsTo(CalendarAccountModel::class, 'calendar_account_id');
+    }
+
+    public function calendarAccess(): HasOne
+    {
+        return $this->hasOne(AdminUserCalendarAccessModel::class, 'user_id');
     }
 
     public function roles(): BelongsToMany

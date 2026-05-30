@@ -15,6 +15,7 @@ final readonly class AdminActor
         public array $roles,
         public array $permissions,
         public bool $mustChangePassword = false,
+        public ?string $calendarAccountId = null,
     ) {
     }
 
@@ -35,6 +36,7 @@ final readonly class AdminActor
             'roles' => $this->roles,
             'permissions' => $this->permissions,
             'must_change_password' => $this->mustChangePassword,
+            'calendar_account_id' => $this->calendarAccountId,
         ];
     }
 }

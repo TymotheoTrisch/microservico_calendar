@@ -6,17 +6,23 @@ use App\Domain\Admin\Policies\AdminPermissionCatalog;
 use App\Infrastructure\Persistence\Models\AdminRoleModel;
 use App\Infrastructure\Persistence\Models\AdminRolePermissionModel;
 use App\Infrastructure\Persistence\Models\AdminUserModel;
+use App\Infrastructure\Persistence\Models\CalendarAccountModel;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 final class AdminUserManagementService
 {
     public function __construct(
         private readonly AdminAuthTokenService $auth,
         private readonly AdminSecurityAuditService $audit,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
+        private readonly AdminCalendarAccessService $calendarAccess,
     ) {
     }
 
@@ -29,7 +35,9 @@ final class AdminUserManagementService
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 25)));
 
-        $query = AdminUserModel::query()->with(['roles.permissions'])->orderBy('email');
+        $query = AdminUserModel::query()
+            ->with(['roles.permissions', 'calendarAccount', 'calendarAccess.profile'])
+            ->orderBy('email');
 
         if (isset($filters['email']) && trim((string) $filters['email']) !== '') {
             $query->where('email', 'like', '%'.mb_strtolower(trim((string) $filters['email'])).'%');
@@ -59,7 +67,9 @@ final class AdminUserManagementService
 
     public function getUser(string $id): ?array
     {
-        $user = AdminUserModel::query()->with(['roles.permissions'])->find($id);
+        $user = AdminUserModel::query()
+            ->with(['roles.permissions', 'calendarAccount', 'calendarAccess.profile'])
+            ->find($id);
 
         return $user instanceof AdminUserModel ? $this->serializeUser($user) : null;
     }
@@ -76,9 +86,10 @@ final class AdminUserManagementService
             $user = AdminUserModel::query()->create([
                 'id' => (string) Str::uuid(),
                 'email' => mb_strtolower((string) $input['email']),
-                'name' => (string) $input['name'],
+                'name' => $this->nameFromInput($input),
                 'status' => (string) ($input['status'] ?? 'active'),
                 'disabled_at' => (string) ($input['status'] ?? 'active') === 'disabled' ? now() : null,
+                'calendar_account_id' => $this->calendarAccountIdFromInput($input),
                 'password_hash' => isset($input['password']) && $input['password'] !== '' ? Hash::make((string) $input['password']) : null,
                 'password_changed_at' => isset($input['password']) && $input['password'] !== '' ? now() : null,
                 'must_change_password' => (bool) ($input['must_change_password'] ?? false),
@@ -86,12 +97,15 @@ final class AdminUserManagementService
             ]);
 
             $this->syncUserRoles($user, $roles);
+            $this->applyCalendarAccessInput($user, $input);
             $this->audit->record($request, 'admin_user_created', 'success', 'admin_user', (string) $user->id, metadata: [
                 'email' => $user->email,
                 'roles' => $roles->pluck('name')->values()->all(),
+                'calendar_account_id' => $user->getAttribute('calendar_account_id'),
+                'calendar_access_profile' => $input['calendar_access_profile'] ?? null,
             ]);
 
-            return $user->fresh(['roles.permissions']);
+            return $user->fresh(['roles.permissions', 'calendarAccount', 'calendarAccess.profile']);
         });
     }
 
@@ -117,13 +131,23 @@ final class AdminUserManagementService
                 }
             }
 
+            if (array_key_exists('calendar_account_id', $input)) {
+                $updates['calendar_account_id'] = $this->calendarAccountIdFromInput($input);
+            }
+
             if (array_key_exists('status', $updates)) {
                 $updates['disabled_at'] = (string) $updates['status'] === 'disabled' ? now() : null;
             }
 
             if ($updates !== []) {
-                $user->forceFill($updates)->save();
+                try {
+                    $user->forceFill($updates)->save();
+                } catch (Throwable) {
+                    throw new RuntimeException('Calendar account ja esta vinculada a outro usuario administrativo.');
+                }
             }
+
+            $this->applyCalendarAccessInput($user, $input);
 
             if ($roles !== null) {
                 $this->syncUserRoles($user, $roles);
@@ -140,9 +164,10 @@ final class AdminUserManagementService
             $this->audit->record($request, 'admin_user_updated', 'success', 'admin_user', (string) $user->id, metadata: [
                 'email' => $user->email,
                 'fields' => array_keys($updates),
+                'calendar_access_profile' => $input['calendar_access_profile'] ?? null,
             ]);
 
-            return $user->fresh(['roles.permissions']);
+            return $user->fresh(['roles.permissions', 'calendarAccount', 'calendarAccess.profile']);
         });
     }
 
@@ -244,6 +269,7 @@ final class AdminUserManagementService
 
     public function serializeUser(AdminUserModel $user): array
     {
+        $user->loadMissing(['roles.permissions', 'calendarAccount', 'calendarAccess.profile']);
         $roles = $user->roles->pluck('name')->map(static fn ($role): string => (string) $role)->values()->all();
         $permissions = $user->roles
             ->flatMap(fn (AdminRoleModel $role) => $role->permissions->pluck('permission'))
@@ -261,15 +287,20 @@ final class AdminUserManagementService
             'permissions' => $permissions === [] ? AdminPermissionCatalog::permissionsForRoles($roles) : $permissions,
             'entra_object_id' => $user->entra_object_id,
             'entra_tenant_id' => $user->entra_tenant_id,
+            'calendar_account_id' => $user->calendar_account_id,
+            'calendar_account' => $this->serializeCalendarAccount($user->calendarAccount),
+            'calendar_access_profile' => $this->calendarAccess->serializeProfile($user->calendarAccess?->profile),
+            'calendar_access_permissions' => $this->calendarAccess->serializeProfile($user->calendarAccess?->profile)['permissions'] ?? [],
+            'calendar_access_explanation' => 'Este perfil controla quais contas Outlook este usuario pode visualizar ou operar.',
             'has_local_password' => trim((string) $user->password_hash) !== '',
             'must_change_password' => (bool) $user->must_change_password,
-            'last_login_at' => $user->last_login_at?->toIso8601String(),
-            'password_changed_at' => $user->password_changed_at?->toIso8601String(),
+            'last_login_at' => $this->dateTimeFormatter->format($user->last_login_at),
+            'password_changed_at' => $this->dateTimeFormatter->format($user->password_changed_at),
             'failed_login_attempts' => (int) $user->failed_login_attempts,
-            'locked_until' => $user->locked_until?->toIso8601String(),
-            'disabled_at' => $user->disabled_at?->toIso8601String(),
-            'created_at' => $user->created_at?->toIso8601String(),
-            'updated_at' => $user->updated_at?->toIso8601String(),
+            'locked_until' => $this->dateTimeFormatter->format($user->locked_until),
+            'disabled_at' => $this->dateTimeFormatter->format($user->disabled_at),
+            'created_at' => $this->dateTimeFormatter->format($user->created_at),
+            'updated_at' => $this->dateTimeFormatter->format($user->updated_at),
         ];
     }
 
@@ -281,8 +312,8 @@ final class AdminUserManagementService
             'display_name' => (string) $role->display_name,
             'description' => (string) $role->description,
             'permissions' => $role->permissions->pluck('permission')->map(static fn ($permission): string => (string) $permission)->values()->all(),
-            'created_at' => $role->created_at?->toIso8601String(),
-            'updated_at' => $role->updated_at?->toIso8601String(),
+            'created_at' => $this->dateTimeFormatter->format($role->created_at),
+            'updated_at' => $this->dateTimeFormatter->format($role->updated_at),
         ];
     }
 
@@ -304,6 +335,20 @@ final class AdminUserManagementService
         return $roles;
     }
 
+    /**
+     * @param  array<string, mixed>  $input
+     */
+    private function nameFromInput(array $input): string
+    {
+        $name = trim((string) ($input['name'] ?? ''));
+
+        if ($name !== '') {
+            return $name;
+        }
+
+        return mb_strtolower((string) $input['email']);
+    }
+
     private function syncUserRoles(AdminUserModel $user, $roles): void
     {
         $sync = [];
@@ -313,6 +358,62 @@ final class AdminUserManagementService
         }
 
         $user->roles()->sync($sync);
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     */
+    private function calendarAccountIdFromInput(array $input): ?string
+    {
+        if (! array_key_exists('calendar_account_id', $input)) {
+            return null;
+        }
+
+        $value = trim((string) ($input['calendar_account_id'] ?? ''));
+
+        if ($value === '') {
+            return null;
+        }
+
+        if (! Schema::hasColumn('admin_users', 'calendar_account_id') || ! CalendarAccountModel::query()->whereKey($value)->exists()) {
+            throw new RuntimeException('Calendar account vinculada nao foi encontrada.');
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     */
+    private function applyCalendarAccessInput(AdminUserModel $user, array $input): void
+    {
+        if (! array_key_exists('calendar_access_profile', $input)) {
+            return;
+        }
+
+        $profileCode = $input['calendar_access_profile'] === null ? null : trim((string) $input['calendar_access_profile']);
+        $this->calendarAccess->setUserProfile((string) $user->id, $profileCode === '' ? null : $profileCode);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function serializeCalendarAccount(mixed $account): ?array
+    {
+        if (! $account instanceof CalendarAccountModel) {
+            return null;
+        }
+
+        return [
+            'id' => (string) $account->id,
+            'owner_email' => (string) $account->owner_email,
+            'provider' => (string) $account->provider,
+            'source_system' => (string) $account->source_system,
+            'team_code' => $account->team_code,
+            'team_name' => $account->team_name,
+            'sector_code' => $account->sector_code,
+            'sector_name' => $account->sector_name,
+        ];
     }
 
     /**

@@ -19,6 +19,7 @@ export type AdminPermission =
   | 'admin.consumers.manage'
   | 'admin.users.manage'
   | 'admin.roles.manage'
+  | 'admin.calendar_access.manage'
   | 'admin.sessions.manage'
   | 'admin.security.read';
 

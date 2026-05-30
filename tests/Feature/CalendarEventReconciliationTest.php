@@ -61,6 +61,51 @@ class CalendarEventReconciliationTest extends TestCase
             ->assertJsonFragment(['recommended_action' => 'reprocess_failed_job']);
     }
 
+    public function test_expired_account_checkpoint_is_reported_separately_from_linked_event_publication(): void
+    {
+        $eventId = $this->seedEvent();
+        $this->linkEvent($eventId, 'linked');
+        DB::table('sync_jobs')->insert([
+            'id' => (string) Str::uuid(),
+            'job_type' => 'sync_incremental_account',
+            'source_system' => 'calendar_global',
+            'status' => 'failed',
+            'provider' => 'microsoft_graph',
+            'calendar_account_id' => $this->accountId,
+            'finished_at' => now(),
+            'processed_count' => 0,
+            'failed_count' => 1,
+            'error_code' => 'GRAPH_PERMANENT_ERROR',
+            'error_message' => '410 Gone SyncStateNotFound',
+            'payload' => json_encode(['calendar_account_id' => $this->accountId], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('sync_jobs')->insert([
+            'id' => (string) Str::uuid(),
+            'job_type' => 'sync_incremental_account',
+            'source_system' => 'calendar_global',
+            'status' => 'superseded',
+            'provider' => 'microsoft_graph',
+            'calendar_account_id' => $this->accountId,
+            'finished_at' => now()->addMinute(),
+            'processed_count' => 0,
+            'failed_count' => 1,
+            'error_code' => 'GRAPH_DELTA_TOKEN_EXPIRED',
+            'error_message' => 'Older expired checkpoint job superseded',
+            'payload' => json_encode(['calendar_account_id' => $this->accountId], JSON_THROW_ON_ERROR),
+            'created_at' => now()->addMinute(),
+            'updated_at' => now()->addMinute(),
+        ]);
+
+        $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
+            ->assertOk()
+            ->assertJsonFragment(['code' => 'sync_checkpoint_expired'])
+            ->assertJsonFragment(['recommended_action' => 'run_full_sync'])
+            ->assertJsonMissing(['code' => 'last_sync_failed']);
+    }
+
     public function test_detects_processing_stale(): void
     {
         $eventId = $this->seedEvent();
@@ -280,6 +325,54 @@ class CalendarEventReconciliationTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_reconciliation_actions_respect_admin_calendar_access_scope(): void
+    {
+        Bus::fake();
+
+        $adminHeaders = $this->adminHeaders();
+        $ownEventId = $this->seedScopedEvent('reconcile.scoped@example.test', 'team-scope', 'sector-scope');
+        $foreignEventId = $this->seedScopedEvent('reconcile.foreign@example.test', 'team-foreign', 'sector-foreign');
+        Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $ownEventId]);
+        Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $foreignEventId]);
+
+        $ownFindingId = (string) DB::table('calendar_event_reconciliation_findings')
+            ->where('calendar_event_id', $ownEventId)
+            ->value('id');
+        $foreignFindingId = (string) DB::table('calendar_event_reconciliation_findings')
+            ->where('calendar_event_id', $foreignEventId)
+            ->value('id');
+        $this->seedOperationsAdminRole();
+        $this->createLocalUserWithProfile($adminHeaders, 'reconcile.scoped@example.test', 'own_read_write', 'operations_admin');
+        $scopedHeaders = $this->adminHeaders('reconcile.scoped@example.test', 'ScopedPassword#123');
+
+        $ids = array_column(
+            $this->withHeaders($scopedHeaders)
+                ->getJson('/api/admin/reconciliation/findings')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($ownFindingId, $ids);
+        $this->assertNotContains($foreignFindingId, $ids);
+
+        $this->withHeaders($scopedHeaders)
+            ->getJson('/api/admin/reconciliation/findings/'.$foreignFindingId)
+            ->assertNotFound();
+
+        $this->withHeaders($scopedHeaders)
+            ->postJson('/api/admin/reconciliation/events/'.$foreignEventId.'/analyze')
+            ->assertNotFound();
+
+        $this->withHeaders($scopedHeaders)
+            ->postJson('/api/admin/reconciliation/findings/'.$foreignFindingId.'/run-action')
+            ->assertNotFound();
+
+        $this->withHeaders($scopedHeaders)
+            ->postJson('/api/admin/reconciliation/findings/'.$foreignFindingId.'/ignore')
+            ->assertNotFound();
+    }
+
     public function test_telemetry_includes_reconciliation_and_audits_analysis(): void
     {
         $eventId = $this->seedEvent();
@@ -401,16 +494,127 @@ class CalendarEventReconciliationTest extends TestCase
     /**
      * @return array<string, string>
      */
-    private function adminHeaders(): array
+    private function adminHeaders(string $email = 'admin@local', string $password = 'secret-admin-password'): array
     {
         $token = $this->postJson('/api/admin/auth/login', [
-            'email' => 'admin@local',
-            'password' => 'secret-admin-password',
+            'email' => $email,
+            'password' => $password,
         ])->json('data.token');
 
         return [
             'Authorization' => 'Bearer '.$token,
             'Accept' => 'application/json',
         ];
+    }
+
+    private function seedScopedEvent(string $ownerEmail, ?string $teamCode, ?string $sectorCode): string
+    {
+        $accountId = (string) Str::uuid();
+        $eventId = (string) Str::uuid();
+        $now = now();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'owner_email' => $ownerEmail,
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => $ownerEmail,
+            'sync_enabled' => true,
+            'team_code' => $teamCode,
+            'team_name' => $teamCode !== null ? 'Equipe '.$teamCode : null,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode !== null ? 'Setor '.$sectorCode : null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'entra_group',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('calendar_events')->insert([
+            'id' => $eventId,
+            'calendar_account_id' => $accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => $teamCode,
+            'team_name' => $teamCode !== null ? 'Equipe '.$teamCode : null,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode !== null ? 'Setor '.$sectorCode : null,
+            'organization_resolution_status' => 'resolved',
+            'event_type' => 'personal_event',
+            'authority' => 'internal_optional_publication',
+            'source_system' => 'calendar_global',
+            'title' => 'Evento reconcile scoped',
+            'starts_at' => '2026-04-08T10:00:00+00:00',
+            'ends_at' => '2026-04-08T11:00:00+00:00',
+            'timezone' => 'UTC',
+            'is_all_day' => false,
+            'status' => 'active',
+            'metadata' => json_encode([], JSON_THROW_ON_ERROR),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return $eventId;
+    }
+
+    /**
+     * @param  array<string, string>  $adminHeaders
+     */
+    private function createLocalUserWithProfile(array $adminHeaders, string $email, string $profile, string $role): string
+    {
+        $accountId = DB::table('calendar_accounts')->where('owner_email', $email)->value('id');
+
+        return (string) $this->withHeaders($adminHeaders)
+            ->postJson('/api/admin/security/users', [
+                'email' => $email,
+                'name' => $email,
+                'password' => 'ScopedPassword#123',
+                'roles' => [$role],
+                'status' => 'active',
+                'must_change_password' => false,
+                'calendar_account_id' => $accountId,
+                'calendar_access_profile' => $profile,
+            ])
+            ->assertCreated()
+            ->json('data.id');
+    }
+
+    private function seedOperationsAdminRole(): void
+    {
+        $roleId = (string) Str::uuid();
+
+        DB::table('admin_roles')->insert([
+            'id' => $roleId,
+            'name' => 'operations_admin',
+            'display_name' => 'Administrador operacional',
+            'description' => 'Role local de teste com permissoes operacionais sem platform_admin.',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        foreach ([
+            'admin.dashboard.read',
+            'admin.health.read',
+            'admin.events.read',
+            'admin.events.inspect',
+            'admin.events.reprocess',
+            'admin.events.rehydrate',
+            'admin.events.repair',
+            'admin.reconciliation.read',
+            'admin.reconciliation.execute',
+            'admin.reconciliation.ignore',
+            'admin.graph.read',
+            'admin.jobs.read',
+            'admin.jobs.retry',
+            'admin.audit.read',
+            'admin.sync.read',
+            'admin.sync.execute',
+        ] as $permission) {
+            DB::table('admin_role_permissions')->insert([
+                'id' => (string) Str::uuid(),
+                'role_id' => $roleId,
+                'permission' => $permission,
+                'created_at' => now(),
+            ]);
+        }
     }
 }

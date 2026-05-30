@@ -30,6 +30,9 @@ Microservico corporativo API-only em `PHP 8.4` + `Laravel 12` para integrar cale
 ## Resumo operacional
 
 - Leitura de tela deve usar o read model local, nao o Graph em tempo real.
+- Timestamps operacionais de jobs, sync, auditoria, telemetry, reconciliação, sessões admin e health saem em ISO8601 UTC com `Z`; o painel converte para `VITE_ADMIN_DISPLAY_TIMEZONE` (`America/Sao_Paulo` por padrão).
+- Horários funcionais de eventos (`starts_at`, `ends_at`, `timezone`, recorrência e payload Graph) mantêm a semântica de calendário e não seguem a normalização operacional.
+- Em PostgreSQL local, `DB_TIMEZONE` deve acompanhar `APP_TIMEZONE` para evitar gravar wall-clock local como UTC antes da serialização operacional.
 - Toda chamada protegida deve usar `Authorization: Bearer <jwt>` emitido pelo Microsoft Entra ID via `client_credentials`.
 - Consumers, scopes e grants operacionais ficam em banco; `INTERNAL_AUTH_CONSUMERS_JSON` serve para bootstrap/sincronizacao inicial via `php artisan consumers:sync-from-config --apply`.
 - `owner_email` e a chave externa principal para fluxos transacionais.
@@ -81,7 +84,11 @@ docker compose exec -T app php artisan admin:list-users
 docker compose exec -T app php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa" --password="<nova-senha>" --role=platform_admin --active=1 --must-change-password
 ```
 
+No Swagger, o botao Authorize aceita Bearer token, mas o token correto depende da rota: use JWT Entra `client_credentials` para `/api/events*` e `/api/sync*`; use token opaco de sessao admin para `/api/admin/*`; token humano SSO e trocado por sessao em `/api/admin/auth/entra-login`; token Microsoft Graph serve somente para chamadas diretas ao Graph. O painel possui diagnostico em `/admin/security/jwt`, que nao grava nem exibe o token bruto.
+
 O painel administrativo consome somente `/api/admin/*`. Acoes operacionais disponiveis incluem detalhe e reprocessamento de jobs, sync full/incremental/range por conta, recover de conta, reprocessamento de operacao falha de evento, job de reidratacao e reconciliação operacional. Reparos de publicacao que possam recriar ou sobrescrever estado Graph sem prova segura retornam bloqueio operacional, nao executam mutacao cega.
+
+Usuarios administrativos tambem possuem governanca por conta/calendario Outlook. `admin_users` sao identidades que acessam o painel; `calendar_accounts` sao mailboxes Outlook gerenciadas. O vinculo opcional fica em `admin_users.calendar_account_id` e o perfil de calendario fica em `admin_user_calendar_access`; sem vinculo, `own/team/sector` nao concedem acesso. `platform_admin` ve tudo, e `calendar_global_admin` concede escopo global de calendario sem transformar a conta Outlook em usuario administrativo.
 
 Reconciliação local de eventos:
 

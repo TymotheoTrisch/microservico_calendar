@@ -6,12 +6,14 @@ final class ReconciliationRepairPolicy
 {
     private const ACTION_BY_CODE = [
         'failed_operation' => 'reprocess_failed_job',
+        'sync_checkpoint_expired' => 'run_full_sync',
         'graph_payload_limited' => 'rehydrate_event',
         'external_event_incomplete' => 'rehydrate_event',
     ];
 
     private const MIN_SEVERITY_BY_CODE = [
         'failed_operation' => 'error',
+        'sync_checkpoint_expired' => 'error',
         'graph_payload_limited' => 'warning',
         'external_event_incomplete' => 'warning',
     ];

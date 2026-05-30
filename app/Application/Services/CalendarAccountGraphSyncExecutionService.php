@@ -14,11 +14,13 @@ use App\Domain\CalendarEvent\Enums\EventType;
 use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
 use App\Domain\Shared\Entities\AuditLog;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
+use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeltaEventsRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
 use App\Integrations\MicrosoftGraph\DTOs\GraphGetEventRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphListEventsRequest;
+use App\Integrations\MicrosoftGraph\Exceptions\GraphDeltaTokenExpiredException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphIntegrationException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphRateLimitException;
@@ -337,6 +339,54 @@ class CalendarAccountGraphSyncExecutionService
                         top: $top,
                     );
                 } while (true);
+            } catch (GraphDeltaTokenExpiredException $exception) {
+                $metadata = $this->syncTelemetryMetadata(
+                    syncJobId: $syncJobId,
+                    checkpointToken: $existingCheckpoint?->checkpointToken,
+                    latestToken: $latestDeltaToken,
+                    hasCheckpoint: $existingCheckpoint !== null,
+                    initialWindowApplied: $initialWindowApplied,
+                    startDateTime: $initialWindowApplied ? $startDateTime : null,
+                    endDateTime: $initialWindowApplied ? $endDateTime : null,
+                    pageCount: $pageCount,
+                    deltaItemCount: $deltaItemCount,
+                    hydrationGetCount: $hydrationGetCount,
+                    extra: ['mode' => $mode],
+                );
+
+                $this->syncCheckpointLifecycleService->invalidate(
+                    provider: 'microsoft_graph',
+                    checkpointKey: $checkpointKey,
+                    calendarAccountId: $calendarAccountId,
+                    reason: $exception->errorCode,
+                    metadata: $metadata,
+                );
+
+                $this->markAccountSyncFailed(
+                    calendarAccountId: $calendarAccountId,
+                    mode: $mode,
+                    checkpointStatus: 'expired',
+                    requiresResync: true,
+                    errorCode: $exception->errorCode,
+                    errorMessage: $exception->getMessage(),
+                );
+
+                $this->writeAudit(
+                    sourceSystem: $sourceSystem,
+                    operationType: $mode,
+                    entityType: 'calendar_account',
+                    entityId: $calendarAccountId,
+                    status: 'failed',
+                    errorCode: $exception->errorCode,
+                    errorMessage: $exception->getMessage(),
+                    metadata: array_merge($metadata, [
+                        'checkpoint_invalidated' => true,
+                        'requires_resync' => true,
+                        'recommended_recovery' => 'sync_full_account',
+                    ]),
+                );
+
+                throw $exception;
             } catch (GraphRateLimitException $exception) {
                 $this->writeAudit(
                     sourceSystem: $sourceSystem,
@@ -417,6 +467,7 @@ class CalendarAccountGraphSyncExecutionService
                 processedCount: $processedCount,
                 checkpointToken: $checkpoint->checkpointToken,
             );
+            $this->markAccountSyncSucceeded($calendarAccountId, $mode);
 
             $this->writeAudit(
                 sourceSystem: $sourceSystem,
@@ -441,6 +492,43 @@ class CalendarAccountGraphSyncExecutionService
         } finally {
             $lock->release();
         }
+    }
+
+    private function markAccountSyncSucceeded(string $calendarAccountId, string $mode): void
+    {
+        CalendarAccountModel::query()
+            ->where('id', $calendarAccountId)
+            ->update([
+                'last_synced_at' => now(),
+                'last_successful_sync_at' => now(),
+                'requires_resync' => false,
+                'checkpoint_status' => 'valid',
+                'sync_mode' => $mode,
+                'last_sync_error_code' => null,
+                'last_sync_error_message' => null,
+                'updated_at' => now(),
+            ]);
+    }
+
+    private function markAccountSyncFailed(
+        string $calendarAccountId,
+        string $mode,
+        string $checkpointStatus,
+        bool $requiresResync,
+        string $errorCode,
+        string $errorMessage,
+    ): void {
+        CalendarAccountModel::query()
+            ->where('id', $calendarAccountId)
+            ->update([
+                'requires_resync' => $requiresResync,
+                'checkpoint_status' => $checkpointStatus,
+                'sync_mode' => $mode,
+                'last_failed_sync_at' => now(),
+                'last_sync_error_code' => $errorCode,
+                'last_sync_error_message' => $this->sensitiveDataSanitizer->sanitizeMessage($errorMessage),
+                'updated_at' => now(),
+            ]);
     }
 
     private function applyGraphEvent(

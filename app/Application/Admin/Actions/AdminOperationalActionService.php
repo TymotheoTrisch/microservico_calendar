@@ -17,6 +17,7 @@ final class AdminOperationalActionService
         private readonly SyncAdministrationService $syncAdministration,
         private readonly SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         private readonly AuditTrailService $auditTrail,
+        private readonly AdminCalendarAccessService $calendarAccess,
     ) {
     }
 
@@ -27,7 +28,7 @@ final class AdminOperationalActionService
     {
         $event = CalendarEventModel::withTrashed()->find($eventId);
 
-        if (! $event instanceof CalendarEventModel) {
+        if (! $event instanceof CalendarEventModel || ! $this->calendarAccess->canWriteEvent($eventId)) {
             throw new CalendarEventNotFoundException($eventId);
         }
 
@@ -81,7 +82,7 @@ final class AdminOperationalActionService
     {
         $event = CalendarEventModel::withTrashed()->find($eventId);
 
-        if (! $event instanceof CalendarEventModel) {
+        if (! $event instanceof CalendarEventModel || ! $this->calendarAccess->canWriteEvent($eventId)) {
             throw new CalendarEventNotFoundException($eventId);
         }
 
@@ -128,7 +129,7 @@ final class AdminOperationalActionService
      */
     public function unsafeRepairPublicationResponse(string $eventId): array
     {
-        if (! CalendarEventModel::withTrashed()->where('id', $eventId)->exists()) {
+        if (! CalendarEventModel::withTrashed()->where('id', $eventId)->exists() || ! $this->calendarAccess->canWriteEvent($eventId)) {
             throw new CalendarEventNotFoundException($eventId);
         }
 
@@ -157,7 +158,7 @@ final class AdminOperationalActionService
     {
         $account = CalendarAccountModel::query()->find($accountId);
 
-        if (! $account instanceof CalendarAccountModel) {
+        if (! $account instanceof CalendarAccountModel || ! $this->calendarAccess->canWriteAccount($accountId)) {
             throw new \InvalidArgumentException('Calendar account not found.');
         }
 

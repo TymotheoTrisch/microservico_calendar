@@ -5,8 +5,24 @@ import { adminLoginRequest, adminMsalClient, isAdminEntraConfigured } from '../a
 import { useAuth } from '../auth/useAuth';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import { AdminApiException } from '../api/apiErrors';
 
 const postLoginPathKey = 'calendar_admin_post_login_path';
+
+function formatLoginError(error: unknown, fallback: string): string {
+  if (error instanceof AdminApiException) {
+    const reason = typeof error.details.reason === 'string' ? error.details.reason : null;
+    const suffix = [
+      error.code,
+      reason,
+      error.requestId ? `request_id ${error.requestId}` : null,
+    ].filter(Boolean).join(' / ');
+
+    return suffix ? `${error.message} (${suffix})` : error.message;
+  }
+
+  return error instanceof Error ? error.message : fallback;
+}
 
 export function LoginPage() {
   const auth = useAuth();
@@ -20,9 +36,13 @@ export function LoginPage() {
   const bootstrapEnabled = import.meta.env.VITE_ADMIN_BOOTSTRAP_ENABLED === 'true';
   const expired = new URLSearchParams(location.search).get('expired') === '1';
   const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname ?? '/admin/dashboard';
+  const hasMicrosoftRedirectResponse = new URLSearchParams(location.search).has('code')
+    || new URLSearchParams(location.hash.replace(/^#/, '')).has('code')
+    || new URLSearchParams(location.hash.replace(/^#/, '')).has('access_token')
+    || new URLSearchParams(location.hash.replace(/^#/, '')).has('id_token');
 
   useEffect(() => {
-    if (auth.isAuthenticated || !isAdminEntraConfigured()) {
+    if (!isAdminEntraConfigured()) {
       return;
     }
 
@@ -63,7 +83,7 @@ export function LoginPage() {
         }
       } catch (caught) {
         if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : 'Falha ao autenticar com Microsoft.');
+          setError(formatLoginError(caught, 'Falha ao autenticar com Microsoft.'));
         }
       } finally {
         if (!cancelled) {
@@ -79,7 +99,7 @@ export function LoginPage() {
     };
   }, [auth, from, navigate]);
 
-  if (auth.isAuthenticated) {
+  if (auth.isAuthenticated && !hasMicrosoftRedirectResponse) {
     return <Navigate to="/admin/dashboard" replace />;
   }
 
@@ -92,7 +112,7 @@ export function LoginPage() {
       await auth.login({ email, password });
       navigate(from, { replace: true });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Falha ao autenticar.');
+      setError(formatLoginError(caught, 'Falha ao autenticar.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -111,7 +131,7 @@ export function LoginPage() {
       window.sessionStorage.setItem(postLoginPathKey, from);
       await adminMsalClient.loginRedirect(adminLoginRequest());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Falha ao autenticar com Microsoft.');
+      setError(formatLoginError(caught, 'Falha ao autenticar com Microsoft.'));
       setIsMicrosoftSubmitting(false);
     }
   }
