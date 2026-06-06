@@ -284,6 +284,24 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                status:
+                  type: string
+                  enum: [active, disabled]
+                roles:
+                  type: array
+                  items:
+                    type: string
+                must_change_password:
+                  type: boolean
       responses:
         '200':
           description: Usuario atualizado
@@ -417,6 +435,312 @@ paths:
           description: Permissoes atualizadas
         '422':
           description: Permissao invalida
+  /api/admin/security/calendar-access-profiles:
+    get:
+      tags: [Admin]
+      summary: Lista perfis de acesso a contas/calendarios
+      description: Requer `admin.security.read`. Perfis sao atribuidos a `calendar_accounts` e controlam escopo de dados por propria conta Outlook, equipe, setor ou acesso total; `platform_admin` continua global por role tecnica local/bootstrap.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Perfis de acesso administrativos
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/calendar-accounts:
+    get:
+      tags: [Admin]
+      summary: Lista contas Outlook gerenciadas
+      description: >
+        Requer `admin.graph.read`. `calendar_accounts` sao as contas Outlook reais.
+        A governanca funcional do painel fica em `calendar_accounts.panel_access_enabled`,
+        `calendar_accounts.panel_access_status` e `calendar_accounts.calendar_access_profile_id`.
+        `admin_users` ficam restritos a acesso local/bootstrap tecnico.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: owner_email
+          in: query
+          schema:
+            type: string
+        - name: source_system
+          in: query
+          schema:
+            type: string
+        - name: provider
+          in: query
+          schema:
+            type: string
+        - name: team_code
+          in: query
+          schema:
+            type: string
+        - name: sector_code
+          in: query
+          schema:
+            type: string
+        - name: organization_resolution_status
+          in: query
+          schema:
+            type: string
+        - name: include_deleted
+          in: query
+          schema:
+            type: boolean
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Lista paginada de contas Outlook com governanca administrativa resolvida
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            owner_email:
+                              type: string
+                            team_code:
+                              type: string
+                              nullable: true
+                            sector_code:
+                              type: string
+                              nullable: true
+                            panel_access_enabled:
+                              type: boolean
+                            panel_access_status:
+                              type: string
+                              enum: [active, disabled]
+                            calendar_access_profile:
+                              type: object
+                              nullable: true
+                            panel_access:
+                              type: object
+                              description: Configuracao de login da Conta Outlook e perfil de calendario atribuido.
+                              properties:
+                                enabled:
+                                  type: boolean
+                                status:
+                                  type: string
+                                  enum: [active, disabled]
+                                calendar_profile:
+                                  type: object
+                                  nullable: true
+                                notes:
+                                  type: string
+                                  nullable: true
+                                entra_object_id:
+                                  type: string
+                                  nullable: true
+                                tenant_id:
+                                  type: string
+                                  nullable: true
+                                last_panel_login_at:
+                                  type: string
+                                  nullable: true
+                            current_operator_access:
+                              type: object
+                              description: Acesso do operador logado sobre esta Conta Outlook; nao e o perfil da linha.
+                              properties:
+                                can_read:
+                                  type: boolean
+                                can_operate:
+                                  type: boolean
+                                source:
+                                  type: string
+                                  enum: [platform_admin, own, team, sector, global_calendar_profile, none]
+                                reason:
+                                  type: string
+                            admin_governance:
+                              type: object
+                              properties:
+                                current_operator_access:
+                                  type: object
+                                  properties:
+                                    can_read:
+                                      type: boolean
+                                    can_operate:
+                                      type: boolean
+                                    source:
+                                      type: string
+                                    reason:
+                                      type: string
+                                current_admin:
+                                  type: object
+                                  properties:
+                                    can_read:
+                                      type: boolean
+                                    can_write:
+                                      type: boolean
+                                    reason:
+                                      type: string
+                                readers:
+                                  type: array
+                                  items:
+                                    $ref: '#/components/schemas/AdminCalendarAccountAccess'
+                                writers:
+                                  type: array
+                                  items:
+                                    $ref: '#/components/schemas/AdminCalendarAccountAccess'
+                                model:
+                                  type: string
+                      pagination:
+                        type: object
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/calendar-accounts/{id}/panel-access:
+    patch:
+      tags: [Admin]
+      summary: Ajusta acesso ao painel da Conta Outlook
+      description: >
+        Requer `admin.calendar_access.manage`. Grava a governanca funcional diretamente em
+        `calendar_accounts`; nao cria `admin_user` para cada Outlook.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [panel_access_enabled, panel_access_status]
+              properties:
+                panel_access_enabled:
+                  type: boolean
+                panel_access_status:
+                  type: string
+                  enum: [active, disabled]
+                calendar_access_profile:
+                  type: string
+                  nullable: true
+                  description: Aceita somente perfis de calendario; roles tecnicas como platform_admin sao rejeitadas.
+                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, calendar_global_access]
+                panel_access_notes:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Acesso ao painel atualizado na Conta Outlook. Resposta inclui mensagem "Apenas esta conta foi atualizada." e total de sessoes revogadas.
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Conta Outlook nao encontrada
+        '422':
+          description: Perfil de calendario invalido
+  /api/admin/security/jwt/inspect:
+    post:
+      tags: [Admin]
+      summary: Inspeciona token JWT ou sessao admin local
+      description: >
+        Requer `admin.security.read`. Decodifica claims de JWT Entra/Graph sem persistir o token
+        e identifica token opaco de sessao administrativa por hash local. JWTs sao marcados como
+        `decoded_unverified` porque esta rota e diagnostica e nao substitui a validacao de assinatura
+        dos middlewares de autenticacao.
+      security:
+        - adminSessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: Token a diagnosticar. Nao e persistido nem retornado.
+      responses:
+        '200':
+          description: Diagnostico sanitizado do token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      valid:
+                        type: boolean
+                      validation_level:
+                        type: string
+                        example: decoded_unverified
+                      signature_verified:
+                        type: boolean
+                      token_type:
+                        type: string
+                        enum: [admin_session, entra_client_credentials, admin_human_sso, microsoft_graph, entra_jwt, unknown]
+                      issuer:
+                        type: string
+                        nullable: true
+                      audience:
+                        type: string
+                        nullable: true
+                      tenant:
+                        type: string
+                        nullable: true
+                      appid:
+                        type: string
+                        nullable: true
+                      azp:
+                        type: string
+                        nullable: true
+                      oid:
+                        type: string
+                        nullable: true
+                      preferred_username:
+                        type: string
+                        nullable: true
+                      roles:
+                        type: array
+                        items:
+                          type: string
+                      scopes:
+                        type: array
+                        items:
+                          type: string
+                      consumer:
+                        type: object
+                        nullable: true
+                      admin_user:
+                        type: object
+                        nullable: true
+                  meta:
+                    type: object
+        '403':
+          description: Permissao administrativa ausente
+        '422':
+          description: Entrada invalida
   /api/admin/events/{eventId}/reprocess:
     post:
       tags: [Admin]
@@ -2019,13 +2343,15 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >
-        JWT Bearer emitido pelo Microsoft Entra ID no fluxo client_credentials. Use o botao Authorize do Swagger para preencher o access_token globalmente.
+        JWT Bearer emitido pelo Microsoft Entra ID no fluxo client_credentials. Use o botao Authorize do Swagger para preencher o access_token globalmente para rotas publicas `/api/events*` e `/api/sync*`.
+        Esse token nao e a sessao do painel admin, nao e token humano SSO e nao e token Microsoft Graph.
     adminSessionAuth:
       type: http
       scheme: bearer
       bearerFormat: opaque
       description: >
-        Token opaco de sessao administrativa emitido por /api/admin/auth/entra-login ou pelo login bootstrap emergencial. O banco guarda apenas hash SHA-256 e a sessao pode expirar ou ser revogada.
+        Token opaco de sessao administrativa emitido por /api/admin/auth/entra-login ou pelo login bootstrap emergencial. Use este token no Authorize apenas para testar rotas `/api/admin/*`.
+        O banco guarda apenas hash SHA-256 e a sessao pode expirar ou ser revogada.
   parameters:
     SourceSystemHeader:
       name: X-Source-System
@@ -2282,6 +2608,41 @@ components:
                 request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
                 details: []
   schemas:
+    AdminCalendarAccountAccess:
+      type: object
+      properties:
+        calendar_account_id:
+          type: string
+          format: uuid
+        owner_email:
+          type: string
+          format: email
+        profile:
+          type: object
+          properties:
+            code:
+              type: string
+              enum: [own_read_write, own_read_only, own_write_team_sector_read, own_write_team_sector_write, calendar_global_access]
+            name:
+              type: string
+            description:
+              type: string
+        can_read:
+          type: boolean
+        can_write:
+          type: boolean
+        read_sources:
+          type: array
+          items:
+            type: string
+            enum: [own, team, sector, global_calendar_profile]
+        write_sources:
+          type: array
+          items:
+            type: string
+            enum: [own, team, sector, global_calendar_profile]
+        reason:
+          type: string
     EventType:
       type: string
       enum: [personal_event, home_office, holiday, blackout_period]
@@ -3291,6 +3652,7 @@ components:
             - none
             - wait_for_worker
             - reprocess_failed_job
+            - run_full_sync
             - repair_missing_graph_link
             - check_publication_error
             - run_range_sync
@@ -3568,9 +3930,61 @@ components:
           type: string
           format: date-time
           nullable: true
+        last_successful_sync_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_failed_sync_at:
+          type: string
+          format: date-time
+          nullable: true
+        requires_resync:
+          type: boolean
+        checkpoint_status:
+          type: string
+          nullable: true
+          enum: [valid, expired, reset, unknown, null]
+        sync_mode:
+          type: string
+          nullable: true
+        last_sync_error_code:
+          type: string
+          nullable: true
+        last_sync_error_message:
+          type: string
+          nullable: true
         checkpoint_token:
           type: string
           nullable: true
+          deprecated: true
+          description: Legacy masked/sanitized checkpoint visibility. New admin clients should use checkpoint.has_token and checkpoint_status.
+        checkpoint:
+          type: object
+          nullable: true
+          properties:
+            provider:
+              type: string
+              nullable: true
+            checkpoint_key:
+              type: string
+              nullable: true
+            checkpoint_status:
+              type: string
+              nullable: true
+            has_token:
+              type: boolean
+            synced_at:
+              type: string
+              format: date-time
+              nullable: true
+            updated_at:
+              type: string
+              format: date-time
+              nullable: true
+            metadata:
+              type: object
+              nullable: true
+              additionalProperties: true
         last_job_status:
           type: string
           nullable: true

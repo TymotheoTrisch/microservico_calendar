@@ -10,6 +10,7 @@ import { PageHeader } from '../shared/components/PageHeader';
 import { StatusBadge } from '../shared/components/StatusBadge';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
 import type { AdminListFilters, AdminReconciliationAlert, AdminReconciliationExecutiveSummary, AdminReconciliationFinding } from '../types/admin';
 
 export function ReconciliationPage() {
@@ -58,11 +59,11 @@ export function ReconciliationPage() {
         {summary.data ? <ExecutiveSummaryCards summary={summary.data} /> : null}
         {alerts.data && alerts.data.length > 0 ? <AlertsList alerts={alerts.data} pending={acknowledgeAlert.isPending} onAcknowledge={(id) => acknowledgeAlert.mutate(id)} /> : null}
 
-        <FilterBar search={filters.owner_email} onSearchChange={(owner_email) => setFilters((current) => ({ ...current, owner_email, page: 1 }))} onClear={() => setFilters({ page: 1, per_page: 25, status: 'open' })}>
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="status" value={filters.status ?? ''} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value, page: 1 }))} />
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="severity" value={filters.severity ?? ''} onChange={(event) => setFilters((current) => ({ ...current, severity: event.target.value, page: 1 }))} />
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="finding_code" value={filters.finding_code ?? ''} onChange={(event) => setFilters((current) => ({ ...current, finding_code: event.target.value, page: 1 }))} />
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="recommended_action" value={filters.recommended_action ?? ''} onChange={(event) => setFilters((current) => ({ ...current, recommended_action: event.target.value, page: 1 }))} />
+        <FilterBar search={filters.search} onSearchChange={(search) => setFilters((current) => ({ ...current, search, page: 1 }))} onClear={() => setFilters({ page: 1, per_page: 25, status: 'open' })}>
+          <SelectFilter label="Status" value={filters.status ?? ''} options={['open', 'running_action', 'resolved', 'ignored', 'failed_repair', 'reopened']} onChange={(status) => setFilters((current) => ({ ...current, status, page: 1 }))} />
+          <SelectFilter label="Severidade" value={filters.severity ?? ''} options={['critical', 'error', 'warning', 'info']} onChange={(severity) => setFilters((current) => ({ ...current, severity, page: 1 }))} />
+          <SelectFilter label="Código" value={filters.finding_code ?? ''} options={summary.data?.top_finding_codes.map((item) => item.finding_code) ?? []} onChange={(finding_code) => setFilters((current) => ({ ...current, finding_code, page: 1 }))} />
+          <SelectFilter label="Ação" value={filters.recommended_action ?? ''} options={['reprocess_failed_job', 'rehydrate_event', 'run_range_sync', 'mark_requires_manual_review', 'refresh_publication_diagnostics', 'none']} onChange={(recommended_action) => setFilters((current) => ({ ...current, recommended_action, page: 1 }))} />
           <QuickFilters onFilter={(patch) => setFilters((current) => ({ ...current, ...patch, page: 1 }))} />
         </FilterBar>
 
@@ -128,7 +129,7 @@ export function ReconciliationPage() {
                 },
               ]}
             />
-            {items[0] ? <JsonPreview title="Finding mais recente" data={items[0]} /> : null}
+            {items[0] ? <JsonPreview title="Ver payload técnico do finding mais recente" data={items[0]} /> : null}
           </>
         ) : null}
       </div>
@@ -145,8 +146,8 @@ function ExecutiveSummaryCards({ summary }: { summary: AdminReconciliationExecut
       <SummaryCard title="Revisão manual" value={summary.total_manual_review} />
       <Card className="md:col-span-2 xl:col-span-4">
         <div className="grid gap-3 md:grid-cols-3">
-          <p className="text-sm text-slate-600">Scheduler: <strong>{summary.scheduler_enabled ? 'ativo' : 'inativo'}</strong></p>
-          <p className="text-sm text-slate-600">Auto-repair: <strong>{summary.auto_repair_enabled ? 'ativo' : 'inativo'}</strong></p>
+          <p className="text-sm text-slate-600">Scheduler: <strong>{summary.scheduler_enabled ? 'ativo' : 'inativo por configuração'}</strong></p>
+          <p className="text-sm text-slate-600">Auto-repair: <strong>{summary.auto_repair_enabled ? 'ativo' : 'inativo por configuração'}</strong></p>
           <p className="text-sm text-slate-600">Última execução: <strong>{formatDate(summary.last_scheduler_run)}</strong></p>
         </div>
         <p className="mt-3 text-sm font-medium text-ink">{summary.recommended_focus}</p>
@@ -161,6 +162,19 @@ function ExecutiveSummaryCards({ summary }: { summary: AdminReconciliationExecut
         ) : null}
       </Card>
     </div>
+  );
+}
+
+function SelectFilter({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (value: string | undefined) => void }) {
+  return (
+    <select className="h-10 rounded-md border border-border px-3 text-sm" aria-label={label} value={value} onChange={(event) => onChange(event.target.value || undefined)}>
+      <option value="">{label}</option>
+      {Array.from(new Set(options.filter(Boolean))).map((option) => (
+        <option key={option} value={option}>
+          {translateAction(option)}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -251,5 +265,5 @@ function translateAction(value?: string | null): string {
 }
 
 function formatDate(value?: string | null): string {
-  return value ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '-';
+  return formatOperationalDateTime(value);
 }

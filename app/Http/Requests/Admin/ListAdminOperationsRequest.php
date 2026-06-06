@@ -25,6 +25,7 @@ final class ListAdminOperationsRequest extends FormRequest
             'sector_code' => ['sometimes', 'string', 'max:190'],
             'organization_resolution_status' => ['sometimes', 'string', 'max:40'],
             'calendar_account_id' => ['sometimes', 'uuid'],
+            'consumer_id' => ['sometimes', 'string', 'max:120'],
             'status' => ['sometimes', 'string', 'max:60'],
             'job_type' => ['sometimes', 'string', 'max:120'],
             'operation_type' => ['sometimes', 'string', 'max:120'],

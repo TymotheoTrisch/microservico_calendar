@@ -97,10 +97,9 @@ class AdminEntraJwtValidator
             throw new EntraJwtValidationException('admin_jwt_configuration_invalid', 'ADMIN_ENTRA_JWT_CONFIGURATION_INVALID', 'The admin JWT configuration is invalid.');
         }
 
-        $expectedIssuer = sprintf('https://login.microsoftonline.com/%s/v2.0', $tenantId);
         $now = time();
 
-        if (! is_string($payload['iss'] ?? null) || rtrim($payload['iss'], '/') !== rtrim($expectedIssuer, '/')) {
+        if (! $this->issuerMatches($payload['iss'] ?? null, $tenantId)) {
             throw new EntraJwtValidationException('admin_jwt_invalid_issuer', 'ADMIN_ENTRA_JWT_INVALID_ISSUER', 'The admin bearer token issuer is invalid.');
         }
 
@@ -123,9 +122,39 @@ class AdminEntraJwtValidator
 
     private function audienceMatches(mixed $audience, string $expectedAudience): bool
     {
+        $expectedAudiences = $this->expectedAudienceVariants($expectedAudience);
+
         return is_string($audience)
-            ? $audience === $expectedAudience
-            : is_array($audience) && in_array($expectedAudience, $audience, true);
+            ? in_array($audience, $expectedAudiences, true)
+            : is_array($audience) && array_intersect($expectedAudiences, $audience) !== [];
+    }
+
+    private function issuerMatches(mixed $issuer, string $tenantId): bool
+    {
+        if (! is_string($issuer)) {
+            return false;
+        }
+
+        $expectedIssuers = [
+            sprintf('https://login.microsoftonline.com/%s/v2.0', $tenantId),
+            sprintf('https://sts.windows.net/%s/', $tenantId),
+        ];
+
+        return in_array(rtrim($issuer, '/'), array_map(static fn (string $value): string => rtrim($value, '/'), $expectedIssuers), true);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function expectedAudienceVariants(string $expectedAudience): array
+    {
+        $variants = [$expectedAudience];
+
+        if (str_starts_with($expectedAudience, 'api://')) {
+            $variants[] = substr($expectedAudience, 6);
+        }
+
+        return array_values(array_unique(array_filter($variants)));
     }
 
     /**

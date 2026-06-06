@@ -28,12 +28,12 @@ Fluxo:
 2. A SPA usa MSAL contra o App Registration administrativo.
 3. O frontend envia o access token interativo para `POST /api/admin/auth/entra-login`.
 4. O backend valida assinatura JWKS, `iss`, `aud`, `tid`, `exp`, `nbf` e claims `oid`, `tid`, `preferred_username`/`email` e `name`.
-5. O backend localiza o usuario em `admin_users`, verifica `status=active`, carrega roles/permissoes persistidas e cria uma sessao em `admin_sessions`.
+5. O backend localiza `calendar_accounts.owner_email` pelo email do token, verifica `panel_access_enabled=true`, `panel_access_status=active` e perfil de calendario existente, carrega permissoes atuais da conta e cria uma sessao em `admin_sessions`.
 6. O frontend passa a usar somente o token opaco da sessao admin em `Authorization: Bearer <admin_session_token>`.
 
 O token Entra bruto nao e salvo. O banco guarda apenas `token_hash` SHA-256, validade, revogacao, IP e user agent.
 
-Enquanto o SSO real nao estiver configurado, o painel tambem aceita login local por `admin_users.password_hash`. Esse fluxo usa as mesmas tabelas de sessao, roles e permissoes, sem exigir `entra_object_id`.
+O painel tambem aceita login local/bootstrap por `admin_users.password_hash`. Esse fluxo e tecnico/emergencial, usa as mesmas tabelas de sessao, roles e permissoes, sem representar usuarios Outlook.
 
 Variaveis:
 
@@ -46,7 +46,15 @@ ADMIN_ENTRA_JWKS_CACHE_SECONDS=3600
 ADMIN_SESSION_TTL_MINUTES=480
 ADMIN_SESSION_REFRESH_GRACE_MINUTES=15
 ADMIN_BOOTSTRAP_ENABLED=true
+ADMIN_ENTRA_AUTO_PROVISION_ENABLED=false
+ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT=true
+ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_ROLE=operations_viewer
+ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_CALENDAR_PROFILE=own_read_only
+ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_DOMAINS=secullum.com.br
+ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_GROUP_IDS=
 ```
+
+Login Entra humano nao cria `admin_user` duplicado para cada Outlook. A conta precisa existir em `calendar_accounts.owner_email`, estar com `panel_access_enabled=true`, `panel_access_status=active` e possuir perfil de calendario. `calendar_accounts` sao os usuarios/contas Outlook reais; `admin_users` ficam para bootstrap/local. Roles tecnicas como `platform_admin` nao sao perfis de calendario; o perfil global de calendario e `calendar_global_access`.
 
 Bootstrap inicial:
 
@@ -56,7 +64,7 @@ php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa
 php artisan admin:list-users
 ```
 
-O bootstrap por email/senha continua como primeira carga/emergencia quando `ADMIN_BOOTSTRAP_ENABLED=true`; ele tambem cria sessao persistida e revogavel. A renovacao usa `POST /api/admin/auth/refresh`: o frontend tenta renovar antes da expiracao e limpa a sessao se a renovacao falhar.
+O bootstrap por email/senha continua como primeira carga/emergencia quando `ADMIN_BOOTSTRAP_ENABLED=true`; ele tambem cria sessao persistida e revogavel. A renovacao usa `POST /api/admin/auth/refresh`: o frontend tenta renovar antes da expiracao e limpa a sessao se a renovacao falhar. Para sessoes Entra de Conta Outlook, refresh tambem revalida a conta e o perfil atuais; se o acesso foi desabilitado ou o perfil removido, a sessao nao e renovada.
 
 Se `admin_users.must_change_password=true`, o backend permite apenas `GET /api/admin/auth/me`, `POST /api/admin/auth/change-password`, `POST /api/admin/auth/logout` e refresh. As demais rotas admin retornam `403` com codigo `PASSWORD_CHANGE_REQUIRED`. A troca de senha exige senha atual correta, senha nova forte, confirmacao, impede reutilizar a senha atual, limpa a flag e revoga outras sessoes do mesmo usuario.
 

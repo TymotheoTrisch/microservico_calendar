@@ -28,6 +28,8 @@ $parseList = static function (?string $value, array $default = []): array {
 };
 
 return [
+    'display_timezone' => env('ADMIN_DISPLAY_TIMEZONE', 'America/Sao_Paulo'),
+
     'auth' => [
         'enabled' => $parseBoolean(env('ADMIN_AUTH_ENABLED', true), true),
         'driver' => env('ADMIN_AUTH_DRIVER', 'entra'),
@@ -40,6 +42,12 @@ return [
         'session_ttl_minutes' => (int) env('ADMIN_SESSION_TTL_MINUTES', env('ADMIN_TOKEN_TTL_MINUTES', 480)),
         'session_refresh_grace_minutes' => (int) env('ADMIN_SESSION_REFRESH_GRACE_MINUTES', 15),
         'bootstrap_roles' => $parseList(env('ADMIN_BOOTSTRAP_ROLES', 'platform_admin'), ['platform_admin']),
+        'auto_provision_enabled' => $parseBoolean(env('ADMIN_ENTRA_AUTO_PROVISION_ENABLED', false), false),
+        'auto_provision_require_calendar_account' => $parseBoolean(env('ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT', true), true),
+        'auto_provision_default_role' => env('ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_ROLE', 'operations_viewer'),
+        'auto_provision_default_calendar_profile' => env('ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_CALENDAR_PROFILE', 'own_read_only'),
+        'auto_provision_allowed_domains' => $parseList(env('ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_DOMAINS', ''), []),
+        'auto_provision_allowed_group_ids' => $parseList(env('ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_GROUP_IDS', ''), []),
     ],
     'entra' => [
         'tenant_id' => env('ADMIN_ENTRA_TENANT_ID'),

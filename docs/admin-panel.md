@@ -27,18 +27,30 @@ Variavel do frontend:
 
 ```env
 VITE_ADMIN_API_BASE_URL=http://localhost:48080/api/admin
+VITE_ADMIN_DISPLAY_TIMEZONE=America/Sao_Paulo
 ```
+
+## Timezone operacional
+
+O painel diferencia timestamps operacionais de horários funcionais de eventos.
+
+Timestamps operacionais de jobs, sync, auditoria, erros de integração, reconciliação, sessões administrativas, health e métricas saem da Admin API em ISO8601 UTC com `Z`. O frontend converte esses valores para o timezone de exibição configurado por `VITE_ADMIN_DISPLAY_TIMEZONE`, com padrão `America/Sao_Paulo`.
+
+Horários funcionais de calendário não entram nessa regra: `starts_at`, `ends_at`, `timezone`, recorrência, payload Microsoft Graph e timezones originais do Graph continuam seguindo a semântica do evento.
+
+No backend local com PostgreSQL, mantenha `DB_TIMEZONE=America/Sao_Paulo` junto de `APP_TIMEZONE=America/Sao_Paulo`. Sem isso, o Laravel pode enviar `Y-m-d H:i:s` no wall-clock local e a sessão PostgreSQL em UTC grava o mesmo valor como se fosse UTC; o painel então converte de UTC para São Paulo e exibe 3h a menos.
 
 ## 3. Login local, Microsoft Entra ID e bootstrap
 
-O modo operacional atual aceita usuarios administrativos locais persistidos em `admin_users`, com `password_hash`, `status`, roles e permissoes em banco. Esses usuarios nao precisam de `entra_object_id` enquanto o SSO Microsoft Entra ID real nao estiver pronto. O SSO continua preparado: o frontend usa MSAL no navegador para obter token interativo do Entra, envia esse token para `POST /api/admin/auth/entra-login` e recebe um token opaco de sessao administrativa emitido pelo backend.
+O modo operacional atual separa acesso tecnico e contas Outlook. `admin_users` guarda identidades locais/bootstrap, com `password_hash`, `status`, roles e permissoes tecnicas em banco. `calendar_accounts` representa os usuarios/contas Outlook reais. O SSO continua preparado: o frontend usa MSAL no navegador para obter token interativo do Entra, envia esse token para `POST /api/admin/auth/entra-login`, o backend localiza `calendar_accounts.owner_email`, valida `panel_access_enabled` e cria uma sessao opaca.
 
-O token Entra bruto nao e persistido. A tabela `admin_sessions` guarda apenas `token_hash`, validade, revogacao e metadados operacionais.
+O token Entra bruto nao e persistido. A tabela `admin_sessions` guarda apenas `token_hash`, validade, revogacao e metadados operacionais. Para sessoes `entra_calendar_account`, o middleware reidrata a Conta Outlook e o perfil a partir do banco; se `panel_access_enabled`, `panel_access_status` ou o perfil deixarem de permitir acesso, a sessao e bloqueada/revogada.
 
 Variaveis backend:
 
 ```env
 ADMIN_AUTH_ENABLED=true
+ADMIN_DISPLAY_TIMEZONE=America/Sao_Paulo
 ADMIN_AUTH_DRIVER=entra
 ADMIN_ENTRA_TENANT_ID=...
 ADMIN_ENTRA_CLIENT_ID=...
@@ -55,9 +67,30 @@ VITE_ADMIN_API_BASE_URL=http://localhost:48080/api/admin
 VITE_ADMIN_ENTRA_CLIENT_ID=...
 VITE_ADMIN_ENTRA_TENANT_ID=...
 VITE_ADMIN_ENTRA_AUTHORITY=https://login.microsoftonline.com/<tenant>
-VITE_ADMIN_ENTRA_REDIRECT_URI=http://localhost:5174/login
-VITE_ADMIN_ENTRA_SCOPE=api://calendar-admin-api/access_as_user
+VITE_ADMIN_ENTRA_REDIRECT_URI=http://localhost:5173/admin/login
+VITE_ADMIN_ENTRA_SCOPE=api://<admin-api-app-id-or-app-id-uri>/access_as_user
 ```
+
+No App Registration usado como recurso da Admin API, configure **Expose an API** com um scope delegado chamado `access_as_user`. O valor completo pedido pelo frontend deve ser exatamente o App ID URI desse recurso mais `/access_as_user`, por exemplo `api://7180f3f3-8bc4-494c-a2ad-1666027b2fca/access_as_user`. Se o Entra retornar `AADSTS650053`, o resource indicado no scope nao possui esse scope exposto ou o frontend esta apontando para o App Registration errado.
+
+Redirect URIs que devem existir no App Registration SPA do painel:
+
+- desenvolvimento Vite: `http://localhost:5173/admin/login`;
+- se usar a rota curta durante desenvolvimento: `http://localhost:5173/login`;
+- producao: a URL publica real do painel terminando em `/admin/login`, por exemplo `https://<host>/admin/login`.
+
+Quando usuarios Outlook ja sincronizados tambem devem entrar no painel, habilite o auto-provisionamento Entra com politica explicita:
+
+```env
+ADMIN_ENTRA_AUTO_PROVISION_ENABLED=false
+ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT=true
+ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_ROLE=operations_viewer
+ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_CALENDAR_PROFILE=own_read_only
+ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_DOMAINS=secullum.com.br
+ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_GROUP_IDS=
+```
+
+O default seguro e desabilitado. Quando habilitado, o login Entra continua em `POST /api/admin/auth/entra-login`: o backend valida o token, procura uma `calendar_account` ativa com `owner_email` igual ao email do token, exige `panel_access_enabled=true`, `panel_access_status=active` e perfil de calendario definido, grava metadados Entra na conta e cria sessao. Nao e criado `admin_user` duplicado para cada Outlook; `admin_users` continuam sendo acesso tecnico local/bootstrap.
 
 Bootstrap por `.env` permanece apenas para emergencia/primeira carga:
 
@@ -89,10 +122,12 @@ Rotas locais de seguranca:
 - `POST /api/admin/security/users/{id}/disable`, `POST /api/admin/security/users/{id}/enable`
 - `GET /api/admin/security/roles`, `GET /api/admin/security/roles/{id}`
 - `PATCH /api/admin/security/roles/{id}/permissions`
+- `GET /api/admin/security/calendar-access-profiles`
 - `GET /api/admin/security/sessions`, `POST /api/admin/security/sessions/{id}/revoke`
+- `POST /api/admin/security/jwt/inspect`
 - `POST /api/admin/auth/refresh`
 
-O frontend armazena `expires_at`, renova a sessao antes de expirar e, em `401`, tenta refresh uma vez antes de limpar a sessao. Guardrails: nao e permitido desabilitar o ultimo `platform_admin` ativo nem remover sua ultima role `platform_admin`. Senhas e tokens nunca sao retornados pela API.
+O frontend armazena `expires_at`, renova a sessao antes de expirar e, em `401`, tenta refresh uma vez antes de limpar a sessao. Mudancas em acesso/perfil da Conta Outlook revogam sessoes dessa conta, entao a proxima request deve pedir novo login. Guardrails: nao e permitido desabilitar o ultimo `platform_admin` ativo nem remover sua ultima role `platform_admin`. Senhas e tokens nunca sao retornados pela API.
 
 Quando `admin_users.must_change_password=true`, o login e `GET /api/admin/auth/me` retornam essa flag. O backend bloqueia rotas operacionais com `403` e codigo `PASSWORD_CHANGE_REQUIRED`, permitindo apenas `GET /api/admin/auth/me`, `POST /api/admin/auth/change-password`, `POST /api/admin/auth/logout` e refresh de sessao. A troca valida a senha atual, exige senha forte, impede reutilizar a senha atual, limpa a flag, atualiza `password_changed_at`, revoga outras sessoes do mesmo usuario e audita `admin_password_changed`.
 
@@ -134,6 +169,8 @@ Permissoes atuais:
 - `admin.tokens.manage`
 - `admin.consumers.manage`
 - `admin.users.manage`
+- `admin.roles.manage`
+- `admin.calendar_access.manage`
 - `admin.sessions.manage`
 - `admin.security.read`
 
@@ -176,6 +213,8 @@ Mostra verificacoes locais:
 - fila;
 - cache;
 - configuracao Graph.
+- horário do servidor em UTC;
+- timezone de exibição usado pelo painel.
 
 Nao executa chamada live ao Microsoft Graph.
 
@@ -252,7 +291,13 @@ Mostra:
 - ultimo sync;
 - team/sector snapshot;
 - status de resolucao organizacional;
-- ultimo job associado.
+- ultimo job associado;
+- acesso administrativo resolvido para a conta;
+- usuarios administrativos que podem ler;
+- usuarios administrativos que podem editar;
+- origem do acesso: propria conta, equipe, setor ou `platform_admin`.
+
+O painel nao trata `admin_users` como usuarios Outlook. `admin_users` sao identidades tecnicas locais/bootstrap; `calendar_accounts` sao as mailboxes/calendarios Outlook operacionais e tambem a entidade funcional de governanca. A governanca de leitura/escrita e resolvida por `calendar_accounts.calendar_access_profile_id`, com `panel_access_enabled` controlando login humano via Entra.
 
 ### Jobs e reprocessamento
 
@@ -447,8 +492,29 @@ APIs:
 - `GET /api/admin/security/users`
 - `GET /api/admin/security/sessions`
 - `GET /api/admin/security/roles`
+- `GET /api/admin/security/calendar-access-profiles`
 
 Essas rotas exigem `admin.security.read`. Elas retornam usuarios, sessoes e roles locais sem expor tokens, hashes ou segredos.
+
+`POST /api/admin/security/jwt/inspect` tambem exige `admin.security.read` e serve para suporte: identifica token opaco de sessao admin por hash local ou decodifica claims de JWT Entra/Graph sem persistir nem retornar o token bruto. JWTs aparecem como `decoded_unverified`, porque a inspecao e diagnostica; a validacao real de assinatura continua nos middlewares de autenticacao.
+
+Cada `calendar_account` pode receber acesso ao painel e um perfil de acesso a contas/calendarios Outlook:
+
+- `own_read_only`: le somente a propria conta.
+- `own_read_write`: le e executa acoes somente na propria conta.
+- `own_write_team_sector_read`: le/escreve a propria conta e visualiza equipe/setor.
+- `own_write_team_sector_write`: le/escreve a propria conta e equipe/setor.
+- `calendar_global_access`: todos os calendarios, com leitura e operacao.
+
+Conta propria e a propria `calendar_accounts.id` autenticada. Escopo de equipe/setor compara os snapshots locais `team_code` e `sector_code` da conta Outlook autenticada com a conta alvo. Se a conta nao tiver perfil, `own`, `team` e `sector` nao concedem acesso. `calendar_global_access` e o perfil global de calendario; `platform_admin` e somente role tecnica local/bootstrap.
+
+O perfil e atribuido pela acao **Editar login e perfil da Conta Outlook** na tela **Contas Outlook**. Essa acao grava em `calendar_accounts.panel_access_enabled`, `panel_access_status` e `calendar_access_profile_id`. O checkbox de login controla apenas se a Conta Outlook pode entrar no painel via Entra ID; o perfil de calendario controla quais contas Outlook a conta autenticada pode visualizar ou operar. A tela **Acesso local/bootstrap** nao cria nem governa usuarios Outlook. Roles tecnicas continuam controlando bootstrap local e nao aparecem no dropdown de perfis de calendario.
+
+Separacao de autorizacao:
+
+- `admin.users.manage`: cria/edita dados basicos do usuario administrativo, status e senha local.
+- `admin.roles.manage`: altera roles administrativas do painel.
+- `admin.calendar_access.manage`: altera acesso ao painel e perfil de calendario diretamente em Contas Outlook.
 
 ## 6. Como diagnosticar evento com falha
 
@@ -478,6 +544,7 @@ O painel nao chama Graph diretamente. Ele diagnostica o estado local produzido p
 - Nao colocar segredos no frontend.
 - Nao usar client_credentials no navegador.
 - Nao consumir rotas `/api/events` ou `/api/sync*` pelo frontend admin.
+- No Swagger, usar token Entra `client_credentials` apenas para rotas publicas protegidas por `bearerAuth`; para `/api/admin/*`, usar token opaco de sessao admin retornado pelo login administrativo.
 - Toda rota admin sensivel deve exigir `admin.auth` e permissao explicita.
 - Reprocessamento de job deve ficar restrito a `admin.jobs.retry`.
 
@@ -503,9 +570,11 @@ Verifique:
 - `ADMIN_ENTRA_TENANT_ID`;
 - `ADMIN_ENTRA_CLIENT_ID`;
 - `ADMIN_ENTRA_EXPECTED_AUDIENCE`;
-- redirect URI configurada no App Registration;
+- redirect URI configurada no App Registration SPA;
 - scope usado por `VITE_ADMIN_ENTRA_SCOPE`;
-- se o usuario existe em `admin_users` e esta `active`.
+- se o App Registration de recurso expoe o scope delegado `access_as_user`;
+- se existe `calendar_accounts.owner_email` ativo igual ao email do token;
+- se `panel_access_enabled=true`, `panel_access_status=active` e ha perfil de calendario na conta.
 
 ### Tela vazia
 
@@ -513,17 +582,13 @@ Pode ser ausencia real de dados locais. As telas de leitura nao executam bootstr
 
 ## 10. Limitacoes atuais
 
-- CRUD mutavel de usuarios/roles/sessoes ainda nao existe no painel.
 - Consumers/grants sao read-only no painel.
 - Configuracao Entra e read-only e sanitizada.
 - Jobs possuem detalhe dedicado, timeline, payload sanitizado e reprocessamento controlado.
 - Acoes de sync por conta e reidratacao de evento dependem do worker; em ambiente local com fila `sync`, a execucao pode ocorrer imediatamente.
-- Nao ha CRUD HTTP admin para consumers, grants ou usuarios administrativos.
+- Nao ha CRUD HTTP admin para consumers ou grants.
 
 ## 11. Proximos passos
 
-1. CRUD admin de usuarios, roles e sessoes.
-2. CRUD admin de consumers e grants com auditoria.
-4. Detalhe de job com timeline propria.
-5. Acoes administrativas avancadas para sync full/range por conta.
-6. Exportacao de diagnostico sanitizado para suporte.
+1. CRUD admin de consumers e grants com auditoria.
+2. Exportacao de diagnostico sanitizado para suporte.

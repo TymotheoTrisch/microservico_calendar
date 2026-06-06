@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Application\Contracts\EntraGroupMemberProviderInterface;
 use App\Application\Contracts\EntraUserGroupProviderInterface;
 use App\Application\Contracts\GraphEventProviderInterface;
+use App\Application\Admin\DTOs\AdminEntraJwtClaims;
+use App\Application\Admin\Actions\AdminAuthTokenService;
+use App\Infrastructure\Security\AdminEntraJwtValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -47,6 +50,100 @@ class AdminEventsApiTest extends TestCase
             ->getJson('/api/admin/events')
             ->assertForbidden()
             ->assertJsonPath('error.code', 'admin.permission_denied');
+    }
+
+    public function test_non_platform_admin_without_calendar_profile_sees_no_events(): void
+    {
+        config()->set('admin.auth.bootstrap_email', 'own.scope@example.test');
+        config()->set('admin.auth.bootstrap_roles', ['operations_viewer']);
+
+        $own = $this->createEvent(ownerEmail: 'own.scope@example.test');
+        $other = $this->createEvent(ownerEmail: 'other.scope@example.test');
+
+        $response = $this->withHeaders($this->adminHeaders(email: 'own.scope@example.test'))
+            ->getJson('/api/admin/events')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertNotContains($own, $ids);
+        $this->assertNotContains($other, $ids);
+    }
+
+    public function test_calendar_access_profile_on_calendar_account_scopes_events(): void
+    {
+        foreach ([
+            'own_read_only' => ['profile-own-read@example.test', ['own-profile-read'], ['other-profile-read']],
+            'own_read_write' => ['profile-own-write@example.test', ['own-profile-write'], ['other-profile-write']],
+        ] as $profile => [$email, $visibleTitles, $hiddenTitles]) {
+            $this->createEvent(ownerEmail: $email, title: $visibleTitles[0]);
+            $this->createEvent(ownerEmail: 'other.'.$email, title: $hiddenTitles[0]);
+            $headers = $this->calendarAccountHeaders($email, $profile);
+
+            $titles = array_column(
+                $this->withHeaders($headers)
+                    ->getJson('/api/admin/events')
+                    ->assertOk()
+                    ->json('data.items'),
+                'title',
+            );
+
+            $this->assertContains($visibleTitles[0], $titles);
+            $this->assertNotContains($hiddenTitles[0], $titles);
+        }
+    }
+
+    public function test_admin_event_visibility_uses_calendar_access_profile_scope(): void
+    {
+        $own = $this->createEvent(ownerEmail: 'team.scope@example.test', title: 'own-visible', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $team = $this->createEvent(ownerEmail: 'team.peer@example.test', title: 'team-visible', teamCode: 'team-scope', sectorCode: 'sector-other');
+        $sector = $this->createEvent(ownerEmail: 'sector.peer@example.test', title: 'sector-visible', teamCode: 'team-other', sectorCode: 'sector-scope');
+        $outside = $this->createEvent(ownerEmail: 'outside@example.test', title: 'outside-hidden', teamCode: 'team-other', sectorCode: 'sector-other');
+        $headers = $this->calendarAccountHeaders('team.scope@example.test', 'own_write_team_sector_read');
+
+        $ids = array_column(
+            $this->withHeaders($headers)
+                ->getJson('/api/admin/events')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($own, $ids);
+        $this->assertContains($team, $ids);
+        $this->assertContains($sector, $ids);
+        $this->assertNotContains($outside, $ids);
+
+        $noScopeOwn = $this->createEvent(ownerEmail: 'no-scope@example.test', title: 'no-scope-own', teamCode: null, sectorCode: null);
+        $noScopeOther = $this->createEvent(ownerEmail: 'no-scope-other@example.test', title: 'no-scope-other', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $noScopeHeaders = $this->calendarAccountHeaders('no-scope@example.test', 'own_write_team_sector_write');
+
+        $noScopeIds = array_column(
+            $this->withHeaders($noScopeHeaders)
+                ->getJson('/api/admin/events')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($noScopeOwn, $noScopeIds);
+        $this->assertNotContains($noScopeOther, $noScopeIds);
+    }
+
+    public function test_platform_admin_sees_all_events(): void
+    {
+        $first = $this->createEvent(ownerEmail: 'platform.first@example.test');
+        $second = $this->createEvent(ownerEmail: 'platform.second@example.test');
+
+        $ids = array_column(
+            $this->withHeaders($this->adminHeaders())
+                ->getJson('/api/admin/events')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($first, $ids);
+        $this->assertContains($second, $ids);
     }
 
     public function test_list_filters_by_owner_email(): void
@@ -192,11 +289,11 @@ class AdminEventsApiTest extends TestCase
     /**
      * @return array<string, string>
      */
-    private function adminHeaders(): array
+    private function adminHeaders(string $email = 'admin@local', string $password = 'secret-admin-password'): array
     {
         $token = $this->postJson('/api/admin/auth/login', [
-            'email' => 'admin@local',
-            'password' => 'secret-admin-password',
+            'email' => $email,
+            'password' => $password,
         ])->json('data.token');
 
         return [
@@ -331,5 +428,48 @@ class AdminEventsApiTest extends TestCase
         ]);
 
         return $jobId;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function calendarAccountHeaders(string $email, string $profile): array
+    {
+        $accountId = DB::table('calendar_accounts')->where('owner_email', mb_strtolower($email))->value('id');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', $profile)->value('id');
+
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => $profileId,
+            'updated_at' => now(),
+        ]);
+
+        $this->app->instance(AdminEntraJwtValidator::class, new class extends AdminEntraJwtValidator {
+            public function __construct()
+            {
+            }
+
+            public function validate(string $jwt): AdminEntraJwtClaims
+            {
+                return new AdminEntraJwtClaims(
+                    'oid-'.str_replace(['@', '.'], '-', $jwt),
+                    'tenant-id',
+                    $jwt,
+                    $jwt,
+                    ['aud' => 'api://admin-api'],
+                );
+            }
+        });
+        $this->app->forgetInstance(AdminAuthTokenService::class);
+
+        $token = $this->postJson('/api/admin/auth/entra-login', [
+            'access_token' => $email,
+        ])->json('data.token');
+
+        return [
+            'Authorization' => 'Bearer '.$token,
+            'Accept' => 'application/json',
+        ];
     }
 }

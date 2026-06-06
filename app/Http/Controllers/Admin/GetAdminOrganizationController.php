@@ -4,9 +4,9 @@ namespace App\Http\Controllers\Admin;
 
 use App\Application\Admin\Queries\AdminOperationsQuery;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\ListAdminOperationsRequest;
 use App\Support\Http\AdminApiResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 final class GetAdminOrganizationController extends Controller
 {
@@ -14,8 +14,8 @@ final class GetAdminOrganizationController extends Controller
     {
     }
 
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(ListAdminOperationsRequest $request): JsonResponse
     {
-        return AdminApiResponse::data($request, $this->operations->organization());
+        return AdminApiResponse::data($request, $this->operations->organization($request->filters()));
     }
 }

@@ -65,7 +65,29 @@ class AdminSsoAuthTest extends TestCase
 
         $this->postJson('/api/admin/auth/entra-login', ['access_token' => 'valid-admin-jwt'])
             ->assertForbidden()
-            ->assertJsonPath('error.code', 'admin.user_not_authorized');
+            ->assertJsonPath('error.code', 'admin.calendar_account_not_authorized');
+    }
+
+    public function test_entra_audience_accepts_resource_guid_when_expected_audience_uses_app_id_uri(): void
+    {
+        $validator = new AdminEntraJwtValidator('tenant-test', 'api://admin-api-resource-id');
+        $method = new \ReflectionMethod($validator, 'audienceMatches');
+        $method->setAccessible(true);
+
+        $this->assertTrue($method->invoke($validator, 'admin-api-resource-id', 'api://admin-api-resource-id'));
+        $this->assertTrue($method->invoke($validator, 'api://admin-api-resource-id', 'api://admin-api-resource-id'));
+        $this->assertFalse($method->invoke($validator, 'other-resource-id', 'api://admin-api-resource-id'));
+    }
+
+    public function test_entra_issuer_accepts_v1_and_v2_issuer_for_configured_tenant(): void
+    {
+        $validator = new AdminEntraJwtValidator('tenant-test', 'admin-client-test');
+        $method = new \ReflectionMethod($validator, 'issuerMatches');
+        $method->setAccessible(true);
+
+        $this->assertTrue($method->invoke($validator, 'https://login.microsoftonline.com/tenant-test/v2.0', 'tenant-test'));
+        $this->assertTrue($method->invoke($validator, 'https://sts.windows.net/tenant-test/', 'tenant-test'));
+        $this->assertFalse($method->invoke($validator, 'https://sts.windows.net/other-tenant/', 'tenant-test'));
     }
 
     public function test_valid_session_accesses_admin_route_and_logout_revokes_it(): void

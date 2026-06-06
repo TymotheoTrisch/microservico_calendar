@@ -3,6 +3,7 @@
 namespace App\Integrations\MicrosoftGraph\Clients;
 
 use App\Integrations\MicrosoftGraph\Exceptions\GraphAuthenticationException;
+use App\Integrations\MicrosoftGraph\Exceptions\GraphDeltaTokenExpiredException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphIntegrationException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphRateLimitException;
@@ -44,6 +45,13 @@ class GraphExceptionClassifier
             return new GraphTimeoutException(previous: $throwable);
         }
 
+        if ($statusCode === 410 && $this->looksLikeExpiredDeltaToken($throwable)) {
+            return new GraphDeltaTokenExpiredException(
+                message: $throwable->getMessage() !== '' ? $throwable->getMessage() : 'Microsoft Graph delta token expired.',
+                previous: $throwable,
+            );
+        }
+
         if ($statusCode >= 500) {
             return new GraphTransientException(
                 message: 'Microsoft Graph transient server error.',
@@ -75,6 +83,16 @@ class GraphExceptionClassifier
         $message = strtolower($throwable->getMessage());
 
         return str_contains($message, 'timeout') || str_contains($message, 'timed out');
+    }
+
+    private function looksLikeExpiredDeltaToken(Throwable $throwable): bool
+    {
+        $message = strtolower($throwable->getMessage());
+
+        return str_contains($message, 'syncstatenotfound')
+            || str_contains($message, 'sync state generation')
+            || str_contains($message, 'deltatoken')
+            || str_contains($message, 'delta token');
     }
 
     private function resolveRetryAfterSeconds(Throwable $throwable): ?int

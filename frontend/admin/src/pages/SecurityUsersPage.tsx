@@ -8,10 +8,15 @@ import { StatusBadge } from '../shared/components/StatusBadge';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
+import { hasPermission } from '../auth/permissions';
+import { useAuth } from '../auth/useAuth';
 import type { AdminSecurityUser } from '../types/admin';
 
 export function SecurityUsersPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canManageRoles = hasPermission(user?.permissions, 'admin.roles.manage');
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState('');
   const [role, setRole] = useState('');
@@ -20,7 +25,7 @@ export function SecurityUsersPage() {
     queryKey: ['admin-security-users', email, status, role],
     queryFn: () => adminApi.securityUsers({ email, status, role, per_page: 50 }),
   });
-  const rolesQuery = useQuery({ queryKey: ['admin-security-roles'], queryFn: adminApi.securityRoles });
+  const rolesQuery = useQuery({ queryKey: ['admin-security-roles'], queryFn: adminApi.securityRoles, enabled: canManageRoles });
   const roles = rolesQuery.data ?? [];
   const roleNames = useMemo(() => roles.map((item) => item.name), [roles]);
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['admin-security-users'] });
@@ -41,14 +46,19 @@ export function SecurityUsersPage() {
   function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    createMutation.mutate({
+    const input: Record<string, unknown> = {
       email: String(form.get('email') ?? ''),
-      name: String(form.get('name') ?? ''),
-      password: String(form.get('password') ?? ''),
+      name: optionalFormValue(form, 'name'),
+      password: optionalFormValue(form, 'password'),
       status: String(form.get('status') ?? 'active'),
-      roles: [String(form.get('role') ?? 'operations_viewer')],
       must_change_password: form.get('must_change_password') === 'on',
-    });
+    };
+
+    if (canManageRoles) {
+      input.roles = [String(form.get('role') ?? 'operations_viewer')];
+    }
+
+    createMutation.mutate(input);
     event.currentTarget.reset();
   }
 
@@ -60,20 +70,25 @@ export function SecurityUsersPage() {
     }
 
     const form = new FormData(event.currentTarget);
+    const input: Record<string, unknown> = {
+      name: String(form.get('name') ?? selected.name),
+      status: String(form.get('status') ?? selected.status),
+      must_change_password: form.get('must_change_password') === 'on',
+    };
+
+    if (canManageRoles) {
+      input.roles = [String(form.get('role') ?? selected.roles[0] ?? 'operations_viewer')];
+    }
+
     updateMutation.mutate({
       id: selected.id,
-      input: {
-        name: String(form.get('name') ?? selected.name),
-        status: String(form.get('status') ?? selected.status),
-        roles: [String(form.get('role') ?? selected.roles[0] ?? 'operations_viewer')],
-        must_change_password: form.get('must_change_password') === 'on',
-      },
+      input,
     });
   }
 
   return (
     <>
-      <PageHeader title="Usuarios administrativos" description="Governanca local de acesso ao painel sem depender do Microsoft Entra ID real." />
+      <PageHeader title="Acesso local/bootstrap" description="Gerencie apenas identidades tecnicas locais usadas para bootstrap, emergencia e manutencao. Contas Outlook e permissoes funcionais ficam na tela Contas Outlook." />
 
       <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
         <div className="space-y-4">
@@ -103,13 +118,13 @@ export function SecurityUsersPage() {
 
           <DataTable
             items={usersQuery.data?.items ?? []}
-            emptyMessage="Nenhum usuario administrativo encontrado."
+            emptyMessage="Nenhum acesso local/bootstrap encontrado."
             columns={[
-              { key: 'email', header: 'Usuario', render: (item) => <div><p className="font-medium text-ink">{item.email}</p><p className="text-xs text-slate-500">{item.name}</p></div> },
+              { key: 'email', header: 'Acesso local', render: (item) => <div><p className="font-medium text-ink">{item.email}</p><p className="text-xs text-slate-500">{item.name}</p></div> },
               { key: 'status', header: 'Status', render: (item) => <StatusBadge value={item.status} /> },
               { key: 'roles', header: 'Roles', render: (item) => item.roles.join(', ') || '-' },
               { key: 'local', header: 'Senha local', render: (item) => item.has_local_password ? 'Configurada' : 'Nao configurada' },
-              { key: 'last_login', header: 'Ultimo login', render: (item) => item.last_login_at ? new Date(item.last_login_at).toLocaleString('pt-BR') : '-' },
+              { key: 'last_login', header: 'Ultimo login', render: (item) => formatOperationalDateTime(item.last_login_at) },
               {
                 key: 'actions',
                 header: 'Acoes',
@@ -136,14 +151,17 @@ export function SecurityUsersPage() {
 
         <div className="space-y-4">
           <Card>
-            <h2 className="mb-3 text-sm font-semibold text-ink">Criar usuario</h2>
+            <h2 className="mb-3 text-sm font-semibold text-ink">Autorizar acesso</h2>
             <form className="space-y-3" onSubmit={handleCreate}>
               <input name="email" type="email" required className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="email@empresa.com" />
-              <input name="name" required className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Nome" />
-              <input name="password" type="password" minLength={12} className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Senha inicial" />
-              <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="operations_viewer">
-                {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
+              <input name="name" className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Nome opcional" />
+              <input name="password" type="password" minLength={12} className="h-10 w-full rounded-md border border-border px-3 text-sm" placeholder="Senha local opcional" />
+              {canManageRoles ? (
+                <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="operations_viewer">
+                  {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              ) : <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">Sem admin.roles.manage: roles administrativas nao podem ser alteradas por esta sessao.</p>}
+              <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-xs text-slate-600">Contas Outlook e perfis de calendario sao gerenciados somente em Contas Outlook.</p>
               <select name="status" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue="active">
                 <option value="active">Ativo</option>
                 <option value="disabled">Desabilitado</option>
@@ -154,20 +172,25 @@ export function SecurityUsersPage() {
               </label>
               <Button type="submit" disabled={createMutation.isPending}>
                 <UserPlus className="h-4 w-4" aria-hidden="true" />
-                Criar
+                Autorizar
               </Button>
+              <p className="text-xs text-slate-500">Isto cria apenas uma identidade tecnica local para bootstrap ou manutencao. Nao use esta tela para cadastrar usuarios Outlook.</p>
             </form>
           </Card>
 
           {selected ? (
             <Card>
-              <h2 className="mb-3 text-sm font-semibold text-ink">Editar usuario</h2>
-              <form className="space-y-3" onSubmit={handleUpdate}>
+              <h2 className="mb-3 text-sm font-semibold text-ink">Editar acesso local</h2>
+              <form key={selected.id} className="space-y-3" onSubmit={handleUpdate}>
                 <p className="text-sm text-slate-600">{selected.email}</p>
                 <input name="name" defaultValue={selected.name} required className="h-10 w-full rounded-md border border-border px-3 text-sm" />
-                <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.roles[0] ?? 'operations_viewer'}>
-                  {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
+                {canManageRoles ? (
+                  <select name="role" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.roles[0] ?? 'operations_viewer'}>
+                    {roleNames.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                ) : <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm text-slate-600">Roles atuais: {selected.roles.join(', ') || '-'}</p>}
+                <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm text-slate-600">Perfis de calendario sao gerenciados diretamente em Contas Outlook.</p>
+                <p className="text-xs text-slate-500">Roles tecnicas controlam acesso local/bootstrap. Perfis funcionais de calendario pertencem as Contas Outlook.</p>
                 <select name="status" className="h-10 w-full rounded-md border border-border px-3 text-sm" defaultValue={selected.status}>
                   <option value="active">Ativo</option>
                   <option value="disabled">Desabilitado</option>
@@ -184,4 +207,10 @@ export function SecurityUsersPage() {
       </div>
     </>
   );
+}
+
+function optionalFormValue(form: FormData, field: string): string | null {
+  const value = String(form.get(field) ?? '').trim();
+
+  return value === '' ? null : value;
 }

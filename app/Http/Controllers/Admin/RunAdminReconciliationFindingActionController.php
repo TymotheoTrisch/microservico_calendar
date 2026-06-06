@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Application\Admin\Actions\AdminCalendarAccessService;
 use App\Application\Services\CalendarEventReconciliationService;
 use App\Http\Controllers\Controller;
 use App\Infrastructure\Persistence\Models\CalendarEventReconciliationFindingModel;
@@ -11,7 +12,10 @@ use Illuminate\Http\Request;
 
 final class RunAdminReconciliationFindingActionController extends Controller
 {
-    public function __construct(private readonly CalendarEventReconciliationService $reconciliation)
+    public function __construct(
+        private readonly CalendarEventReconciliationService $reconciliation,
+        private readonly AdminCalendarAccessService $calendarAccess,
+    )
     {
     }
 
@@ -19,7 +23,7 @@ final class RunAdminReconciliationFindingActionController extends Controller
     {
         $finding = CalendarEventReconciliationFindingModel::query()->find($id);
 
-        if (! $finding instanceof CalendarEventReconciliationFindingModel) {
+        if (! $finding instanceof CalendarEventReconciliationFindingModel || ! $this->canWriteFinding($finding)) {
             return AdminApiResponse::error($request, 'admin.reconciliation_finding_not_found', 'O finding solicitado nao foi encontrado.', 404);
         }
 
@@ -38,5 +42,18 @@ final class RunAdminReconciliationFindingActionController extends Controller
         $status = (($result['status'] ?? $result['result']['status'] ?? null) === 'blocked') ? 422 : 202;
 
         return AdminApiResponse::data($request, $result, $status);
+    }
+
+    private function canWriteFinding(CalendarEventReconciliationFindingModel $finding): bool
+    {
+        $accountId = (string) ($finding->getAttribute('calendar_account_id') ?? '');
+
+        if ($accountId !== '' && $this->calendarAccess->canWriteAccount($accountId)) {
+            return true;
+        }
+
+        $eventId = (string) ($finding->getAttribute('calendar_event_id') ?? '');
+
+        return $eventId !== '' && $this->calendarAccess->canWriteEvent($eventId);
     }
 }

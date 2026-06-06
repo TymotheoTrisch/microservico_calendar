@@ -1,4 +1,4 @@
-import { PublicClientApplication, type PopupRequest } from '@azure/msal-browser';
+import { PublicClientApplication, type RedirectRequest } from '@azure/msal-browser';
 
 const tenantId = import.meta.env.VITE_ADMIN_ENTRA_TENANT_ID ?? '';
 const clientId = import.meta.env.VITE_ADMIN_ENTRA_CLIENT_ID ?? '';
@@ -21,7 +21,7 @@ export function isAdminEntraConfigured(): boolean {
   return Boolean(clientId && authority);
 }
 
-export function adminLoginRequest(): PopupRequest {
+export function adminLoginRequest(): RedirectRequest {
   return {
     scopes: configuredScope ? [configuredScope] : ['openid', 'profile', 'email'],
   };

@@ -11,13 +11,13 @@ use App\Jobs\DispatchFullSyncForCalendarAccountJob;
 use App\Jobs\DispatchIncrementalSyncForCalendarAccountJob;
 use App\Jobs\DispatchRangeSyncForCalendarAccountJob;
 use App\Jobs\DispatchReprocessSyncJob;
+use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Integrations\MicrosoftGraph\Clients\GraphRateLimitGuard;
 use App\Support\Enums\SyncJobType;
 use App\Support\Exceptions\CalendarAccountNotFoundException;
 use App\Support\Exceptions\SyncJobNotFoundException;
-use DateTimeImmutable;
 use DateTimeInterface;
-use DateTimeZone;
+use Illuminate\Support\Facades\DB;
 
 class SyncAdministrationService
 {
@@ -27,6 +27,7 @@ class SyncAdministrationService
         private readonly AuditTrailService $auditTrailService,
         private readonly CalendarAccountReferenceResolver $calendarAccountReferenceResolver,
         private readonly GraphRateLimitGuard $graphRateLimitGuard,
+        private readonly SyncCheckpointLifecycleService $syncCheckpointLifecycleService,
     ) {
     }
 
@@ -86,6 +87,13 @@ class SyncAdministrationService
     {
         $startedAt = hrtime(true);
         $calendarAccountId = $this->requireAccount($calendarAccountReference, $sourceSystem)->id;
+        $accountState = CalendarAccountModel::query()->find($calendarAccountId);
+
+        if ($accountState instanceof CalendarAccountModel
+            && (bool) $accountState->getAttribute('requires_resync')
+            && (string) $accountState->getAttribute('checkpoint_status') === 'expired') {
+            return $this->requestFullSync($calendarAccountId, $sourceSystem);
+        }
 
         $active = $this->syncJobWriteRepository->findActiveByTypeAndCalendarAccount(
             SyncJobType::SYNC_INCREMENTAL_ACCOUNT->value,
@@ -223,6 +231,11 @@ class SyncAdministrationService
             throw new \InvalidArgumentException('Only failed sync jobs can be reprocessed.');
         }
 
+        if ($targetSyncJob->jobType === SyncJobType::SYNC_INCREMENTAL_ACCOUNT->value
+            && $targetSyncJob->errorCode === 'GRAPH_DELTA_TOKEN_EXPIRED') {
+            throw new \InvalidArgumentException('Expired delta checkpoint jobs must be recovered with a full account sync, not reprocessed with the same checkpoint.');
+        }
+
         if (! $this->isReprocessableJobType($targetSyncJob->jobType)) {
             throw new \InvalidArgumentException("Reprocess is not supported for job type {$targetSyncJob->jobType}.");
         }
@@ -268,7 +281,12 @@ class SyncAdministrationService
         $queuedCount = 0;
 
         foreach ($accounts as $account) {
-            $accepted = $this->requestIncrementalSync($account->id, $sourceSystem);
+            $accountState = CalendarAccountModel::query()->find($account->id);
+            $accepted = $accountState instanceof CalendarAccountModel
+                && (bool) $accountState->getAttribute('requires_resync')
+                && (string) $accountState->getAttribute('checkpoint_status') === 'expired'
+                    ? $this->requestFullSync($account->id, $sourceSystem)
+                    : $this->requestIncrementalSync($account->id, $sourceSystem);
 
             if ($accepted->status === 'pending') {
                 $queuedCount++;
@@ -320,6 +338,34 @@ class SyncAdministrationService
             }
         }
 
+        $checkpointCleared = false;
+        $checkpointKey = sprintf('calendar_account:%s', $account->id);
+        $checkpoint = $this->syncCheckpointLifecycleService->get('microsoft_graph', $checkpointKey);
+
+        if ($checkpoint !== null && ($checkpoint->metadata['checkpoint_status'] ?? null) === 'expired') {
+            $this->syncCheckpointLifecycleService->invalidate(
+                provider: 'microsoft_graph',
+                checkpointKey: $checkpointKey,
+                calendarAccountId: $account->id,
+                reason: 'SYNC_ADMIN_RECOVERY',
+                metadata: array_merge($checkpoint->metadata ?? [], [
+                    'recovered_by_admin' => true,
+                    'sync_account_recovery_at' => now()->toAtomString(),
+                ]),
+            );
+            $checkpointCleared = true;
+        }
+
+        CalendarAccountModel::query()
+            ->where('id', $account->id)
+            ->update([
+                'requires_resync' => $checkpointCleared ? false : DB::raw('requires_resync'),
+                'checkpoint_status' => $checkpointCleared ? 'reset' : DB::raw('checkpoint_status'),
+                'last_sync_error_code' => $checkpointCleared ? null : DB::raw('last_sync_error_code'),
+                'last_sync_error_message' => $checkpointCleared ? null : DB::raw('last_sync_error_message'),
+                'updated_at' => now(),
+            ]);
+
         $activeSyncJobIds = array_map(
             static fn (SyncJob $syncJob): string => $syncJob->id,
             $this->activeAccountSyncJobs($account->id),
@@ -341,6 +387,7 @@ class SyncAdministrationService
                 'rate_limit_buckets_cleared' => $rateLimitBucketsCleared,
                 'failed_sync_job_ids' => $failedSyncJobIds,
                 'active_sync_job_ids' => $activeSyncJobIds,
+                'expired_checkpoint_reset' => $checkpointCleared,
             ],
         );
 
@@ -380,19 +427,7 @@ class SyncAdministrationService
             ? ($syncJob->startedAt ?? $syncJob->updatedAt)
             : $syncJob->createdAt;
 
-        return $this->applicationClockTimestamp($referenceAt) <= now()->subSeconds($minAgeSeconds)->getTimestamp();
-    }
-
-    private function applicationClockTimestamp(DateTimeInterface $value): int
-    {
-        $timezone = new DateTimeZone((string) config('app.timezone', 'UTC'));
-        $applicationClock = DateTimeImmutable::createFromFormat(
-            'Y-m-d H:i:s',
-            $value->format('Y-m-d H:i:s'),
-            $timezone,
-        );
-
-        return ($applicationClock ?: DateTimeImmutable::createFromInterface($value))->getTimestamp();
+        return $referenceAt->getTimestamp() <= now()->subSeconds($minAgeSeconds)->getTimestamp();
     }
 
     /**

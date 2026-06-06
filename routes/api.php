@@ -21,9 +21,11 @@ use App\Http\Controllers\Admin\GetAdminReconciliationSummaryController;
 use App\Http\Controllers\Admin\GetAdminSyncStatusController;
 use App\Http\Controllers\Admin\AdminHealthController;
 use App\Http\Controllers\Admin\IgnoreAdminReconciliationFindingController;
+use App\Http\Controllers\Admin\InspectAdminJwtController;
 use App\Http\Controllers\Admin\ListAdminAuditLogsController;
 use App\Http\Controllers\Admin\ListAdminCalendarAccountsController;
 use App\Http\Controllers\Admin\ListAdminConsumersController;
+use App\Http\Controllers\Admin\ListAdminCalendarAccessProfilesController;
 use App\Http\Controllers\Admin\ListAdminEventsController;
 use App\Http\Controllers\Admin\ListAdminIntegrationErrorsController;
 use App\Http\Controllers\Admin\ListAdminJobsController;
@@ -35,6 +37,7 @@ use App\Http\Controllers\Admin\RehydrateAdminEventController;
 use App\Http\Controllers\Admin\RepairAdminEventPublicationController;
 use App\Http\Controllers\Admin\RevokeAdminSecuritySessionController;
 use App\Http\Controllers\Admin\RunAdminReconciliationFindingActionController;
+use App\Http\Controllers\Admin\UpdateAdminCalendarAccountAccessController;
 use App\Http\Controllers\Events\CreateCalendarEventController;
 use App\Http\Controllers\Events\CancelCalendarEventController;
 use App\Http\Controllers\Events\DeleteCalendarEventController;
@@ -79,6 +82,7 @@ Route::prefix('admin')->group(function (): void {
         Route::post('/events/{eventId}/repair-publication', RepairAdminEventPublicationController::class)->middleware('admin.permission:admin.events.repair');
         Route::get('/sync-status', GetAdminSyncStatusController::class)->middleware('admin.permission:admin.sync.read');
         Route::get('/calendar-accounts', ListAdminCalendarAccountsController::class)->middleware('admin.permission:admin.graph.read');
+        Route::patch('/calendar-accounts/{id}/panel-access', UpdateAdminCalendarAccountAccessController::class)->middleware('admin.permission:admin.calendar_access.manage');
         Route::post('/calendar-accounts/{id}/sync-full', [AdminCalendarAccountSyncController::class, 'full'])->middleware('admin.permission:admin.sync.execute');
         Route::post('/calendar-accounts/{id}/sync-incremental', [AdminCalendarAccountSyncController::class, 'incremental'])->middleware('admin.permission:admin.sync.execute');
         Route::post('/calendar-accounts/{id}/sync-range', [AdminCalendarAccountSyncController::class, 'range'])->middleware('admin.permission:admin.sync.execute');
@@ -111,6 +115,8 @@ Route::prefix('admin')->group(function (): void {
         Route::get('/security/roles', ListAdminSecurityRolesController::class)->middleware('admin.permission:admin.security.read');
         Route::get('/security/roles/{id}', [AdminSecurityRolesController::class, 'show'])->middleware('admin.permission:admin.security.read');
         Route::patch('/security/roles/{id}/permissions', [AdminSecurityRolesController::class, 'updatePermissions'])->middleware('admin.permission:admin.roles.manage');
+        Route::get('/security/calendar-access-profiles', ListAdminCalendarAccessProfilesController::class)->middleware('admin.permission:admin.security.read');
+        Route::post('/security/jwt/inspect', InspectAdminJwtController::class)->middleware('admin.permission:admin.security.read');
     });
 });
 

@@ -2,6 +2,7 @@
 
 namespace App\Application\Services;
 
+use App\Application\Admin\Actions\AdminCalendarAccessService;
 use App\Application\Contracts\CalendarEventRepositoryInterface;
 use App\Application\DTOs\AuthenticatedConsumer;
 use App\Infrastructure\Persistence\Models\AuditLogModel;
@@ -10,6 +11,7 @@ use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Support\Exceptions\CalendarEventNotFoundException;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use DateTimeInterface;
 
 class EventTelemetryService
@@ -34,6 +36,8 @@ class EventTelemetryService
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
         private readonly ConsumerAuthorizationService $consumerAuthorizationService,
         private readonly CalendarEventReconciliationService $reconciliationService,
+        private readonly AdminCalendarAccessService $calendarAccess,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
     ) {
     }
 
@@ -75,7 +79,7 @@ class EventTelemetryService
     ): array {
         $event = $this->calendarEventRepository->findByIdIncludingDeleted($eventId);
 
-        if ($event === null) {
+        if ($event === null || ! $this->calendarAccess->canReadEvent($eventId)) {
             throw new CalendarEventNotFoundException($eventId);
         }
 
@@ -115,9 +119,9 @@ class EventTelemetryService
             'starts_at' => $canonical->startsAt,
             'ends_at' => $canonical->endsAt,
             'timezone' => $canonical->timezone,
-            'created_at' => $canonical->createdAt,
-            'updated_at' => $canonical->updatedAt,
-            'deleted_at' => $canonical->deletedAt,
+            'created_at' => $this->formatDate($canonical->createdAt),
+            'updated_at' => $this->formatDate($canonical->updatedAt),
+            'deleted_at' => $this->formatDate($canonical->deletedAt),
         ];
         $jobsPayload = $syncJobs
             ->map(fn (SyncJobModel $job): array => $this->mapSyncJob($job, $includePayload))
@@ -373,7 +377,7 @@ class EventTelemetryService
             'title' => $title,
             'description' => $description,
             'reference_id' => $referenceId,
-            'metadata' => $this->sanitizeArray($metadata ?? []),
+            'metadata' => $this->objectPayload($this->sanitizeArray($metadata ?? [])),
         ];
     }
 
@@ -501,6 +505,15 @@ class EventTelemetryService
 
     /**
      * @param  array<int|string, mixed>  $payload
+     * @return array<string, mixed>|object
+     */
+    private function objectPayload(array $payload): array|object
+    {
+        return $payload === [] ? (object) [] : $payload;
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $payload
      * @return array<int|string, mixed>
      */
     private function sanitizeArray(array $payload): array
@@ -515,10 +528,8 @@ class EventTelemetryService
 
     private function formatDate(mixed $value): ?string
     {
-        if ($value instanceof DateTimeInterface) {
-            return $value->format(DateTimeInterface::ATOM);
-        }
-
-        return is_string($value) && trim($value) !== '' ? $value : null;
+        return $value instanceof DateTimeInterface || is_string($value)
+            ? $this->dateTimeFormatter->format($value)
+            : null;
     }
 }

@@ -4,6 +4,7 @@ import { adminApi } from '../api/adminApi';
 import { DataTable } from '../shared/components/DataTable';
 import { PageHeader } from '../shared/components/PageHeader';
 import { StatusBadge } from '../shared/components/StatusBadge';
+import { formatOperationalDateTime } from '../shared/formatters/dateTime';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 
@@ -29,8 +30,8 @@ export function SecuritySessionsPage() {
             { key: 'user', header: 'Usuario', render: (item) => <div><p className="font-medium text-ink">{item.user_email ?? '-'}</p><p className="text-xs text-slate-500">{item.id}</p></div> },
             { key: 'status', header: 'Status', render: (item) => <StatusBadge value={item.revoked_at ? 'revoked' : item.expires_at && new Date(item.expires_at).getTime() < Date.now() ? 'expired' : 'active'} /> },
             { key: 'current', header: 'Atual', render: (item) => item.is_current ? <StatusBadge value="active" /> : '-' },
-            { key: 'issued', header: 'Emitida', render: (item) => item.issued_at ? new Date(item.issued_at).toLocaleString('pt-BR') : '-' },
-            { key: 'expires', header: 'Expira', render: (item) => item.expires_at ? new Date(item.expires_at).toLocaleString('pt-BR') : '-' },
+            { key: 'issued', header: 'Emitida', render: (item) => formatOperationalDateTime(item.issued_at) },
+            { key: 'expires', header: 'Expira', render: (item) => formatOperationalDateTime(item.expires_at) },
             { key: 'ip', header: 'IP', render: (item) => item.ip_address ?? '-' },
             {
               key: 'actions',

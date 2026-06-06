@@ -22,6 +22,7 @@ import { ReconciliationPage } from '../pages/ReconciliationPage';
 import { SecurityRolesPage } from '../pages/SecurityRolesPage';
 import { SecuritySessionsPage } from '../pages/SecuritySessionsPage';
 import { SecurityUsersPage } from '../pages/SecurityUsersPage';
+import { SecurityJwtInspectPage } from '../pages/SecurityJwtInspectPage';
 import { SyncStatusPage } from '../pages/SyncStatusPage';
 
 export function AdminRoutes() {
@@ -70,6 +71,7 @@ export function AdminRoutes() {
         <Route path="security/users" element={<SecurityUsersPage />} />
         <Route path="security/roles" element={<SecurityRolesPage />} />
         <Route path="security/sessions" element={<SecuritySessionsPage />} />
+        <Route path="security/jwt" element={<SecurityJwtInspectPage />} />
       </Route>
 
       <Route path="/" element={<Navigate to="/admin/dashboard" replace />} />

@@ -3,6 +3,14 @@ import { z } from 'zod';
 export const adminDashboardResponseSchema = z.object({
   data: z.object({
     status: z.string(),
+    status_reasons: z
+      .array(
+        z.object({
+          code: z.string(),
+          message: z.string(),
+        }),
+      )
+      .optional(),
     metrics: z.object({
       events_monitored: z.number(),
       jobs_pending: z.number(),
@@ -171,6 +179,13 @@ export const adminSyncStatusResponseSchema = z.object({
 
 export const adminCollectionResponseSchema = collectionResponseSchema;
 
+export const adminRecordResponseSchema = z.object({
+  data: z.record(z.unknown()),
+  meta: z.object({
+    request_id: z.string().optional().nullable(),
+  }),
+});
+
 export const adminConsumersResponseSchema = z.object({
   data: z.object({
     items: z.array(z.record(z.unknown())),
@@ -188,6 +203,13 @@ export const adminOrganizationResponseSchema = z.object({
 });
 
 export const adminEntraConfigurationResponseSchema = z.object({
+  data: z.record(z.unknown()),
+  meta: z.object({
+    request_id: z.string().optional().nullable(),
+  }),
+});
+
+export const adminJwtInspectResponseSchema = z.object({
   data: z.record(z.unknown()),
   meta: z.object({
     request_id: z.string().optional().nullable(),

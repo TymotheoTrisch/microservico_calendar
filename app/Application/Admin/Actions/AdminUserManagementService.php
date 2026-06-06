@@ -6,6 +6,7 @@ use App\Domain\Admin\Policies\AdminPermissionCatalog;
 use App\Infrastructure\Persistence\Models\AdminRoleModel;
 use App\Infrastructure\Persistence\Models\AdminRolePermissionModel;
 use App\Infrastructure\Persistence\Models\AdminUserModel;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -17,6 +18,7 @@ final class AdminUserManagementService
     public function __construct(
         private readonly AdminAuthTokenService $auth,
         private readonly AdminSecurityAuditService $audit,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
     ) {
     }
 
@@ -29,7 +31,9 @@ final class AdminUserManagementService
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 25)));
 
-        $query = AdminUserModel::query()->with(['roles.permissions'])->orderBy('email');
+        $query = AdminUserModel::query()
+            ->with(['roles.permissions'])
+            ->orderBy('email');
 
         if (isset($filters['email']) && trim((string) $filters['email']) !== '') {
             $query->where('email', 'like', '%'.mb_strtolower(trim((string) $filters['email'])).'%');
@@ -59,7 +63,9 @@ final class AdminUserManagementService
 
     public function getUser(string $id): ?array
     {
-        $user = AdminUserModel::query()->with(['roles.permissions'])->find($id);
+        $user = AdminUserModel::query()
+            ->with(['roles.permissions'])
+            ->find($id);
 
         return $user instanceof AdminUserModel ? $this->serializeUser($user) : null;
     }
@@ -76,7 +82,7 @@ final class AdminUserManagementService
             $user = AdminUserModel::query()->create([
                 'id' => (string) Str::uuid(),
                 'email' => mb_strtolower((string) $input['email']),
-                'name' => (string) $input['name'],
+                'name' => $this->nameFromInput($input),
                 'status' => (string) ($input['status'] ?? 'active'),
                 'disabled_at' => (string) ($input['status'] ?? 'active') === 'disabled' ? now() : null,
                 'password_hash' => isset($input['password']) && $input['password'] !== '' ? Hash::make((string) $input['password']) : null,
@@ -244,6 +250,7 @@ final class AdminUserManagementService
 
     public function serializeUser(AdminUserModel $user): array
     {
+        $user->loadMissing(['roles.permissions']);
         $roles = $user->roles->pluck('name')->map(static fn ($role): string => (string) $role)->values()->all();
         $permissions = $user->roles
             ->flatMap(fn (AdminRoleModel $role) => $role->permissions->pluck('permission'))
@@ -263,13 +270,13 @@ final class AdminUserManagementService
             'entra_tenant_id' => $user->entra_tenant_id,
             'has_local_password' => trim((string) $user->password_hash) !== '',
             'must_change_password' => (bool) $user->must_change_password,
-            'last_login_at' => $user->last_login_at?->toIso8601String(),
-            'password_changed_at' => $user->password_changed_at?->toIso8601String(),
+            'last_login_at' => $this->dateTimeFormatter->format($user->last_login_at),
+            'password_changed_at' => $this->dateTimeFormatter->format($user->password_changed_at),
             'failed_login_attempts' => (int) $user->failed_login_attempts,
-            'locked_until' => $user->locked_until?->toIso8601String(),
-            'disabled_at' => $user->disabled_at?->toIso8601String(),
-            'created_at' => $user->created_at?->toIso8601String(),
-            'updated_at' => $user->updated_at?->toIso8601String(),
+            'locked_until' => $this->dateTimeFormatter->format($user->locked_until),
+            'disabled_at' => $this->dateTimeFormatter->format($user->disabled_at),
+            'created_at' => $this->dateTimeFormatter->format($user->created_at),
+            'updated_at' => $this->dateTimeFormatter->format($user->updated_at),
         ];
     }
 
@@ -281,8 +288,8 @@ final class AdminUserManagementService
             'display_name' => (string) $role->display_name,
             'description' => (string) $role->description,
             'permissions' => $role->permissions->pluck('permission')->map(static fn ($permission): string => (string) $permission)->values()->all(),
-            'created_at' => $role->created_at?->toIso8601String(),
-            'updated_at' => $role->updated_at?->toIso8601String(),
+            'created_at' => $this->dateTimeFormatter->format($role->created_at),
+            'updated_at' => $this->dateTimeFormatter->format($role->updated_at),
         ];
     }
 
@@ -302,6 +309,20 @@ final class AdminUserManagementService
         }
 
         return $roles;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     */
+    private function nameFromInput(array $input): string
+    {
+        $name = trim((string) ($input['name'] ?? ''));
+
+        if ($name !== '') {
+            return $name;
+        }
+
+        return mb_strtolower((string) $input['email']);
     }
 
     private function syncUserRoles(AdminUserModel $user, $roles): void

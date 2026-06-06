@@ -1,5 +1,6 @@
 import type { AdminEventTelemetry } from '../../types/admin';
 import { Card } from '../../shared/components/ui/Card';
+import { formatOperationalDateTime } from '../../shared/formatters/dateTime';
 import { cn } from '../../shared/utils/cn';
 
 export function TelemetryTimeline({ telemetry }: { telemetry: AdminEventTelemetry }) {
@@ -28,8 +29,5 @@ export function TelemetryTimeline({ telemetry }: { telemetry: AdminEventTelemetr
 }
 
 function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  }).format(new Date(value));
+  return formatOperationalDateTime(value, { variant: 'full' });
 }

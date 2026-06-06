@@ -34,7 +34,7 @@ httpClient.interceptors.response.use(
       throw error;
     }
 
-    if (!(error instanceof AxiosError) || error.response?.status !== 401 || error.config?.url === '/auth/refresh') {
+    if (!(error instanceof AxiosError) || error.response?.status !== 401 || isAuthenticationEndpoint(error.config?.url)) {
       throw error;
     }
 
@@ -94,6 +94,12 @@ async function refreshStoredSession(): Promise<string | null> {
   return nextSession.token;
 }
 
+function isAuthenticationEndpoint(url?: string): boolean {
+  return url === '/auth/login'
+    || url === '/auth/entra-login'
+    || url === '/auth/refresh';
+}
+
 export function normalizeApiError(error: unknown): AdminApiError {
   if (error instanceof AxiosError && error.response?.data?.error) {
     return {
@@ -106,9 +112,12 @@ export function normalizeApiError(error: unknown): AdminApiError {
   }
 
   if (error instanceof ZodError) {
+    const firstIssue = error.issues[0];
+    const path = firstIssue?.path.length ? firstIssue.path.join('.') : 'raiz';
+
     return {
       code: 'admin.invalid_api_contract',
-      message: 'A Admin API respondeu em um formato inesperado.',
+      message: `A Admin API respondeu em um formato inesperado no campo ${path}.`,
       details: {
         issues: error.issues,
       },

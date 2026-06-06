@@ -1,5 +1,9 @@
 export type AdminDashboard = {
   status: 'operational' | 'attention' | string;
+  status_reasons?: Array<{
+    code: string;
+    message: string;
+  }>;
   metrics: {
     events_monitored: number;
     jobs_pending: number;
@@ -12,7 +16,9 @@ export type AdminDashboard = {
     total_critical: number;
     open_alerts: number;
     scheduler_enabled: boolean;
+    scheduler_interval_minutes?: number;
     auto_repair_enabled: boolean;
+    auto_repair_policy?: string;
   };
 };
 
@@ -27,6 +33,9 @@ export type AdminHealth = {
   environment: string;
   version: string;
   server_time: string;
+  server_time_utc?: string;
+  application_timezone?: string;
+  display_timezone?: string;
   checks: AdminHealthCheck[];
 };
 
@@ -134,6 +143,7 @@ export type AdminListFilters = {
   sector_code?: string;
   organization_resolution_status?: string;
   calendar_account_id?: string;
+  consumer_id?: string;
   status?: string;
   email?: string;
   role?: string;
@@ -168,6 +178,7 @@ export type AdminSyncStatus = Record<string, unknown>;
 export type AdminConsumer = Record<string, unknown>;
 export type AdminOrganization = Record<string, unknown>;
 export type AdminEntraConfiguration = Record<string, unknown>;
+export type AdminJwtInspection = Record<string, unknown>;
 
 export type AdminSecurityUser = {
   id: string;
@@ -187,6 +198,21 @@ export type AdminSecurityUser = {
   disabled_at: string | null;
   created_at: string | null;
   updated_at: string | null;
+};
+
+export type AdminCalendarAccessProfile = {
+  id?: string;
+  code: string;
+  name: string;
+  description?: string;
+  can_read_own?: boolean;
+  can_write_own?: boolean;
+  can_read_team?: boolean;
+  can_write_team?: boolean;
+  can_read_sector?: boolean;
+  can_write_sector?: boolean;
+  can_read_all?: boolean;
+  can_write_all?: boolean;
 };
 
 export type AdminSecurityRole = {
@@ -287,7 +313,9 @@ export type AdminReconciliationExecutiveSummary = {
   last_scheduler_run: string | null;
   last_scheduler_status: string | null;
   scheduler_enabled: boolean;
+  scheduler_interval_minutes?: number;
   auto_repair_enabled: boolean;
+  auto_repair_policy?: string;
   recommended_focus: string;
 };
 

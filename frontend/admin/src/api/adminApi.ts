@@ -9,6 +9,7 @@ import {
   adminEventTelemetryResponseSchema,
   adminEventsResponseSchema,
   adminHealthResponseSchema,
+  adminJwtInspectResponseSchema,
   adminJobDetailResponseSchema,
   adminOperationAcceptedResponseSchema,
   adminOrganizationResponseSchema,
@@ -29,6 +30,7 @@ import {
 import { loginResponseSchema, meResponseSchema } from '../schemas/authSchemas';
 import type {
   AdminCollectionPage,
+  AdminCalendarAccessProfile,
   AdminConsumer,
   AdminDashboard,
   AdminEntraConfiguration,
@@ -38,6 +40,7 @@ import type {
   AdminEventsPage,
   AdminHealth,
   AdminJobDetail,
+  AdminJwtInspection,
   AdminListFilters,
   AdminOperationAccepted,
   AdminOrganization,
@@ -300,18 +303,18 @@ export const adminApi = {
     }
   },
 
-  async consumers(): Promise<AdminCollectionPage<AdminConsumer>> {
+  async consumers(filters: AdminListFilters = {}): Promise<AdminCollectionPage<AdminConsumer>> {
     try {
-      const response = await httpClient.get('/consumers');
+      const response = await httpClient.get('/consumers', { params: cleanParams(filters) });
       return adminConsumersResponseSchema.parse(response.data).data;
     } catch (error) {
       throw toAdminApiException(error);
     }
   },
 
-  async organization(): Promise<AdminOrganization> {
+  async organization(filters: AdminListFilters = {}): Promise<AdminOrganization> {
     try {
-      const response = await httpClient.get('/organization');
+      const response = await httpClient.get('/organization', { params: cleanParams(filters) });
       return adminOrganizationResponseSchema.parse(response.data).data;
     } catch (error) {
       throw toAdminApiException(error);
@@ -322,6 +325,38 @@ export const adminApi = {
     try {
       const response = await httpClient.get('/entra-configuration');
       return adminEntraConfigurationResponseSchema.parse(response.data).data;
+    } catch (error) {
+      throw toAdminApiException(error);
+    }
+  },
+
+  async inspectJwt(token: string): Promise<AdminJwtInspection> {
+    try {
+      const response = await httpClient.post('/security/jwt/inspect', { token });
+      return adminJwtInspectResponseSchema.parse(response.data).data as AdminJwtInspection;
+    } catch (error) {
+      throw toAdminApiException(error);
+    }
+  },
+
+  async updateCalendarAccountPanelAccess(
+    accountId: string,
+    input: {
+      panel_access_enabled: boolean;
+      panel_access_status: 'active' | 'disabled';
+      calendar_access_profile: string | null;
+      panel_access_notes?: string | null;
+    },
+  ): Promise<{ message?: string; account: Record<string, unknown>; admin_governance: unknown; revoked_sessions?: number }> {
+    try {
+      const response = await httpClient.patch(`/calendar-accounts/${accountId}/panel-access`, input);
+
+      return {
+        message: response.data.data.message,
+        account: response.data.data.account,
+        admin_governance: response.data.data.admin_governance,
+        revoked_sessions: response.data.data.revoked_sessions,
+      };
     } catch (error) {
       throw toAdminApiException(error);
     }
@@ -376,6 +411,15 @@ export const adminApi = {
     try {
       const response = await httpClient.get('/security/roles');
       return adminSecurityRolesResponseSchema.parse(response.data).data.items as AdminSecurityRole[];
+    } catch (error) {
+      throw toAdminApiException(error);
+    }
+  },
+
+  async calendarAccessProfiles(): Promise<AdminCalendarAccessProfile[]> {
+    try {
+      const response = await httpClient.get('/security/calendar-access-profiles');
+      return adminCollectionResponseSchema.parse(response.data).data.items as AdminCalendarAccessProfile[];
     } catch (error) {
       throw toAdminApiException(error);
     }

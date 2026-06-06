@@ -2,6 +2,7 @@
 
 namespace App\Application\Admin\Queries;
 
+use App\Application\Admin\Actions\AdminCalendarAccessService;
 use App\Application\Services\CanonicalCalendarEventMapper;
 use App\Application\Services\EventPublicationDiagnosticsResolver;
 use App\Application\Services\EventPublicationResolver;
@@ -13,6 +14,7 @@ use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Support\Exceptions\CalendarEventNotFoundException;
+use App\Support\Utils\OperationalDateTimeFormatter;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -25,6 +27,8 @@ final class AdminEventQuery
         private readonly EventPublicationResolver $publicationResolver,
         private readonly EventPublicationDiagnosticsResolver $diagnosticsResolver,
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
+        private readonly AdminCalendarAccessService $calendarAccess,
+        private readonly OperationalDateTimeFormatter $dateTimeFormatter,
     ) {
     }
 
@@ -72,15 +76,16 @@ final class AdminEventQuery
     {
         $model = CalendarEventModel::withTrashed()->find($eventId);
 
-        if (! $model instanceof CalendarEventModel) {
+        if (! $model instanceof CalendarEventModel || ! $this->calendarAccess->canReadEvent($eventId)) {
             throw new CalendarEventNotFoundException($eventId);
         }
 
         $event = $this->canonicalFromModel($model);
         $eventLink = $this->eventLink($eventId);
-        $latestSyncJob = $this->latestSyncJob($eventId);
-        $latestIntegrationError = $this->latestIntegrationError($eventId);
-        $latestAuditLog = $this->latestAuditLog($eventId);
+        $latestSyncJob = $this->latestSyncJob($eventId, $event);
+        $latestAccountSyncJob = $this->latestAccountSyncJob($event);
+        $latestIntegrationError = $this->latestIntegrationError($eventId, $event);
+        $latestAuditLog = $this->latestAuditLog($eventId, $event);
 
         return [
             'event' => $this->fullEvent($event),
@@ -88,9 +93,10 @@ final class AdminEventQuery
             'publication_diagnostics' => $event->publicationDiagnostics,
             'event_link' => $eventLink !== null ? $this->mapEventLink($eventLink) : null,
             'latest_sync_job' => $latestSyncJob !== null ? $this->mapSyncJob($latestSyncJob) : null,
+            'latest_account_sync_job' => $latestAccountSyncJob !== null ? $this->mapSyncJob($latestAccountSyncJob) : null,
             'latest_integration_error' => $latestIntegrationError !== null ? $this->mapIntegrationError($latestIntegrationError) : null,
             'latest_audit_log' => $latestAuditLog !== null ? $this->mapAuditLog($latestAuditLog) : null,
-            'summary' => $this->summary($event->publicationDiagnostics, $event, $eventLink, $latestSyncJob, $latestIntegrationError),
+            'summary' => $this->summary($event->publicationDiagnostics, $event, $eventLink, $latestSyncJob, $latestIntegrationError, $latestAccountSyncJob),
         ];
     }
 
@@ -100,7 +106,7 @@ final class AdminEventQuery
      */
     private function query(array $filters): Builder
     {
-        $query = CalendarEventModel::query();
+        $query = $this->calendarAccess->applyReadableEvents(CalendarEventModel::query());
 
         if (($filters['include_deleted'] ?? false) === true) {
             $query->withTrashed();
@@ -141,7 +147,8 @@ final class AdminEventQuery
                 $query
                     ->whereRaw('lower(title) like ?', ['%'.$search.'%'])
                     ->orWhereRaw('lower(owner_email) like ?', ['%'.$search.'%'])
-                    ->orWhereRaw('lower(external_reference) like ?', ['%'.$search.'%']);
+                    ->orWhereRaw('lower(external_reference) like ?', ['%'.$search.'%'])
+                    ->orWhereHas('links', fn (Builder $links) => $links->whereRaw('lower(provider_event_id) like ?', ['%'.$search.'%']));
             });
         }
 
@@ -239,8 +246,8 @@ final class AdminEventQuery
             'attendees' => $this->sensitiveDataSanitizer->maskArray(['items' => $event->attendees])['items'] ?? [],
             'organizer' => $this->sensitiveDataSanitizer->maskArray($event->organizer),
             'response_status' => $this->sensitiveDataSanitizer->maskArray($event->responseStatus),
-            'created_at' => $event->createdAt,
-            'updated_at' => $event->updatedAt,
+            'created_at' => $this->formatDate($event->createdAt),
+            'updated_at' => $this->formatDate($event->updatedAt),
             'organization_resolution_status' => $event->organizationResolutionStatus,
             'leader_email' => $event->leaderEmail,
         ];
@@ -255,34 +262,92 @@ final class AdminEventQuery
             ->first();
     }
 
-    private function latestSyncJob(string $eventId): ?SyncJobModel
+    private function latestSyncJob(string $eventId, object $event): ?SyncJobModel
     {
+        $accountId = (string) ($event->calendarAccountId ?? '');
+        $providerEventId = (string) ($event->externalReference ?? '');
+
         return SyncJobModel::query()
-            ->where(function (Builder $query) use ($eventId): void {
+            ->where(function (Builder $query) use ($eventId, $accountId, $providerEventId): void {
                 $query
                     ->where('payload->event_id', $eventId)
                     ->orWhere('payload->calendar_event_id', $eventId);
+
+                if ($accountId !== '') {
+                    $query->orWhere('calendar_account_id', $accountId)
+                        ->orWhere('payload->calendar_account_id', $accountId);
+                }
+
+                if ($providerEventId !== '') {
+                    $query->orWhere('payload->provider_event_id', $providerEventId);
+                }
             })
+            ->where('status', '!=', 'superseded')
             ->orderByDesc('updated_at')
             ->orderByDesc('created_at')
             ->first();
     }
 
-    private function latestIntegrationError(string $eventId): ?IntegrationErrorModel
+    private function latestAccountSyncJob(object $event): ?SyncJobModel
     {
+        $accountId = (string) ($event->calendarAccountId ?? '');
+
+        if ($accountId === '') {
+            return null;
+        }
+
+        return SyncJobModel::query()
+            ->where('calendar_account_id', $accountId)
+            ->whereIn('job_type', ['sync_full_account', 'sync_incremental_account', 'sync_range_account'])
+            ->where('status', '!=', 'superseded')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('created_at')
+            ->first();
+    }
+
+    private function latestIntegrationError(string $eventId, object $event): ?IntegrationErrorModel
+    {
+        $accountId = (string) ($event->calendarAccountId ?? '');
+        $providerEventId = (string) ($event->externalReference ?? '');
+
         return IntegrationErrorModel::query()
-            ->where('entity_type', 'calendar_event')
-            ->where('entity_id', $eventId)
+            ->where(function (Builder $query) use ($eventId, $accountId, $providerEventId): void {
+                $query->where(fn (Builder $inner) => $inner->where('entity_type', 'calendar_event')->where('entity_id', $eventId));
+
+                if ($accountId !== '') {
+                    $query->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_account')->where('entity_id', $accountId))
+                        ->orWhere('payload->calendar_account_id', $accountId);
+                }
+
+                if ($providerEventId !== '') {
+                    $query->orWhere('payload->provider_event_id', $providerEventId);
+                }
+            })
             ->orderByDesc('occurred_at')
             ->orderByDesc('created_at')
             ->first();
     }
 
-    private function latestAuditLog(string $eventId): ?AuditLogModel
+    private function latestAuditLog(string $eventId, object $event): ?AuditLogModel
     {
+        $accountId = (string) ($event->calendarAccountId ?? '');
+        $providerEventId = (string) ($event->externalReference ?? '');
+
         return AuditLogModel::query()
-            ->where('entity_type', 'calendar_event')
-            ->where('entity_id', $eventId)
+            ->where(function (Builder $query) use ($eventId, $accountId, $providerEventId): void {
+                $query->where(fn (Builder $inner) => $inner->where('entity_type', 'calendar_event')->where('entity_id', $eventId))
+                    ->orWhere('metadata->event_id', $eventId)
+                    ->orWhere('metadata->calendar_event_id', $eventId);
+
+                if ($accountId !== '') {
+                    $query->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_account')->where('entity_id', $accountId))
+                        ->orWhere('metadata->calendar_account_id', $accountId);
+                }
+
+                if ($providerEventId !== '') {
+                    $query->orWhere('metadata->provider_event_id', $providerEventId);
+                }
+            })
             ->orderByDesc('created_at')
             ->first();
     }
@@ -357,12 +422,13 @@ final class AdminEventQuery
     /**
      * @return array<string, mixed>
      */
-    private function summary(?array $diagnostics, object $event, ?EventLinkModel $eventLink, ?SyncJobModel $job, ?IntegrationErrorModel $error): array
+    private function summary(?array $diagnostics, object $event, ?EventLinkModel $eventLink, ?SyncJobModel $job, ?IntegrationErrorModel $error, ?SyncJobModel $accountSyncJob): array
     {
         $activeGraphLink = $eventLink !== null && in_array((string) $eventLink->getAttribute('link_status'), ['linked', 'updated'], true);
         $pendingOperation = in_array((string) ($diagnostics['operation_state'] ?? ''), ['pending', 'processing'], true);
+        $accountSyncFailed = $accountSyncJob !== null && (string) $accountSyncJob->getAttribute('status') === 'failed';
         $failedOperation = in_array((string) ($diagnostics['operation_state'] ?? ''), ['failed', 'retrying'], true)
-            || $job?->getAttribute('status') === 'failed'
+            || ($job?->getAttribute('status') === 'failed' && ! $this->isAccountSyncJob($job))
             || $error !== null;
 
         return [
@@ -370,11 +436,13 @@ final class AdminEventQuery
             'has_active_graph_link' => $activeGraphLink,
             'has_pending_operation' => $pendingOperation,
             'has_failed_operation' => $failedOperation,
-            'recommended_action' => $this->recommendedAction($event, $diagnostics, $activeGraphLink, $pendingOperation, $failedOperation, $job),
+            'account_sync_failed' => $accountSyncFailed,
+            'account_sync_error_code' => $accountSyncJob?->getAttribute('error_code'),
+            'recommended_action' => $this->recommendedAction($event, $diagnostics, $activeGraphLink, $pendingOperation, $failedOperation, $job, $accountSyncJob),
         ];
     }
 
-    private function recommendedAction(object $event, ?array $diagnostics, bool $activeGraphLink, bool $pendingOperation, bool $failedOperation, ?SyncJobModel $job): string
+    private function recommendedAction(object $event, ?array $diagnostics, bool $activeGraphLink, bool $pendingOperation, bool $failedOperation, ?SyncJobModel $job, ?SyncJobModel $accountSyncJob): string
     {
         if ($event->deletedAt !== null || ($diagnostics['state'] ?? null) === 'deleted') {
             return 'event_already_deleted';
@@ -388,6 +456,13 @@ final class AdminEventQuery
             return 'reprocess_failed_job';
         }
 
+        if ($accountSyncJob !== null && $this->isExpiredDeltaTokenFailure(
+            (string) $accountSyncJob->getAttribute('error_code'),
+            (string) $accountSyncJob->getAttribute('error_message'),
+        )) {
+            return 'run_full_sync';
+        }
+
         if (! $activeGraphLink && ($diagnostics['graph_link_status'] ?? null) === 'missing') {
             return 'repair_missing_graph_link';
         }
@@ -395,8 +470,30 @@ final class AdminEventQuery
         return $failedOperation ? 'check_publication_error' : 'none';
     }
 
+    private function isExpiredDeltaTokenFailure(?string $errorCode, ?string $errorMessage): bool
+    {
+        if ($errorCode === 'GRAPH_DELTA_TOKEN_EXPIRED') {
+            return true;
+        }
+
+        $message = mb_strtolower((string) $errorMessage);
+
+        return $errorCode === 'GRAPH_PERMANENT_ERROR'
+            && (str_contains($message, 'syncstatenotfound')
+                || str_contains($message, 'sync state generation')
+                || str_contains($message, 'deltatoken')
+                || str_contains($message, 'delta token'));
+    }
+
+    private function isAccountSyncJob(SyncJobModel $job): bool
+    {
+        return in_array((string) $job->getAttribute('job_type'), ['sync_full_account', 'sync_incremental_account', 'sync_range_account'], true);
+    }
+
     private function formatDate(mixed $value): ?string
     {
-        return $value instanceof DateTimeInterface ? $value->format(DateTimeInterface::ATOM) : null;
+        return $value instanceof DateTimeInterface || is_string($value)
+            ? $this->dateTimeFormatter->format($value)
+            : null;
     }
 }

@@ -1,5 +1,15 @@
 # Sincronizacao
 
+## Timezone operacional
+
+Timestamps operacionais de sincronizacao sao persistidos como `timestamp with time zone` e tratados como instantes UTC. Respostas de API para jobs, checkpoints, status de conta, recover e health devem serializar esses campos em ISO8601 UTC com sufixo `Z`.
+
+Essa regra nao altera a semantica funcional dos eventos de calendario. `calendar_events.starts_at`, `calendar_events.ends_at`, `calendar_events.timezone`, recorrencia e payload Microsoft Graph continuam preservando o timezone e a interpretacao do evento.
+
+O frontend administrativo converte timestamps operacionais para `VITE_ADMIN_DISPLAY_TIMEZONE`, com padrao `America/Sao_Paulo`.
+
+Em ambientes PostgreSQL, configure `DB_TIMEZONE=America/Sao_Paulo` quando `APP_TIMEZONE` tambem estiver em `America/Sao_Paulo`. Isso evita gravar timestamps operacionais como wall-clock local interpretado como UTC pelo banco. O comando `ops:normalize-operational-timezones` e um reparo one-shot para bases que ja foram gravadas dessa forma; ele exclui tabelas de eventos e, apos aplicado, registra marcador em `audit_logs` para bloquear repeticao acidental.
+
 ## Resposta objetiva
 
 O sync incremental do sistema atual e hibrido:
@@ -90,6 +100,7 @@ Caracteristicas:
 - reutiliza `checkpoint_token` quando existir
 - busca apenas mudancas delta desde o ultimo ponto conhecido
 - quando nao ha checkpoint, tambem usa a janela inicial configurada por `SYNC_INITIAL_LOOKBACK_DAYS` e `SYNC_INITIAL_LOOKAHEAD_DAYS`
+- se o Microsoft Graph retornar `410 Gone` com `SyncStateNotFound` ou token delta invalido, o erro e classificado como `GRAPH_DELTA_TOKEN_EXPIRED`; o checkpoint local e invalidado, a conta fica `requires_resync=true`/`checkpoint_status=expired` e o proximo incremental da conta e convertido em full sync seguro
 - e o modo padrao da rotina automatica
 
 Quando usar:
@@ -140,6 +151,8 @@ Campos de interesse:
 - `synced_at`
 
 Durante uma rodada paginada, o servico salva checkpoint parcial com o `nextLink` apos cada pagina processada. Se o Graph ou o limitador interno falhar depois disso, a proxima tentativa pode continuar do ponto salvo em vez de recomecar desde a primeira pagina.
+
+Checkpoint expirado nao deve ser reprocessado com o mesmo delta token. A recuperacao operacional correta e full sync controlado para gerar novo deltaLink, sem apagar `event_links` validos nem recriar eventos publicados.
 
 ## Janela inicial de delta
 
@@ -218,6 +231,8 @@ Quando `GRAPH_RATE_LIMITED` aparecer com a mensagem `Internal Graph rate limit r
 ```http
 POST /api/sync/accounts/{calendarAccountId}/recover
 ```
+
+Recover limpa estado operacional local, rate limit e jobs ativos stale. Ele nao chama Microsoft Graph, nao recria eventos, nao apaga vinculos validos e nao substitui full sync quando o delta token expirou.
 
 Depois solicite novamente `/incremental` ou `/full`.
 

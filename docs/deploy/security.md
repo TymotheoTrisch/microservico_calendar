@@ -24,14 +24,16 @@ O painel administrativo usa SSO Microsoft Entra ID para usuarios humanos e RBAC 
 Controles:
 
 - `POST /api/admin/auth/entra-login` valida token humano Entra via JWKS publico;
-- `admin_users` guarda identidade local, `password_hash` opcional para login local, `entra_object_id`, tenant, email, nome, status e bloqueio temporario;
+- `admin_users` guarda identidade tecnica local/bootstrap, `password_hash`, roles tecnicas, status e bloqueio temporario;
 - `admin_roles`, `admin_role_permissions` e `admin_user_roles` guardam RBAC administrativo;
 - `admin_sessions` guarda apenas hash SHA-256 do token de sessao, validade, revogacao, IP e user agent;
-- `admin.auth` aceita apenas sessao persistida valida, nao expirada e nao revogada;
+- `admin.auth` aceita apenas sessao persistida valida, nao expirada e nao revogada; sessoes `entra_calendar_account` reidratam `calendar_accounts` e o perfil atual do banco a cada request;
 - `admin.permission` aplica permissao explicita por rota;
 - `POST /api/admin/auth/refresh` renova sessao valida ou dentro da janela `ADMIN_SESSION_REFRESH_GRACE_MINUTES`;
 - `POST /api/admin/auth/change-password` conclui o lifecycle de `must_change_password`, com senha atual obrigatoria, politica minima forte, limpeza da flag, auditoria e revogacao das outras sessoes do usuario;
 - `/api/admin/security/users`, `/api/admin/security/roles` e `/api/admin/security/sessions` governam usuarios locais, roles e revogacao de sessoes;
+- `/api/admin/security/calendar-access-profiles` lista perfis atribuiveis a `calendar_accounts` para limitar dados Outlook por propria conta, equipe, setor ou acesso total;
+- `POST /api/admin/security/jwt/inspect` diagnostica JWT Entra/Graph ou token de sessao admin sem persistir nem retornar o token bruto;
 - o sistema bloqueia a remocao/desabilitacao do ultimo `platform_admin` ativo;
 - acoes operacionais usam permissoes dedicadas:
   - `admin.jobs.read` para detalhe de jobs;
@@ -43,6 +45,20 @@ Controles:
 - `POST /api/admin/auth/logout` revoga a sessao no banco;
 - login, logout e permission denied geram auditoria em `audit_logs`;
 - token Entra bruto, token de sessao, client secret e Authorization header nao devem ser logados.
+
+Governanca por conta/calendario:
+
+- `platform_admin` possui leitura e escrita total como role tecnica local/bootstrap; ele nao e perfil de calendario e nao deve aparecer em Contas Outlook.
+- Usuarios sem perfil explicito nao recebem acesso a contas Outlook por perfil de calendario.
+- `own_read_only` permite ler somente a propria `calendar_accounts.id` autenticada.
+- `own_read_write` permite acoes operacionais somente sobre a propria conta.
+- Perfis de equipe/setor usam `team_code` e `sector_code` resolvidos na Conta Outlook autenticada; sem snapshot resolvido, o escopo nao e ampliado.
+- `calendar_global_access` concede leitura/escrita global de calendario sem transformar a pessoa em `platform_admin`.
+- `admin.users.manage` nao autoriza alterar roles nem escopo de calendario. Roles tecnicas exigem `admin.roles.manage`; acesso ao painel e perfil em `calendar_accounts` exigem `admin.calendar_access.manage`.
+- A tela de Contas Outlook separa login da conta (`panel_access_enabled` e `panel_access_status`) do perfil de calendario (`calendar_access_profile_id`). Roles tecnicas ficam na tela de acesso local/bootstrap e em roles do painel.
+- Alterar `panel_access_enabled`, `panel_access_status` ou `calendar_access_profile_id` revoga sessoes ativas daquela Conta Outlook; bootstrap local `platform_admin` permanece capaz de reabilitar acesso.
+- O backend aplica o escopo em endpoints de eventos, telemetry, contas, sync actions e reconciliation. Filtros enviados pelo frontend nao ampliam acesso.
+- Falhas `GRAPH_DELTA_TOKEN_EXPIRED` sao operacionais da conta e nao autorizam reparo destrutivo de publicacao. A Admin API deve expor `requires_resync`, `checkpoint_status`, ultimo sync valido e ultima falha sem revelar delta token bruto.
 
 Comandos operacionais:
 
@@ -106,6 +122,17 @@ Authorization: Bearer <jwt-emitido-pelo-entra>
 ```
 
 `X-Source-System` pode ser enviado como contexto contratual auxiliar, mas nao e identidade e nao substitui o JWT.
+
+## Swagger Authorize e Tipos de Token
+
+O botao **Authorize** do Swagger injeta `Authorization: Bearer ...` nas chamadas executadas pela UI. O token correto depende da rota:
+
+- API server-to-server (`/api/events*`, `/api/calendar-view`, `/api/sync-status`, `/api/sync*`): use token Entra `client_credentials` do consumidor, com `aud` igual a `ENTRA_EXPECTED_AUDIENCE` e `appid`/`azp` mapeado em `api_consumers.entra_app_id`.
+- Admin API (`/api/admin/*`): use token opaco de sessao administrativa retornado por `POST /api/admin/auth/login` ou `POST /api/admin/auth/entra-login`. Esse token nao e JWT e o banco guarda somente `token_hash`.
+- Login humano SSO admin: o frontend obtem token interativo via MSAL e envia para `POST /api/admin/auth/entra-login`; o backend emite sessao admin local. Esse token humano nao deve ser usado diretamente nas rotas operacionais.
+- Microsoft Graph direto: token para `https://graph.microsoft.com`; serve para chamadas ao Graph fora deste microservico e nao autentica a API interna.
+
+Para diagnostico seguro, use `POST /api/admin/security/jwt/inspect` ou a tela **Seguranca > Tokens**. A inspecao decodifica claims de JWT sem validar assinatura e tenta mapear consumer/admin local; ela nao substitui os middlewares reais de autenticacao.
 
 ## Como Validar Manualmente
 

@@ -2,10 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Application\Admin\DTOs\AdminEntraJwtClaims;
+use App\Application\Admin\Actions\AdminAuthTokenService;
+use App\Infrastructure\Security\AdminEntraJwtValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -184,6 +188,184 @@ class AdminOperationsApiTest extends TestCase
             ->assertJsonPath('data.operation', 'sync_range');
     }
 
+    public function test_calendar_user_profile_controls_own_sync_actions(): void
+    {
+        Bus::fake();
+
+        $readOnlyAccountId = $this->seedAccount(ownerEmail: 'read.only@example.test');
+        $readOnlyToken = $this->tokenForScopedUser('read.only@example.test', 'own_read_only');
+
+        $this->withHeader('Authorization', 'Bearer '.$readOnlyToken)
+            ->postJson('/api/admin/calendar-accounts/'.$readOnlyAccountId.'/sync-incremental')
+            ->assertForbidden();
+
+        $writeAccountId = $this->seedAccount(ownerEmail: 'write.own@example.test');
+        $writeToken = $this->tokenForScopedUser('write.own@example.test', 'own_read_write');
+
+        $this->withHeader('Authorization', 'Bearer '.$writeToken)
+            ->postJson('/api/admin/calendar-accounts/'.$writeAccountId.'/sync-incremental')
+            ->assertAccepted()
+            ->assertJsonPath('data.operation', 'sync_incremental');
+    }
+
+    public function test_calendar_access_profiles_are_stored_on_calendar_accounts_and_resolve_governance(): void
+    {
+        Bus::fake();
+
+        $ownAccountId = $this->seedAccount(ownerEmail: 'team.reader@example.test', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $teamAccountId = $this->seedAccount(ownerEmail: 'team.peer@example.test', teamCode: 'team-scope', sectorCode: 'sector-other');
+        $sectorAccountId = $this->seedAccount(ownerEmail: 'sector.peer@example.test', teamCode: 'team-other', sectorCode: 'sector-scope');
+        $outsideAccountId = $this->seedAccount(ownerEmail: 'outside.scope@example.test', teamCode: 'team-other', sectorCode: 'sector-other');
+
+        $readToken = $this->tokenForScopedUser('team.reader@example.test', 'own_write_team_sector_read');
+        $this->withHeader('Authorization', 'Bearer '.$readToken)
+            ->patchJson('/api/admin/calendar-accounts/'.$ownAccountId.'/access-profile', [
+                'calendar_access_profile' => 'own_write_team_sector_read',
+            ])
+            ->assertNotFound();
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$readToken)
+            ->getJson('/api/admin/calendar-accounts')
+            ->assertOk();
+
+        $this->assertFalse(Schema::hasColumn('calendar_accounts', 'admin_access_profile_id'));
+        $firstAccount = $response->json('data.items.0');
+        $this->assertArrayNotHasKey('admin_access_profile_id', $firstAccount);
+        $this->assertArrayNotHasKey('legacy_admin_access_profile_id', $firstAccount);
+        $this->assertArrayHasKey('calendar_access_profile', $firstAccount);
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($ownAccountId, $ids);
+        $this->assertContains($teamAccountId, $ids);
+        $this->assertContains($sectorAccountId, $ids);
+        $this->assertNotContains($outsideAccountId, $ids);
+
+        $teamItem = collect($response->json('data.items'))->firstWhere('id', $teamAccountId);
+        $reader = collect($teamItem['admin_governance']['readers'])->firstWhere('owner_email', 'team.reader@example.test');
+        $this->assertNotNull($reader);
+        $this->assertContains('team', $reader['read_sources']);
+        $this->assertFalse((bool) collect($teamItem['admin_governance']['writers'])->firstWhere('admin_email', 'team.reader@example.test'));
+
+        $this->withHeader('Authorization', 'Bearer '.$readToken)
+            ->getJson('/api/admin/calendar-accounts?owner_email=team.reader@example.test')
+            ->assertOk()
+            ->assertJsonPath('data.items.0.admin_governance.current_admin.can_write', true)
+            ->assertJsonPath('data.items.0.current_operator_access.source', 'own');
+
+        $this->withHeader('Authorization', 'Bearer '.$readToken)
+            ->getJson('/api/admin/calendar-accounts?owner_email=outside.scope@example.test')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.items');
+
+        $this->withHeader('Authorization', 'Bearer '.$readToken)
+            ->postJson('/api/admin/calendar-accounts/'.$ownAccountId.'/sync-incremental')
+            ->assertAccepted();
+
+        $this->withHeader('Authorization', 'Bearer '.$readToken)
+            ->postJson('/api/admin/calendar-accounts/'.$teamAccountId.'/sync-incremental')
+            ->assertNotFound();
+
+        $writerOwnAccountId = $this->seedAccount(ownerEmail: 'team.writer@example.test', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $writeToken = $this->tokenForScopedUser('team.writer@example.test', 'own_write_team_sector_write');
+
+        $this->withHeader('Authorization', 'Bearer '.$writeToken)
+            ->postJson('/api/admin/calendar-accounts/'.$teamAccountId.'/sync-full')
+            ->assertAccepted();
+
+        $noScopeOwnAccountId = $this->seedAccount(ownerEmail: 'no.scope@example.test', teamCode: null, sectorCode: null);
+        $noScopePeerAccountId = $this->seedAccount(ownerEmail: 'no.scope.peer@example.test', teamCode: 'team-scope', sectorCode: 'sector-scope');
+        $noScopeToken = $this->tokenForScopedUser('no.scope@example.test', 'own_write_team_sector_write');
+        $noScopeIds = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$noScopeToken)
+                ->getJson('/api/admin/calendar-accounts')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($noScopeOwnAccountId, $noScopeIds);
+        $this->assertNotContains($noScopePeerAccountId, $noScopeIds);
+
+        $platformToken = $this->adminToken();
+        $platformIds = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$platformToken)
+                ->getJson('/api/admin/calendar-accounts')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($outsideAccountId, $platformIds);
+        $platformAccount = $this->withHeader('Authorization', 'Bearer '.$platformToken)
+            ->getJson('/api/admin/calendar-accounts?owner_email=outside.scope@example.test')
+            ->assertOk()
+            ->json('data.items.0');
+        $this->assertSame('platform_admin', $platformAccount['current_operator_access']['source']);
+
+        $this->withHeader('Authorization', 'Bearer '.$platformToken)
+            ->getJson('/api/admin/security/calendar-access-profiles')
+            ->assertOk()
+            ->assertJsonFragment([
+                'code' => 'calendar_global_access',
+                'name' => 'Todos os calendarios: leitura e operacao',
+            ])
+            ->assertJsonMissing(['code' => 'platform_admin_all']);
+    }
+
+    public function test_operational_logs_jobs_and_reprocess_are_available_to_admin_orchestrator(): void
+    {
+        Bus::fake();
+
+        $ownAccountId = $this->seedAccount(ownerEmail: 'ops.scoped@example.test');
+        $foreignAccountId = $this->seedAccount(ownerEmail: 'ops.foreign@example.test', teamCode: 'team-foreign', sectorCode: 'sector-foreign');
+        $ownJobId = $this->seedJob($ownAccountId, 'failed');
+        $foreignJobId = $this->seedJob($foreignAccountId, 'failed');
+        $ownErrorId = $this->seedIntegrationError($ownAccountId);
+        $foreignErrorId = $this->seedIntegrationError($foreignAccountId);
+        $ownAuditId = $this->seedAuditLog($ownAccountId);
+        $foreignAuditId = $this->seedAuditLog($foreignAccountId);
+        $token = $this->tokenForScopedUser('ops.scoped@example.test', 'own_read_write');
+
+        $jobIds = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->getJson('/api/admin/jobs')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+
+        $this->assertContains($ownJobId, $jobIds);
+        $this->assertNotContains($foreignJobId, $jobIds);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/admin/jobs/'.$foreignJobId)
+            ->assertNotFound();
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/admin/jobs/'.$foreignJobId.'/reprocess')
+            ->assertNotFound();
+
+        $errorIds = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->getJson('/api/admin/integration-errors')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+        $this->assertContains($ownErrorId, $errorIds);
+        $this->assertNotContains($foreignErrorId, $errorIds);
+
+        $auditIds = array_column(
+            $this->withHeader('Authorization', 'Bearer '.$token)
+                ->getJson('/api/admin/audit-logs')
+                ->assertOk()
+                ->json('data.items'),
+            'id',
+        );
+        $this->assertContains($ownAuditId, $auditIds);
+        $this->assertNotContains($foreignAuditId, $auditIds);
+    }
+
     public function test_recover_account_requires_permission(): void
     {
         config()->set('admin.auth.bootstrap_roles', ['operations_viewer']);
@@ -269,21 +451,21 @@ class AdminOperationsApiTest extends TestCase
         ])->json('data.token');
     }
 
-    private function seedAccount(): string
+    private function seedAccount(string $ownerEmail = 'ops-account@example.test', ?string $teamCode = 'team-a', ?string $sectorCode = 'sector-support'): string
     {
         $accountId = (string) Str::uuid();
 
         DB::table('calendar_accounts')->insert([
             'id' => $accountId,
             'source_system' => 'calendar_global',
-            'owner_email' => 'ops-account@example.test',
+            'owner_email' => $ownerEmail,
             'provider' => 'microsoft_graph',
-            'provider_account_id' => 'ops-account@example.test',
+            'provider_account_id' => $ownerEmail,
             'sync_enabled' => true,
-            'team_code' => 'team-a',
-            'team_name' => 'Equipe A',
-            'sector_code' => 'sector-support',
-            'sector_name' => 'Setor Suporte',
+            'team_code' => $teamCode,
+            'team_name' => $teamCode !== null ? 'Equipe A' : null,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode !== null ? 'Setor Suporte' : null,
             'organization_resolution_status' => 'resolved',
             'organization_resolution_source' => 'entra_group',
             'created_at' => now(),
@@ -293,17 +475,17 @@ class AdminOperationsApiTest extends TestCase
         return $accountId;
     }
 
-    private function seedEvent(string $accountId): string
+    private function seedEvent(string $accountId, string $ownerEmail = 'ops-account@example.test', ?string $teamCode = 'team-a', ?string $sectorCode = 'sector-support'): string
     {
         $eventId = (string) Str::uuid();
 
         DB::table('calendar_events')->insert([
             'id' => $eventId,
             'calendar_account_id' => $accountId,
-            'owner_email' => 'ops-account@example.test',
-            'team_code' => 'team-a',
+            'owner_email' => $ownerEmail,
+            'team_code' => $teamCode,
             'team_name' => 'Equipe A',
-            'sector_code' => 'sector-support',
+            'sector_code' => $sectorCode,
             'sector_name' => 'Setor Suporte',
             'organization_resolution_status' => 'resolved',
             'event_type' => 'meeting',
@@ -348,10 +530,89 @@ class AdminOperationsApiTest extends TestCase
         return $jobId;
     }
 
+    private function seedIntegrationError(string $accountId): string
+    {
+        $id = (string) Str::uuid();
+
+        DB::table('integration_errors')->insert([
+            'id' => $id,
+            'provider' => 'microsoft_graph',
+            'operation_type' => 'sync_incremental_account',
+            'entity_type' => 'calendar_account',
+            'entity_id' => $accountId,
+            'source_system' => 'calendar_global',
+            'error_code' => 'GRAPH_ERROR',
+            'error_message' => 'Graph failed',
+            'payload' => json_encode(['calendar_account_id' => $accountId]),
+            'retryable' => true,
+            'occurred_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $id;
+    }
+
+    private function seedAuditLog(string $accountId): string
+    {
+        $id = (string) Str::uuid();
+
+        DB::table('audit_logs')->insert([
+            'id' => $id,
+            'request_id' => (string) Str::uuid(),
+            'correlation_id' => (string) Str::uuid(),
+            'source_system' => 'calendar_global',
+            'operation_type' => 'sync_incremental_account',
+            'entity_type' => 'calendar_account',
+            'entity_id' => $accountId,
+            'provider' => 'microsoft_graph',
+            'status' => 'failed',
+            'metadata' => json_encode(['calendar_account_id' => $accountId]),
+            'created_at' => now(),
+        ]);
+
+        return $id;
+    }
+
     private function seedAccountAndJob(string $status): string
     {
         $accountId = $this->seedAccount();
 
         return $this->seedJob($accountId, $status);
+    }
+
+    private function tokenForScopedUser(string $email, string $profile): string
+    {
+        $accountId = DB::table('calendar_accounts')->where('owner_email', $email)->value('id');
+        $profileId = DB::table('admin_calendar_access_profiles')->where('code', $profile)->value('id');
+
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'panel_access_enabled' => true,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => $profileId,
+            'updated_at' => now(),
+        ]);
+
+        $this->app->instance(AdminEntraJwtValidator::class, new class extends AdminEntraJwtValidator {
+            public function __construct()
+            {
+            }
+
+            public function validate(string $jwt): AdminEntraJwtClaims
+            {
+                return new AdminEntraJwtClaims(
+                    'oid-'.str_replace(['@', '.'], '-', $jwt),
+                    'tenant-id',
+                    $jwt,
+                    $jwt,
+                    ['aud' => 'api://admin-api'],
+                );
+            }
+        });
+        $this->app->forgetInstance(AdminAuthTokenService::class);
+
+        return (string) $this->postJson('/api/admin/auth/entra-login', [
+            'access_token' => $email,
+        ])->json('data.token');
     }
 }
