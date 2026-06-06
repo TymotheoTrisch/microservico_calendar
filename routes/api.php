@@ -1,45 +1,48 @@
 <?php
 
-use App\Http\Controllers\CalendarView\GetCalendarViewController;
+use App\Http\Controllers\Admin\AcknowledgeAdminReconciliationAlertController;
 use App\Http\Controllers\Admin\AdminAuthController;
 use App\Http\Controllers\Admin\AdminCalendarAccountSyncController;
 use App\Http\Controllers\Admin\AdminDashboardController;
+use App\Http\Controllers\Admin\AdminHealthController;
 use App\Http\Controllers\Admin\AdminSecurityRolesController;
 use App\Http\Controllers\Admin\AdminSecurityUsersController;
-use App\Http\Controllers\Admin\AcknowledgeAdminReconciliationAlertController;
 use App\Http\Controllers\Admin\AnalyzeAdminReconciliationEventController;
-use App\Http\Controllers\Admin\ListAdminSecurityRolesController;
-use App\Http\Controllers\Admin\ListAdminSecuritySessionsController;
-use App\Http\Controllers\Admin\ListAdminSecurityUsersController;
+use App\Http\Controllers\Admin\GetAdminEntraConfigurationController;
 use App\Http\Controllers\Admin\GetAdminEventController;
 use App\Http\Controllers\Admin\GetAdminEventTelemetryController;
-use App\Http\Controllers\Admin\GetAdminEntraConfigurationController;
 use App\Http\Controllers\Admin\GetAdminJobController;
 use App\Http\Controllers\Admin\GetAdminOrganizationController;
 use App\Http\Controllers\Admin\GetAdminReconciliationFindingController;
 use App\Http\Controllers\Admin\GetAdminReconciliationSummaryController;
 use App\Http\Controllers\Admin\GetAdminSyncStatusController;
-use App\Http\Controllers\Admin\AdminHealthController;
 use App\Http\Controllers\Admin\IgnoreAdminReconciliationFindingController;
 use App\Http\Controllers\Admin\InspectAdminJwtController;
 use App\Http\Controllers\Admin\ListAdminAuditLogsController;
+use App\Http\Controllers\Admin\ListAdminCalendarAccessProfilesController;
 use App\Http\Controllers\Admin\ListAdminCalendarAccountsController;
 use App\Http\Controllers\Admin\ListAdminConsumersController;
-use App\Http\Controllers\Admin\ListAdminCalendarAccessProfilesController;
 use App\Http\Controllers\Admin\ListAdminEventsController;
 use App\Http\Controllers\Admin\ListAdminIntegrationErrorsController;
 use App\Http\Controllers\Admin\ListAdminJobsController;
 use App\Http\Controllers\Admin\ListAdminReconciliationAlertsController;
 use App\Http\Controllers\Admin\ListAdminReconciliationFindingsController;
-use App\Http\Controllers\Admin\ReprocessAdminJobController;
-use App\Http\Controllers\Admin\ReprocessAdminEventController;
+use App\Http\Controllers\Admin\ListAdminSecurityRolesController;
+use App\Http\Controllers\Admin\ListAdminSecuritySessionsController;
+use App\Http\Controllers\Admin\ListAdminSecurityUsersController;
 use App\Http\Controllers\Admin\RehydrateAdminEventController;
 use App\Http\Controllers\Admin\RepairAdminEventPublicationController;
+use App\Http\Controllers\Admin\ReprocessAdminEventController;
+use App\Http\Controllers\Admin\ReprocessAdminJobController;
 use App\Http\Controllers\Admin\RevokeAdminSecuritySessionController;
 use App\Http\Controllers\Admin\RunAdminReconciliationFindingActionController;
 use App\Http\Controllers\Admin\UpdateAdminCalendarAccountAccessController;
-use App\Http\Controllers\Events\CreateCalendarEventController;
+use App\Http\Controllers\Auth\AppSessionController;
+use App\Http\Controllers\Auth\AuthTokenController;
+use App\Http\Controllers\Auth\ServiceLoginController;
+use App\Http\Controllers\CalendarView\GetCalendarViewController;
 use App\Http\Controllers\Events\CancelCalendarEventController;
+use App\Http\Controllers\Events\CreateCalendarEventController;
 use App\Http\Controllers\Events\DeleteCalendarEventController;
 use App\Http\Controllers\Events\ForwardCalendarEventController;
 use App\Http\Controllers\Events\GetCalendarEventController;
@@ -61,6 +64,16 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('health')->group(function (): void {
     Route::get('/live', LiveHealthCheckController::class);
     Route::get('/ready', ReadyHealthCheckController::class);
+});
+
+Route::prefix('auth')->group(function (): void {
+    Route::post('/token', AuthTokenController::class)->middleware('app.auth.rate_limit:login');
+    Route::post('/service-login', ServiceLoginController::class)->middleware('app.auth.rate_limit:login');
+    Route::post('/refresh', [AppSessionController::class, 'refresh'])->middleware('app.auth.rate_limit:refresh');
+    Route::middleware('app.auth')->group(function (): void {
+        Route::get('/me', [AppSessionController::class, 'me']);
+        Route::post('/logout', [AppSessionController::class, 'logout']);
+    });
 });
 
 Route::prefix('admin')->group(function (): void {
@@ -120,27 +133,26 @@ Route::prefix('admin')->group(function (): void {
     });
 });
 
-Route::middleware(['internal.auth', 'internal.origin', 'internal.rate_limit', 'internal.audit'])->group(function (): void {
+Route::middleware(['operational.auth', 'internal.origin', 'internal.rate_limit', 'internal.audit'])->group(function (): void {
     Route::middleware(['internal.consumer:home_office,calendar_global'])->group(function (): void {
+        Route::get('/events', ListCalendarEventsController::class)->middleware(['internal.scope:events.read', 'internal.operation:events.read']);
         Route::post('/events', CreateCalendarEventController::class)->middleware(['internal.scope:events.write', 'internal.operation:events.create']);
+        Route::get('/events/{eventId}', GetCalendarEventController::class)->middleware(['internal.scope:events.read', 'internal.operation:events.read']);
         Route::patch('/events/{eventId}', UpdateCalendarEventController::class)->middleware(['internal.scope:events.write', 'internal.operation:events.update']);
         Route::delete('/events/{eventId}', DeleteCalendarEventController::class)->middleware(['internal.scope:events.write', 'internal.operation:events.delete']);
-        Route::get('/events', ListCalendarEventsController::class)->middleware(['internal.scope:events.read', 'internal.operation:events.read']);
-        Route::get('/events/{eventId}', GetCalendarEventController::class)->middleware(['internal.scope:events.read', 'internal.operation:events.read']);
-        Route::get('/calendar-view', GetCalendarViewController::class)->middleware(['internal.scope:events.read', 'internal.operation:events.read']);
-    });
-
-    Route::middleware(['internal.consumer:calendar_global'])->group(function (): void {
-        Route::get('/events/{eventId}/telemetry', GetCalendarEventTelemetryController::class)->middleware(['internal.scope:sync.read', 'internal.operation:telemetry.read']);
         Route::post('/events/{eventId}/respond', RespondToCalendarEventController::class)->middleware(['internal.scope:events.respond', 'internal.operation:events.respond']);
         Route::post('/events/{eventId}/cancel', CancelCalendarEventController::class)->middleware(['internal.scope:events.cancel', 'internal.operation:events.cancel']);
         Route::post('/events/{eventId}/forward', ForwardCalendarEventController::class)->middleware(['internal.scope:events.forward', 'internal.operation:events.forward']);
+        Route::get('/events/{eventId}/telemetry', GetCalendarEventTelemetryController::class)->middleware(['internal.scope:sync.read', 'internal.operation:telemetry.read']);
+        Route::get('/calendar-view', GetCalendarViewController::class)->middleware(['internal.scope:events.read', 'internal.operation:events.read']);
     });
 
     Route::get('/sync-status', GetSyncStatusController::class)
         ->middleware(['internal.consumer:home_office,calendar_global', 'internal.scope:sync.read', 'internal.operation:sync.read']);
+});
 
-    Route::middleware(['sync.admin', 'internal.consumer:calendar_global', 'internal.scope:sync.admin'])->group(function (): void {
+Route::middleware(['operational.auth', 'internal.origin', 'internal.rate_limit', 'internal.audit'])->group(function (): void {
+    Route::middleware(['internal.consumer:home_office,calendar_global', 'internal.scope:sync.admin'])->group(function (): void {
         Route::delete('/sync/accounts/{calendarAccountId}', ArchiveCalendarAccountController::class)->middleware('internal.operation:sync.account.archive');
         Route::post('/sync/accounts/{calendarAccountId}/full', RequestFullSyncForCalendarAccountController::class)->middleware('internal.operation:sync.full');
         Route::post('/sync/accounts/{calendarAccountId}/incremental', RequestIncrementalSyncForCalendarAccountController::class)->middleware('internal.operation:sync.incremental');

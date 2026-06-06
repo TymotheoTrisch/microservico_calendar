@@ -4,6 +4,7 @@ namespace App\Application\Services;
 
 use App\Application\Contracts\CalendarAccountRepositoryInterface;
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
+use App\Application\DTOs\AuthenticatedConsumer;
 use App\Application\DTOs\SyncAccountRecoveryResult;
 use App\Application\DTOs\SyncOperationAccepted;
 use App\Domain\Shared\Entities\SyncJob;
@@ -34,7 +35,9 @@ class SyncAdministrationService
     public function requestFullSync(string $calendarAccountReference, string $sourceSystem): SyncOperationAccepted
     {
         $startedAt = hrtime(true);
-        $calendarAccountId = $this->requireAccount($calendarAccountReference, $sourceSystem)->id;
+        $account = $this->requireAccount($calendarAccountReference, $sourceSystem);
+        $this->authorizeAccount($account, 'sync.full');
+        $calendarAccountId = $account->id;
 
         $active = $this->syncJobWriteRepository->findActiveByTypeAndCalendarAccount(
             SyncJobType::SYNC_FULL_ACCOUNT->value,
@@ -86,7 +89,9 @@ class SyncAdministrationService
     public function requestIncrementalSync(string $calendarAccountReference, string $sourceSystem): SyncOperationAccepted
     {
         $startedAt = hrtime(true);
-        $calendarAccountId = $this->requireAccount($calendarAccountReference, $sourceSystem)->id;
+        $account = $this->requireAccount($calendarAccountReference, $sourceSystem);
+        $this->authorizeAccount($account, 'sync.incremental');
+        $calendarAccountId = $account->id;
         $accountState = CalendarAccountModel::query()->find($calendarAccountId);
 
         if ($accountState instanceof CalendarAccountModel
@@ -149,7 +154,9 @@ class SyncAdministrationService
         string $endsAt,
     ): SyncOperationAccepted {
         $startedAt = hrtime(true);
-        $calendarAccountId = $this->requireAccount($calendarAccountReference, $sourceSystem)->id;
+        $account = $this->requireAccount($calendarAccountReference, $sourceSystem);
+        $this->authorizeAccount($account, 'sync.range');
+        $calendarAccountId = $account->id;
 
         $active = $this->syncJobWriteRepository->findActiveByTypeAndCalendarAccount(
             SyncJobType::SYNC_RANGE_ACCOUNT->value,
@@ -246,7 +253,8 @@ class SyncAdministrationService
             throw new CalendarAccountNotFoundException('unknown');
         }
 
-        $this->requireAccount($calendarAccountId, $sourceSystem);
+        $account = $this->requireAccount($calendarAccountId, $sourceSystem);
+        $this->authorizeAccount($account, 'sync.job.reprocess');
 
         $newSyncJob = $this->syncJobWriteRepository->createPending(
             jobType: $targetSyncJob->jobType,
@@ -306,6 +314,7 @@ class SyncAdministrationService
     ): SyncAccountRecoveryResult {
         $startedAt = hrtime(true);
         $account = $this->requireAccount($calendarAccountReference, $sourceSystem);
+        $this->authorizeAccount($account, 'sync.recover');
         $effectiveMinAgeSeconds = max(0, $minAgeSeconds ?? (int) config('services.sync.stale_job_seconds', 300));
         $rateLimitBucketsCleared = 0;
         $rateLimitIdentifiersCleared = [];
@@ -458,6 +467,19 @@ class SyncAdministrationService
         }
 
         throw new CalendarAccountNotFoundException($calendarAccountReference);
+    }
+
+    private function authorizeAccount(
+        \App\Domain\CalendarAccount\Entities\CalendarAccount $account,
+        string $operation,
+    ): void {
+        $consumer = request()?->attributes->get('authenticated_consumer');
+
+        if (! $consumer instanceof AuthenticatedConsumer) {
+            return;
+        }
+
+        app(ConsumerAuthorizationService::class)->assertCanAccessAccount($consumer, $account, $operation);
     }
 
     private function isReprocessableJobType(string $jobType): bool

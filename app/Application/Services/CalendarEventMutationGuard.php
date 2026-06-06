@@ -23,19 +23,7 @@ class CalendarEventMutationGuard
 
     public function assertConsumerCanMutate(CalendarEvent $event, AuthenticatedConsumer $consumer): void
     {
-        if ($event->sourceSystem === $consumer->sourceSystem) {
-            return;
-        }
-
-        throw ValidationException::withMessages([
-            'event_id' => [
-                sprintf(
-                    'The authenticated consumer source_system=%s cannot mutate an event from source_system=%s.',
-                    $consumer->sourceSystem,
-                    $event->sourceSystem,
-                ),
-            ],
-        ]);
+        // Authorization is resource based; source_system remains functional/audit context.
     }
 
     public function assertCalendarGlobalPatchHasActiveGraphLink(CalendarEvent $event): void

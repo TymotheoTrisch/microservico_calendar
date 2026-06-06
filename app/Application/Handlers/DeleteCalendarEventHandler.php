@@ -68,7 +68,10 @@ class DeleteCalendarEventHandler
             entityId: $event->id,
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
-            metadata: ['event_type' => $event->eventType->value],
+            metadata: [
+                'event_type' => $event->eventType->value,
+                ...$this->operationalAuditMetadata('events.delete', $event->calendarAccountId, $event->ownerEmail),
+            ],
         );
 
         return null;
@@ -101,6 +104,7 @@ class DeleteCalendarEventHandler
                     'event_type' => $event->eventType->value,
                     'sync_job_id' => $syncJob?->id,
                     'link_status' => $link->linkStatus,
+                    ...$this->operationalAuditMetadata('events.delete', $event->calendarAccountId, $event->ownerEmail),
                 ],
             );
 
@@ -167,7 +171,11 @@ class DeleteCalendarEventHandler
             entityId: $event->id,
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
-            metadata: ['event_type' => $event->eventType->value, ...$metadata],
+            metadata: [
+                'event_type' => $event->eventType->value,
+                ...$metadata,
+                ...$this->operationalAuditMetadata('events.delete', $event->calendarAccountId, $event->ownerEmail),
+            ],
         );
     }
 
@@ -238,5 +246,28 @@ class DeleteCalendarEventHandler
         $ownerEmail = $event->ownerEmail !== null ? mb_strtolower(trim($event->ownerEmail)) : '';
 
         return $organizerEmail !== '' && $organizerEmail === $ownerEmail;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function operationalAuditMetadata(string $operation, ?string $targetCalendarAccountId, ?string $targetOwnerEmail): array
+    {
+        $request = request();
+        $actor = $request?->attributes->get('operational_actor');
+
+        return [
+            'auth_mode' => $request?->attributes->get('auth_mode'),
+            'subject_type' => $request?->attributes->get('subject_type'),
+            'api_consumer_id' => $actor instanceof \App\Application\Auth\DTOs\OperationalActor ? $actor->apiConsumerId : null,
+            'consumer_id' => $request?->attributes->get('consumer_id'),
+            'source_system' => $request?->attributes->get('source_system'),
+            'actor_calendar_account_id' => $request?->attributes->get('actor_calendar_account_id'),
+            'actor_owner_email' => $request?->attributes->get('actor_owner_email'),
+            'target_calendar_account_id' => $targetCalendarAccountId,
+            'target_owner_email' => $targetOwnerEmail,
+            'operation' => $operation,
+            'request_id' => $request?->attributes->get('request_id'),
+        ];
     }
 }

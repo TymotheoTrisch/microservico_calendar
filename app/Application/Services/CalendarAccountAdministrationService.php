@@ -4,6 +4,7 @@ namespace App\Application\Services;
 
 use App\Application\Contracts\CalendarAccountRepositoryInterface;
 use App\Application\DTOs\ArchivedCalendarAccountOutput;
+use App\Application\DTOs\AuthenticatedConsumer;
 use App\Support\Exceptions\CalendarAccountNotFoundException;
 use Illuminate\Support\Str;
 
@@ -34,6 +35,8 @@ class CalendarAccountAdministrationService
         if ($account === null) {
             throw new CalendarAccountNotFoundException($calendarAccountReference);
         }
+
+        $this->authorizeAccount($account, 'sync.account.archive');
 
         $archivedAccount = $this->calendarAccountRepository->archive($account->id);
 
@@ -81,5 +84,18 @@ class CalendarAccountAdministrationService
         }
 
         return $this->calendarAccountRepository->findByOwnerEmailIncludingArchived($normalizedOwnerEmail);
+    }
+
+    private function authorizeAccount(
+        \App\Domain\CalendarAccount\Entities\CalendarAccount $account,
+        string $operation,
+    ): void {
+        $consumer = request()?->attributes->get('authenticated_consumer');
+
+        if (! $consumer instanceof AuthenticatedConsumer) {
+            return;
+        }
+
+        app(ConsumerAuthorizationService::class)->assertCanAccessAccount($consumer, $account, $operation);
     }
 }

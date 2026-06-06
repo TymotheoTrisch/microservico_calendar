@@ -41,4 +41,9 @@ class ApiConsumerModel extends Model
     {
         return $this->hasMany(ApiConsumerGrantModel::class, 'consumer_id');
     }
+
+    public function credentials(): HasMany
+    {
+        return $this->hasMany(ApiConsumerCredentialModel::class, 'api_consumer_id');
+    }
 }

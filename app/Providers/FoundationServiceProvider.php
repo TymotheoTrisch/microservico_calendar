@@ -7,7 +7,6 @@ use App\Application\Contracts\CalendarAccountRepositoryInterface;
 use App\Application\Contracts\CalendarEventReadModelRepositoryInterface;
 use App\Application\Contracts\EntraGroupMemberProviderInterface;
 use App\Application\Contracts\EntraUserGroupProviderInterface;
-use App\Application\Contracts\InternalConsumerResolverInterface;
 use App\Application\Contracts\OrganizationDataProviderInterface;
 use App\Application\Contracts\EventLinkRepositoryInterface;
 use App\Application\Contracts\GraphCategoryProvisionerInterface;
@@ -39,11 +38,8 @@ use App\Integrations\MicrosoftGraph\Clients\GraphRetryExecutor;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphGroupMemberClient;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphUserGroupClient;
-use App\Infrastructure\Security\EntraJwtConsumerResolver;
-use App\Infrastructure\Security\MicrosoftEntraJwtValidator;
 use App\Infrastructure\Security\AdminEntraJwtValidator;
-use App\Application\Services\ConsumerConfigNormalizer;
-use App\Application\Services\ConsumerRegistry;
+use App\Infrastructure\Security\AppEntraUserTokenValidator;
 use App\Support\Context\RequestContextFactory;
 use App\Support\Context\RequestContextStore;
 use Illuminate\Support\ServiceProvider;
@@ -55,14 +51,6 @@ class FoundationServiceProvider extends ServiceProvider
         $this->app->singleton(RequestContextFactory::class);
         $this->app->singleton(RequestContextStore::class);
 
-        $this->app->singleton(MicrosoftEntraJwtValidator::class, function (): MicrosoftEntraJwtValidator {
-            return new MicrosoftEntraJwtValidator(
-                tenantId: (string) config('internal_auth.entra.tenant_id', ''),
-                expectedAudience: (string) config('internal_auth.entra.expected_audience', ''),
-                jwksCacheSeconds: max(60, (int) config('internal_auth.entra.jwks_cache_seconds', 3600)),
-            );
-        });
-
         $this->app->singleton(AdminEntraJwtValidator::class, function (): AdminEntraJwtValidator {
             return new AdminEntraJwtValidator(
                 tenantId: (string) config('admin.entra.tenant_id', ''),
@@ -71,15 +59,12 @@ class FoundationServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->bind(InternalConsumerResolverInterface::class, function (): EntraJwtConsumerResolver {
-            /** @var array<string, array<string, mixed>> $consumers */
-            $consumers = config('internal_auth.consumers', []);
-
-            return new EntraJwtConsumerResolver(
-                $consumers,
-                $this->app->make(MicrosoftEntraJwtValidator::class),
-                $this->app->make(ConsumerRegistry::class),
-                $this->app->make(ConsumerConfigNormalizer::class),
+        $this->app->singleton(AppEntraUserTokenValidator::class, function (): AppEntraUserTokenValidator {
+            return new AppEntraUserTokenValidator(
+                enabled: (bool) config('app_auth.entra_user_login.enabled', false),
+                tenantId: (string) config('app_auth.entra_user_login.tenant_id', ''),
+                allowedAudiences: (array) config('app_auth.entra_user_login.allowed_audiences', []),
+                jwksCacheSeconds: max(60, (int) config('app_auth.entra_user_login.jwks_cache_seconds', 3600)),
             );
         });
 

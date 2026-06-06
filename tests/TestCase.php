@@ -2,18 +2,16 @@
 
 namespace Tests;
 
-use App\Application\DTOs\EntraJwtClaims;
-use App\Infrastructure\Security\EntraJwtValidationException;
-use App\Infrastructure\Security\MicrosoftEntraJwtValidator;
+use App\Application\Auth\DTOs\OperationalActor;
+use App\Application\Auth\Services\AuthSessionTokenService;
+use App\Infrastructure\Persistence\Models\ApiConsumerModel;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 abstract class TestCase extends BaseTestCase
 {
-    protected const CALENDAR_GLOBAL_TOKEN = 'calendar-global-test-jwt';
-    protected const LIMITED_TOKEN = 'limited-calendar-global-test-jwt';
-    protected const HOME_OFFICE_TOKEN = 'home-office-test-jwt';
-
     public function createApplication()
     {
         $app = parent::createApplication();
@@ -36,8 +34,8 @@ abstract class TestCase extends BaseTestCase
         ]);
         config()->set('internal_auth.reject_placeholder_credentials', false);
         config()->set('internal_auth.rate_limit_per_minute', 10000);
-        config()->set('internal_auth.entra.tenant_id', 'test-tenant-id');
-        config()->set('internal_auth.entra.expected_audience', 'api://calendar-global-api');
+        config()->set('app_auth.login_rate_limit_per_minute', 10000);
+        config()->set('app_auth.refresh_rate_limit_per_minute', 10000);
         config()->set('internal_auth.consumers', [
             'calendar_global' => [
                 'consumer_id' => 'calendar_global',
@@ -84,11 +82,6 @@ abstract class TestCase extends BaseTestCase
                 'allowed_event_sources' => ['home_office'],
             ],
         ]);
-        $this->bindFakeEntraJwtValidator([
-            self::CALENDAR_GLOBAL_TOKEN => 'calendar-global-app-id',
-            self::LIMITED_TOKEN => 'calendar-global-limited-app-id',
-            self::HOME_OFFICE_TOKEN => 'home-office-app-id',
-        ]);
     }
 
     private function assertSafeTestingDatabase($app): void
@@ -111,11 +104,7 @@ abstract class TestCase extends BaseTestCase
      */
     protected function calendarGlobalHeaders(): array
     {
-        return [
-            'Authorization' => 'Bearer '.self::CALENDAR_GLOBAL_TOKEN,
-            'X-Source-System' => 'calendar_global',
-            'Accept' => 'application/json',
-        ];
+        return $this->operationalHeadersForConsumer('calendar_global');
     }
 
     /**
@@ -123,11 +112,7 @@ abstract class TestCase extends BaseTestCase
      */
     protected function limitedCalendarGlobalHeaders(): array
     {
-        return [
-            'Authorization' => 'Bearer '.self::LIMITED_TOKEN,
-            'X-Source-System' => 'calendar_global',
-            'Accept' => 'application/json',
-        ];
+        return $this->operationalHeadersForConsumer('calendar_global_limited');
     }
 
     /**
@@ -135,50 +120,110 @@ abstract class TestCase extends BaseTestCase
      */
     protected function homeOfficeHeaders(): array
     {
+        return $this->operationalHeadersForConsumer('home_office');
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function operationalHeadersForConsumer(string $consumerKey): array
+    {
+        $definition = (array) config('internal_auth.consumers.'.$consumerKey, []);
+
         return [
-            'Authorization' => 'Bearer '.self::HOME_OFFICE_TOKEN,
-            'X-Source-System' => 'home_office',
+            'Authorization' => 'Bearer '.$this->operationalTestToken($consumerKey),
+            'X-Source-System' => (string) ($definition['source_system'] ?? $consumerKey),
             'Accept' => 'application/json',
         ];
     }
 
-    /**
-     * @param  array<string, string>  $tokenToAppId
-     */
-    protected function bindFakeEntraJwtValidator(array $tokenToAppId): void
+    private function operationalTestToken(string $consumerKey): string
     {
-        $this->app->instance(MicrosoftEntraJwtValidator::class, new class($tokenToAppId) extends MicrosoftEntraJwtValidator {
-            /**
-             * @param  array<string, string>  $tokenToAppId
-             */
-            public function __construct(private readonly array $tokenToAppId)
-            {
+        $definition = (array) config('internal_auth.consumers.'.$consumerKey, []);
+        $consumerId = (string) ($definition['consumer_id'] ?? $consumerKey);
+        $consumer = ApiConsumerModel::query()->where('consumer_id', $consumerId)->first();
+        $testConsumerId = '__test_'.$consumerKey;
+
+        if ($consumer === null) {
+            $consumer = ApiConsumerModel::query()->where('consumer_id', $testConsumerId)->first();
+        }
+
+        $created = $consumer === null;
+
+        if ($created) {
+            $consumer = ApiConsumerModel::query()->create([
+                'id' => (string) Str::uuid(),
+                'consumer_id' => $testConsumerId,
+                'display_name' => $consumerId,
+                'entra_app_id' => '__test_'.$consumerKey,
+                'source_system' => (string) ($definition['source_system'] ?? $consumerKey),
+                'enabled' => true,
+                'allow_all_accounts' => (bool) ($definition['allow_all_accounts'] ?? true),
+            ]);
+        }
+
+        if ($created) {
+            $configuredScopes = array_values((array) ($definition['scopes'] ?? []));
+            $configuredOperations = array_key_exists('allowed_operations', $definition)
+                ? array_values((array) $definition['allowed_operations'])
+                : ($consumerKey === 'calendar_global_limited'
+                    ? ['events.read']
+                    : ['events.read', 'events.create', 'events.update', 'events.delete', 'events.respond', 'events.cancel', 'events.forward', 'sync.read', 'sync.incremental', 'sync.full', 'sync.range', 'sync.recover', 'sync.job.reprocess', 'sync.account.archive', 'telemetry.read']);
+
+            foreach ($configuredScopes as $scope) {
+                DB::table('api_consumer_scopes')->insert([
+                    'id' => (string) Str::uuid(),
+                    'consumer_id' => $consumer->id,
+                    'scope' => $scope,
+                    'created_at' => now(),
+                ]);
             }
-
-            public function validate(string $jwt): EntraJwtClaims
-            {
-                $appId = $this->tokenToAppId[$jwt] ?? null;
-
-                if ($appId === null) {
-                    throw new EntraJwtValidationException(
-                        failureType: 'jwt_invalid_signature',
-                        errorCode: 'ENTRA_JWT_INVALID_SIGNATURE',
-                        message: 'The bearer token signature is invalid.',
-                    );
+            foreach ($configuredOperations as $operation) {
+                DB::table('api_consumer_operations')->insert([
+                    'id' => (string) Str::uuid(),
+                    'consumer_id' => $consumer->id,
+                    'operation' => $operation,
+                    'created_at' => now(),
+                ]);
+            }
+            foreach ([
+                'owner_email' => (array) ($definition['allowed_owner_emails'] ?? []),
+                'team_code' => (array) ($definition['allowed_team_codes'] ?? []),
+                'sector_code' => (array) ($definition['allowed_sector_codes'] ?? []),
+                'event_source' => (array) ($definition['allowed_event_sources'] ?? []),
+            ] as $grantType => $values) {
+                foreach ($values as $value) {
+                    DB::table('api_consumer_grants')->insert([
+                        'id' => (string) Str::uuid(),
+                        'consumer_id' => $consumer->id,
+                        'grant_type' => $grantType,
+                        'grant_value' => mb_strtolower((string) $value),
+                        'created_at' => now(),
+                    ]);
                 }
-
-                return new EntraJwtClaims(
-                    tenantId: 'test-tenant-id',
-                    appId: $appId,
-                    authorizedParty: null,
-                    roles: [],
-                    scopes: [],
-                    rawClaims: [
-                        'tid' => 'test-tenant-id',
-                        'appid' => $appId,
-                    ],
-                );
             }
-        });
+        }
+
+        $scopes = DB::table('api_consumer_scopes')->where('consumer_id', $consumer->id)->pluck('scope')->all();
+        $operations = DB::table('api_consumer_operations')->where('consumer_id', $consumer->id)->pluck('operation')->all();
+
+        $session = app(AuthSessionTokenService::class)->issue(new OperationalActor(
+            subjectType: 'test_consumer',
+            subjectId: null,
+            apiConsumerId: (string) $consumer->id,
+            consumerId: $consumerId,
+            calendarAccountId: null,
+            ownerEmail: null,
+            sourceSystem: (string) $consumer->source_system,
+            authMode: 'local_test_session',
+            permissions: $operations,
+            scopes: $scopes,
+            operations: $operations,
+            actorMetadata: [
+                'capabilities' => (array) ($definition['capabilities'] ?? []),
+            ],
+        ));
+
+        return $session->plainToken;
     }
 }
