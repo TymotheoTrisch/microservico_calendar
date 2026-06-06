@@ -2,6 +2,7 @@
 
 Esta pasta contem apenas documentacao atual de arquitetura, operacao e integracao.
 Planos concluídos, checklists de implementacao e auditorias historicas foram removidos.
+Regras para agentes e contribuidores ficam em [`AGENTS.md`](../AGENTS.md).
 
 ## Comece aqui
 

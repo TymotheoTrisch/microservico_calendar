@@ -16,6 +16,9 @@ Use [`docs/README.md`](docs/README.md) como indice. A documentacao esta separada
 em arquitetura, guias, integracoes, operacao e contrato OpenAPI. Trabalho futuro
 fica somente em [`docs/BACKLOG.md`](docs/BACKLOG.md).
 
+Agentes e colaboradores que alteram o repositorio devem ler
+[`AGENTS.md`](AGENTS.md) antes de iniciar.
+
 ## Resumo operacional
 
 - Leitura de tela deve usar o read model local, nao o Graph em tempo real.
