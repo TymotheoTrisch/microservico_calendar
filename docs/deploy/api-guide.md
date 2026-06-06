@@ -33,15 +33,18 @@ Fora do escopo desta fase:
 | `/api/events/{eventId}` | `DELETE` | `events.write` | `calendar_global`, `home_office` |
 | `/api/events` | `GET` | `events.read` | `calendar_global`, `home_office` |
 | `/api/events/{eventId}` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` | `calendar_global` |
-| `/api/events/{eventId}/respond` | `POST` | `events.respond` | `calendar_global` |
-| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | `calendar_global` |
-| `/api/events/{eventId}/forward` | `POST` | `events.forward` | `calendar_global` |
+| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` + `telemetry.read` | `calendar_global`, `home_office` |
+| `/api/events/{eventId}/respond` | `POST` | `events.respond` | `calendar_global`, `home_office` |
+| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | `calendar_global`, `home_office` |
+| `/api/events/{eventId}/forward` | `POST` | `events.forward` | `calendar_global`, `home_office` |
 | `/api/calendar-view` | `GET` | `events.read` | `calendar_global`, `home_office` |
 | `/api/sync-status` | `GET` | `sync.read` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{calendarAccountId}/full` | `POST` | `sync.admin` | `calendar_global` |
-| `/api/sync/accounts/{calendarAccountId}/incremental` | `POST` | `sync.admin` | `calendar_global` |
-| `/api/sync/accounts/{calendarAccountId}/recover` | `POST` | `sync.admin` | `calendar_global` |
+| `/api/sync/accounts/{calendarAccountId}/full` | `POST` | `sync.admin` + `sync.full` | `calendar_global`, `home_office` |
+| `/api/sync/accounts/{calendarAccountId}/incremental` | `POST` | `sync.admin` + `sync.incremental` | `calendar_global`, `home_office` |
+| `/api/sync/accounts/{calendarAccountId}/range` | `POST` | `sync.admin` + `sync.range` | `calendar_global`, `home_office` |
+| `/api/sync/accounts/{calendarAccountId}/recover` | `POST` | `sync.admin` + `sync.recover` | `calendar_global`, `home_office` |
+| `/api/sync/accounts/{calendarAccountId}` | `DELETE` | `sync.admin` + `sync.account.archive` | `calendar_global`, `home_office` |
+| `/api/sync/jobs/{syncJobId}/reprocess` | `POST` | `sync.admin` + `sync.job.reprocess` | `calendar_global`, `home_office` |
 
 ## Contrato enriquecido de eventos
 
@@ -82,6 +85,8 @@ Campos enriquecidos relevantes para o fluxo do Graph:
 ### `POST /api/events`
 
 Use para criar evento do Calendar Global com publicacao assincrona no Graph.
+
+Aceita token local em modo dual. Para operacoes de lider/usuario, use `grant_type=trusted_application_user`; a permissao vem do perfil da `calendar_account` do ator e do calendario alvo. `source_system` e contexto/auditoria e nao amplia permissao.
 
 Exemplo:
 
@@ -155,9 +160,13 @@ Comportamento interno:
 
 Use para alterar campos canonicos de um evento ja existente. Campos omitidos permanecem inalterados. `attendees: []` remove convidados. `locations: []` limpa a lista de locais. `location: null` remove o local principal.
 
+Aceita token local em modo dual. Para `trusted_application_user`, o ator precisa ter permissao de escrita sobre o calendario alvo do evento. A API nao exige igualdade entre `source_system` do ator e do evento como fronteira principal; regras funcionais de Graph e origem continuam preservadas.
+
 ### `DELETE /api/events/{eventId}`
 
 Use para solicitar a exclusao do evento. Para eventos sem publicacao Graph ativa, a remocao local pode ser aplicada imediatamente conforme as regras de seguranca do evento.
+
+Aceita somente token local. Para `trusted_application_user`, o ator precisa ter permissao de delete sobre o calendario alvo. Tokens locais `trusted_application` tecnicos sao restritos para escrita por padrao.
 
 Para `source_system=calendar_global` com `event_link` Microsoft Graph ativo, o DELETE nao remove imediatamente o evento da listagem canonica ativa. A API agenda um job `graph_calendar_global_delete` e o evento continua consultavel com `publication_diagnostics.operation_state=pending` enquanto o worker ainda nao confirmou a exclusao no Graph. Se a chamada ao Graph falhar, o evento permanece consultavel e `publication_diagnostics.operation_state` passa a indicar `failed` ou `retrying`, conforme a falha registrada. So depois de sucesso no Graph o worker faz o soft delete local, marca o read model como deletado e atualiza o `event_link` para `deleted`.
 
@@ -180,13 +189,17 @@ Usada para detalhe completo do evento. Retorna `publication`, `response_status`,
 
 ### `GET /api/events/{eventId}/telemetry`
 
-Endpoint operacional para painel administrativo, suporte e observabilidade de eventos `source_system=calendar_global`.
+Endpoint operacional para suporte e observabilidade de eventos `source_system=calendar_global`.
 
 Scope: `sync.read`
 
+Operacao: `telemetry.read`
+
 Regras:
 
-- somente consumidor `calendar_global`;
+- consumidores em modo dual: `calendar_global` e `home_office`;
+- `trusted_application_user` usa o escopo do perfil da `calendar_account` autenticada;
+- `trusted_application` tecnico exige grant explicito `sync.read` + `telemetry.read`;
 - leitura 100% local;
 - nao chama Microsoft Graph nem Entra ID;
 - nao cria `calendar_account`;
@@ -261,6 +274,8 @@ Objetivo: responder convite como a propria conta vinculada ao evento.
 
 Scope: `events.respond`
 
+Operacao: `events.respond`. Em token local humano (`trusted_application_user`), exige perfil com escrita sobre a conta vinculada ao evento. Token local tecnico (`trusted_application`) fica bloqueado para esta acao por padrao. O job Graph continua com `source_system=calendar_global`; o `source_system` do chamador fica em auditoria.
+
 Body:
 
 ```json
@@ -289,6 +304,8 @@ Objetivo: cancelar a reuniao no Graph a partir do contexto do organizador.
 
 Scope: `events.cancel`
 
+Operacao: `events.cancel`. Em token local humano (`trusted_application_user`), exige perfil com escrita sobre a conta vinculada ao evento. Cancelamento e acao de organizador, nao delete local. O job Graph continua com `source_system=calendar_global`; o `source_system` do chamador fica em auditoria.
+
 Body:
 
 ```json
@@ -309,6 +326,8 @@ Comportamento:
 Objetivo: encaminhar um convite existente pelo Microsoft Graph/Outlook para novos destinatarios. Esta rota nao adiciona participantes ao evento canonico, nao altera `attendees` e nao reprojeta o read model como mudanca de participantes. Para adicionar ou remover participantes do evento local e sincronizar essa mudanca com o Graph, use `PATCH /api/events/{eventId}` atualizando `attendees`.
 
 Scope: `events.forward`
+
+Operacao: `events.forward`. Em token local humano (`trusted_application_user`), exige perfil com escrita sobre a conta vinculada ao evento. Token local tecnico (`trusted_application`) fica bloqueado por padrao. O job Graph continua com `source_system=calendar_global`; o `source_system` do chamador fica em auditoria.
 
 Body:
 
@@ -357,12 +376,72 @@ Persistencia esperada por tipo de operacao:
 Cabecalho obrigatorio:
 
 ```text
-Authorization: Bearer <jwt-emitido-pelo-microsoft-entra-id>
+Authorization: Bearer <token_opaco_emitido_pelo_microservico>
 ```
 
-`X-Source-System` pode ser enviado como contexto auxiliar, mas a identidade do consumidor vem do JWT Entra e do mapeamento `entra_app_id`. Em runtime, o mapeamento e as politicas sao lidos primeiro das tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants`; `INTERNAL_AUTH_CONSUMERS_JSON` fica como bootstrap/fallback.
+Direcao alvo: `X-Source-System` pode ser enviado como contexto auxiliar, mas a identidade do consumidor vem do token opaco emitido pelo proprio microservico depois de `POST /api/auth/token`.
 
-As listagens tambem aplicam autorizacao por recurso. Em `GET /api/events`, `GET /api/calendar-view` e `GET /api/sync-status`, o backend intersecta os filtros do caller com `allowed_owner_emails`, `allowed_team_codes`, `allowed_sector_codes` e `allowed_event_sources` do consumer autenticado. Se `allow_all_accounts=false` e nenhum grant bater, o retorno e vazio.
+Estado atual validado: `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`, `GET /api/sync-status`, escritas principais (`POST/PATCH/DELETE /api/events`), acoes Graph (`respond`, `cancel`, `forward`), `GET /api/events/{eventId}/telemetry` e as rotas administrativas `/api/sync*` aceitam token opaco local emitido por `/api/auth/token`. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
+
+Em runtime, as politicas tecnicas continuam vindo das tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants`. Para `trusted_application_user`, os escopos de leitura e escrita vem do perfil da `calendar_account` autenticada. `source_system` segue como contexto e nao amplia permissao.
+
+Comandos de base para credenciais locais:
+
+```bash
+php artisan auth:service-credentials:create calendar_global --json
+php artisan auth:service-credentials:list
+php artisan auth:service-credentials:revoke <credential_id> --reason=rotation
+```
+
+Login operacional local tecnico:
+
+```http
+POST /api/auth/token
+Content-Type: application/json
+
+{
+  "grant_type": "trusted_application",
+  "credential_id": "calendar_global-xxxxxxxxxxxxxxxx",
+  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
+  "source_system": "calendar_global"
+}
+```
+
+`POST /api/auth/service-login` continua como alias legado/deprecated para esse grant.
+
+Para operacoes feitas por lider/usuario, use `grant_type=trusted_application_user`. O microservico valida a integracao local e o token Microsoft/Entra do usuario em `user_assertion`, resolve a `calendar_account` e emite um token opaco proprio com permissoes derivadas de `calendar_access_profile_id`.
+
+Exemplo:
+
+```json
+{
+  "grant_type": "trusted_application_user",
+  "credential_id": "home_office-xxxxxxxxxxxxxxxx",
+  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
+  "source_system": "home_office",
+  "user_assertion": {
+    "provider": "microsoft_entra",
+    "token_type": "id_token",
+    "token": "__TOKEN_MICROSOFT_DO_USUARIO__"
+  }
+}
+```
+
+O token retornado ja pode ser usado nas rotas operacionais migradas, incluindo leitura, escrita principal, acoes Graph, telemetry operacional e sync administrativo. Para `/api/sync*`, use `trusted_application_user` quando a chamada representa acao de lider/operador; o ator precisa ter escrita sobre a `calendar_account` alvo. Token local tecnico `trusted_application` fica bloqueado para executar sync por padrao.
+
+Rotas de sessao local ja disponiveis:
+
+```http
+GET  /api/auth/me
+POST /api/auth/refresh
+POST /api/auth/logout
+```
+
+`refresh` deve substituir o token antigo pelo token novo. `logout` revoga somente a sessao atual. O `client_secret` da integracao e usado apenas em `POST /api/auth/token`, nao nas chamadas seguintes.
+
+Home Office e Calendar Global devem seguir o mesmo modelo de permissao para lideres/operadores. O microservico decide se a chamada pode criar, atualizar ou deletar eventos em calendarios de terceiros por grants, nao pelo valor de `source_system`.
+
+As listagens tambem aplicam autorizacao por recurso. Em `GET /api/events`, `GET /api/calendar-view` e `GET /api/sync-status`, o backend intersecta os filtros do caller com o escopo do ator autenticado. Para legado/`trusted_application`, esse escopo vem de grants do consumer; para `trusted_application_user`, vem do perfil da `calendar_account` do lider/operador. Filtros de query string apenas restringem; nunca ampliam acesso.
 
 Erros comuns:
 

@@ -36,7 +36,7 @@ Manter a fundacao tecnica do microservico Laravel, o nucleo canonico de dominio/
 - Full sync inicial + incremental por conta com checkpoint persistido em `sync_checkpoints`.
 - Reconciliacao de `holiday` por conta com tres cenarios: somente Graph, somente sistema e ambos (prevalece Graph).
 - Read model local denormalizado (`calendar_event_read_models`) para consultas consolidadas.
-- Endpoints administrativos de sync protegidos por `internal.auth` + `sync.admin` + escopo `sync.admin` para consumidor `calendar_global`.
+- Endpoints administrativos de sync protegidos por `operational.auth` em modo dual, escopo `sync.admin` e operacoes `sync.*` explicitas para `calendar_global` e `home_office`.
 - Persistencia com tabelas obrigatorias:
   - `calendar_accounts`
   - `calendar_events`
@@ -52,4 +52,3 @@ Manter a fundacao tecnica do microservico Laravel, o nucleo canonico de dominio/
 - tracing distribuido com OpenTelemetry para fluxos de sync e jobs criticos;
 - metricas operacionais dedicadas (exportacao para Prometheus/Grafana);
 - endurecimento adicional de seguranca (rotacao automatica de tokens e governanca de escopos por consumidor).
-

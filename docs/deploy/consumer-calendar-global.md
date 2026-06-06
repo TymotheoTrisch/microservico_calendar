@@ -18,6 +18,41 @@ O consumidor precisa estar configurado com:
 - `sync.read`
 - `sync.admin`
 
+## Autenticacao operacional
+
+Direcao alvo:
+
+1. O backend Calendar Global autentica em `POST /api/auth/token` usando credencial local do microservico.
+2. O microservico retorna token opaco.
+3. O Calendar Global usa `Authorization: Bearer <token_do_microservico>` nas rotas operacionais.
+
+Criar credencial local:
+
+```bash
+php artisan auth:service-credentials:create calendar_global --json
+```
+
+Login:
+
+```json
+{
+  "grant_type": "trusted_application",
+  "credential_id": "calendar_global-xxxxxxxxxxxxxxxx",
+  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
+  "source_system": "calendar_global"
+}
+```
+
+Para acoes de usuario/lider, use `grant_type=trusted_application_user`, com prova Microsoft/Entra do usuario validada pelo microservico. O `client_secret` da integracao nunca deve ir para navegador. As permissoes de lider seguem o mesmo modelo do Home Office e sao derivadas de `calendar_access_profile_id`, nao do `source_system`.
+
+Estado atual validado: o novo desenho nao exige configuracao Microsoft Entra M2M para o Calendar Global. `/api/auth/token` ja emite token local para `trusted_application` e `trusted_application_user`; `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`, `GET /api/sync-status`, escritas principais (`POST/PATCH/DELETE /api/events`), acoes Graph (`respond`, `cancel`, `forward`), `GET /api/events/{eventId}/telemetry` e rotas administrativas `/api/sync*` aceitam esse token local sem depender de Entra M2M. Para `/api/sync*`, use `trusted_application_user` quando houver operador humano; token local tecnico fica bloqueado por padrao.
+
+`X-Source-System=calendar_global` continua obrigatorio como contexto de contrato, mas nao autentica a chamada.
+
+O backend Calendar Global deve armazenar o token opaco retornado pelo microservico em storage seguro server-side, renovar via `POST /api/auth/refresh` antes de `refresh_expires_at` e substituir o token antigo pelo novo. `POST /api/auth/logout` revoga apenas a sessao atual. O `client_secret` local deve ser usado apenas em `POST /api/auth/token`.
+
+As permissoes de lideres/operadores seguem o mesmo modelo do Home Office. O Calendar Global pode criar, atualizar e deletar eventos em calendarios de terceiros quando os grants do microservico permitirem. `source_system=calendar_global` nao reduz nem amplia permissao por si so.
+
 ## Fluxo de uso diario
 
 ### 1. Criar evento
@@ -38,7 +73,7 @@ Use `PATCH /api/events/{eventId}`.
 
 Quando usar: alterar horario, descricao, participantes, local, reuniao online, recorrencia ou outros campos enriquecidos.
 
-O consumidor autenticado so pode atualizar eventos com `source_system=calendar_global`.
+No modelo alvo, o consumidor autenticado pode atualizar eventos conforme grants/permissoes do microservico. O `source_system` do evento continua relevante para semantica funcional e publicacao, mas nao deve ser usado como a fronteira principal de permissao do lider.
 Para evitar divergencia entre banco local e Outlook, o PATCH de Calendar Global exige
 um `event_link` Microsoft Graph ativo antes de persistir a alteracao. Se a API retornar
 erro informando vinculo ausente/deletado, consulte `publication_diagnostics` em
@@ -50,7 +85,7 @@ Use `DELETE /api/events/{eventId}`.
 
 Quando usar: remover um evento do dominio interno e do Graph sem manter o item na listagem ativa.
 
-O consumidor autenticado so pode excluir eventos com `source_system=calendar_global`.
+No modelo alvo, o consumidor autenticado pode excluir eventos conforme grants/permissoes do microservico. O `source_system` do evento continua relevante para semantica funcional e publicacao, mas nao deve ser usado como a fronteira principal de permissao do lider.
 
 ### 4. Responder convite
 
@@ -335,7 +370,7 @@ Use `GET /api/sync-status` quando precisar:
 - acompanhar erro de publicacao
 - confirmar reprocessamento
 
-Use `POST /api/sync/accounts/{calendarAccountId}/range` quando a tela de calendario precisar forcar atualizacao de um periodo especifico antes de consultar `calendar-view`. A rota requer `sync.admin`, consumidor `calendar_global`, respeita o rate limit interno do Graph e preserva `event_links`.
+Use `POST /api/sync/accounts/{calendarAccountId}/range` quando a tela de calendario precisar forcar atualizacao de um periodo especifico antes de consultar `calendar-view`. A rota requer `sync.admin` ou permissao operacional equivalente, respeita o rate limit interno do Graph e preserva `event_links`.
 
 Use rotas administrativas de sync apenas quando o problema for operacional. Para o fluxo normal de eventos do dia a dia, `publication` e `GET /api/events/{eventId}` costumam ser suficientes.
 

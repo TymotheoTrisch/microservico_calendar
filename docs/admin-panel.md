@@ -6,6 +6,8 @@ O painel administrativo e a superficie humana interna da Calendar Platform Enter
 
 O frontend administrativo consome somente `/api/admin/*`. Ele nao usa `/api/events`, `/api/sync*` nem fluxo `client_credentials` no navegador.
 
+A excecao controlada e a ferramenta de teste em `/admin/security/operational-token-test`. Ela chama o fluxo publico real `/api/auth/token` e `/api/auth/me` para validar `trusted_application_user`; nao cria uma rota administrativa privilegiada nem ignora a credencial local da integracao.
+
 ## 2. Como iniciar
 
 Backend:
@@ -69,6 +71,8 @@ VITE_ADMIN_ENTRA_TENANT_ID=...
 VITE_ADMIN_ENTRA_AUTHORITY=https://login.microsoftonline.com/<tenant>
 VITE_ADMIN_ENTRA_REDIRECT_URI=http://localhost:5173/admin/login
 VITE_ADMIN_ENTRA_SCOPE=api://<admin-api-app-id-or-app-id-uri>/access_as_user
+VITE_OPERATIONAL_API_BASE_URL=/api
+VITE_SWAGGER_URL=/swagger
 ```
 
 No App Registration usado como recurso da Admin API, configure **Expose an API** com um scope delegado chamado `access_as_user`. O valor completo pedido pelo frontend deve ser exatamente o App ID URI desse recurso mais `/access_as_user`, por exemplo `api://7180f3f3-8bc4-494c-a2ad-1666027b2fca/access_as_user`. Se o Entra retornar `AADSTS650053`, o resource indicado no scope nao possui esse scope exposto ou o frontend esta apontando para o App Registration errado.
@@ -104,6 +108,46 @@ ADMIN_BOOTSTRAP_ROLES=platform_admin
 ```
 
 Mesmo o login bootstrap cria sessao persistida e revogavel em `admin_sessions`.
+
+### Teste de `trusted_application_user`
+
+Acesse `/admin/security/operational-token-test`. Informe o `source_system`, o `credential_id` e o `client_secret` local da integracao. Ao clicar em **Entrar com Microsoft e emitir token**, o painel:
+
+1. abre o login interativo Microsoft pelo MSAL e recebe um `id_token` do usuario;
+2. envia o `id_token` para o grant real `POST /api/auth/token`;
+3. valida o token opaco emitido em `GET /api/auth/me`;
+4. permite copiar o token opaco e abrir o Swagger para testar as rotas operacionais.
+
+O painel nao persiste nem exibe o `id_token`, o token opaco ou o `client_secret`. O segredo e limpo do formulario apos uma emissao bem-sucedida. Essa tela e uma ferramenta de teste; uma integracao de producao deve guardar e usar sua credencial no backend consumidor.
+
+Crie ou rotacione a credencial local usada no teste com:
+
+```powershell
+docker compose exec -T app php artisan auth:service-credentials:create calendar_global --json
+```
+
+O `client_secret` e exibido somente na criacao. Ele nao e o secret do App Registration Microsoft.
+
+Configuracao backend necessaria:
+
+```env
+APP_AUTH_ENTRA_USER_LOGIN_ENABLED=true
+APP_AUTH_ENTRA_TENANT_ID=<tenant-id>
+APP_AUTH_ENTRA_ALLOWED_AUDIENCES=<application-client-id-do-SPA>
+```
+
+Checklist para o TI no App Registration usado pelo SPA do painel:
+
+- o App Registration deve pertencer ao mesmo tenant configurado em `APP_AUTH_ENTRA_TENANT_ID`;
+- em **Authentication**, adicionar a plataforma **Single-page application (SPA)** e a redirect URI exata do painel, como `http://localhost:5173/admin/login` ou a URL HTTPS de producao;
+- permitir contas conforme a politica do tenant e, se o Enterprise Application exigir atribuicao, atribuir os usuarios que executarao o teste;
+- conceder os scopes delegados OIDC `openid`, `profile` e `email`;
+- garantir que o token emitido tenha email utilizavel (`email`, `preferred_username` ou `upn`);
+- informar o **Application (client) ID** do SPA para incluir em `APP_AUTH_ENTRA_ALLOWED_AUDIENCES`.
+
+O token enviado nesse teste e um `id_token` humano cujo `aud` deve ser o client ID do SPA. Nao use o access token de `client_credentials` para Microsoft Graph, pois ele representa a aplicacao, possui audience do Graph e nao identifica o usuario.
+
+Para a autorizacao local funcionar, o email do usuario autenticado deve corresponder a uma `calendar_accounts.owner_email` ativa, com `sync_enabled=true`, sem exclusao e com `calendar_access_profile_id` definido. A credencial local tambem deve estar ativa e corresponder ao `source_system` informado.
 
 Primeira carga:
 
@@ -544,7 +588,7 @@ O painel nao chama Graph diretamente. Ele diagnostica o estado local produzido p
 - Nao colocar segredos no frontend.
 - Nao usar client_credentials no navegador.
 - Nao consumir rotas `/api/events` ou `/api/sync*` pelo frontend admin.
-- No Swagger, usar token Entra `client_credentials` apenas para rotas publicas protegidas por `bearerAuth`; para `/api/admin/*`, usar token opaco de sessao admin retornado pelo login administrativo.
+- No Swagger, para `/api/admin/*`, usar token opaco de sessao admin retornado pelo login administrativo. Para rotas operacionais, a direcao alvo e usar token opaco do microservico retornado por `/api/auth/token`; o token Entra `client_credentials` deve ser tratado apenas como legado enquanto a migracao operacional nao for concluida.
 - Toda rota admin sensivel deve exigir `admin.auth` e permissao explicita.
 - Reprocessamento de job deve ficar restrito a `admin.jobs.retry`.
 

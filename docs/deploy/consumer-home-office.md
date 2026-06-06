@@ -14,7 +14,7 @@ Responsabilidades principais:
 
 O `home_office` nao deve administrar sync de Graph por endpoints operacionais.
 
-## Token e scopes
+## Autenticacao e scopes
 
 Consumidor esperado:
 
@@ -25,16 +25,54 @@ Scopes minimos:
 - `events.read`
 - `events.write`
 
+Direcao alvo:
+
+1. O backend Home Office autentica em `POST /api/auth/token` usando credencial local do microservico.
+2. O microservico retorna token opaco.
+3. O Home Office usa `Authorization: Bearer <token_do_microservico>` nas chamadas operacionais.
+
+Criar credencial local:
+
+```bash
+php artisan auth:service-credentials:create home_office --json
+```
+
+Login:
+
+```json
+{
+  "grant_type": "trusted_application",
+  "credential_id": "home_office-xxxxxxxxxxxxxxxx",
+  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
+  "source_system": "home_office"
+}
+```
+
+Para acoes de lider, use `grant_type=trusted_application_user`, enviando tambem uma prova Microsoft/Entra do lider em `user_assertion`. Esse token Microsoft deve ir apenas do backend Home Office para o microservico, nunca direto do navegador com o `client_secret`. O microservico valida a identidade do lider, resolve a `calendar_account` e aplica as permissoes do perfil configurado no painel admin.
+
+Isso nao exige Microsoft Entra M2M e nao exige login individual dos funcionarios.
+
+O backend Home Office deve armazenar o token opaco retornado pelo microservico em storage seguro server-side, renovar via `POST /api/auth/refresh` antes de `refresh_expires_at` e descartar o token antigo apos refresh. O `client_secret` local deve ser usado apenas em `POST /api/auth/token`, nao em cada chamada.
+
+As permissoes de lideres/operadores seguem o mesmo modelo do Calendar Global. O Home Office pode criar, atualizar e deletar eventos em calendarios de terceiros quando os grants do microservico permitirem. `source_system=home_office` nao reduz nem amplia permissao por si so.
+
+Estado atual validado: `/api/auth/token` ja emite token local para `trusted_application` e `trusted_application_user`. `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`, `GET /api/sync-status`, escritas principais (`POST/PATCH/DELETE /api/events`), acoes Graph (`respond`, `cancel`, `forward`), `GET /api/events/{eventId}/telemetry` e rotas administrativas `/api/sync*` aceitam esse token local sem depender de Entra M2M. Para `/api/sync*`, use `trusted_application_user` quando houver operador humano; token local tecnico fica bloqueado por padrao.
+
 ## Fluxo real recomendado
 
 ### Criacao
 
-1. O sistema identifica o colaborador por `owner_email`.
-2. Chama `POST /api/events`.
-3. O microservico faz bootstrap da conta se necessario.
-4. O evento e persistido localmente.
-5. O read model e atualizado.
-6. Um job de publicacao no Graph e enfileirado.
+1. Lider cria ou altera escala no sistema Home Office.
+2. O backend Home Office autentica como integracao confiavel.
+3. O sistema identifica o colaborador por `owner_email`.
+4. Chama `POST /api/events`.
+5. O microservico valida token, operacao e escopo do calendario alvo; `source_system` e contexto/auditoria.
+6. O microservico faz bootstrap da conta se necessario.
+7. O evento e persistido localmente.
+8. O read model e atualizado.
+9. Um job de publicacao no Graph e enfileirado.
+
+O colaborador alvo nao precisa autenticar, autorizar ou ter sessao ativa.
 
 ## Categorias controladas no calendario
 
@@ -145,8 +183,9 @@ Use para consultar a agenda de um colaborador dentro de uma janela.
 
 ```bash
 curl -X POST \
-  -H "Authorization: Bearer <JWT_ENTRA_HOME_OFFICE>" \
-  -H "X-Source-System: home_office" \  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <TOKEN_DO_MICROSERVICO>" \
+  -H "X-Source-System: home_office" \
+  -H "Content-Type: application/json" \
   -d '{
     "owner_email": "employee@example.com",
     "event_type": "home_office",
@@ -156,7 +195,13 @@ curl -X POST \
     "ends_at": "2026-04-01T18:00:00+00:00",
     "timezone": "UTC",
     "is_all_day": false,
-    "idempotency_key": "home-office-employee@example.com-2026-04-01"
+    "idempotency_key": "home-office-employee@example.com-2026-04-01",
+    "metadata": {
+      "actor_email": "leader@example.com",
+      "leader_email": "leader@example.com",
+      "source_request_id": "home-office-request-123",
+      "schedule_id": "schedule-2026-04"
+    }
   }' \
   http://localhost:8080/api/events
 ```
@@ -165,7 +210,7 @@ curl -X POST \
 
 - nao chamar `/api/sync-status`
 - nao chamar endpoints `/api/sync/...`
-- nao usar token de `calendar_global`
+- nao usar credencial de outra integracao; as permissoes devem ser configuradas no microservico, nao emprestadas por nome de aplicacao
 - nao depender de leitura do Graph em tempo real
 - nao usar `calendar_account_id` como identificador funcional principal
 
@@ -191,4 +236,4 @@ Confirme:
 - nao houve falha de integracao com Graph
 - a categoria `Home Office` existe no calendario e foi aplicada ao evento
 
-Para diagnostico operacional, o suporte deve usar `calendar_global` e `GET /api/sync-status`.
+Para diagnostico operacional, o suporte deve usar uma integracao/usuario com `sync.read` ou permissoes administrativas explicitas, independentemente do nome da aplicacao.
