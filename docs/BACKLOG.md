@@ -31,6 +31,18 @@ detalhado de implementacao permanece no Git e nos pull requests.
 - Adicionar metricas e alertas para falhas de autenticacao e refresh.
 - Revisar estrategia de particionamento/retencao para tabelas operacionais com
   crescimento elevado.
-- Reduzir o bundle do painel administrativo com carregamento sob demanda.
 - Avaliar novos consumers somente por grants e perfis, sem regras baseadas em
   `source_system`.
+
+## Painel administrativo
+
+Prioridades detalhadas em
+[`architecture/admin-panel.md`](architecture/admin-panel.md):
+
+1. Remover sincronizacao de roles do caminho de login e refresh.
+2. Aplicar rate limit nos endpoints de autenticacao administrativa.
+3. Eliminar consultas N+1 nas telas de contas, eventos e reconciliacao.
+4. Centralizar o refresh de sessao e reduzir a exposicao do token no browser.
+5. Tornar menu e rotas conscientes de permissao.
+6. Reduzir o bundle com carregamento sob demanda.
+7. Adicionar testes frontend e smoke E2E desktop/mobile.

@@ -8,6 +8,7 @@ Regras para agentes e contribuidores ficam em [`AGENTS.md`](../AGENTS.md).
 
 - [Visao geral](architecture/overview.md)
 - [Arquitetura do sistema](architecture/system.md)
+- [Arquitetura e diagnostico do painel administrativo](architecture/admin-panel.md)
 - [Desenvolvimento local](guides/local-development.md)
 - [Guia da API](guides/api.md)
 - [OpenAPI](api/openapi.yaml)
