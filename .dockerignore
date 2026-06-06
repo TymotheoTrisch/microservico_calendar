@@ -7,9 +7,9 @@ README.md
 docs
 !docs/
 docs/*
-!docs/deploy/
-docs/deploy/*
-!docs/deploy/openapi.yaml
+!docs/api/
+docs/api/*
+!docs/api/openapi.yaml
 tests
 vendor
 .env
