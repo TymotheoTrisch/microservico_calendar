@@ -5,14 +5,15 @@ info:
   description: >
     Especificacao OpenAPI canonica do microservico de integracao de calendarios.
     Documenta o modelo owner_email first, bootstrap automatico de calendar_accounts
-    e autenticacao server-to-server baseada em Bearer JWT emitido pelo Microsoft Entra ID.
-    Apos autenticar o consumer por appid/azp, aplica autorizacao por recurso persistida em banco
+    e autenticacao operacional por token opaco emitido pelo proprio microservico.
+    Apos autenticar a sessao local, aplica autorizacao por recurso persistida em banco
     por owner, equipe, setor, origem e operacao. INTERNAL_AUTH_CONSUMERS_JSON e bootstrap/fallback.
 servers:
   - url: /
     description: Servidor local, relativo. Configure o host e esquema no cliente HTTP conforme necessario.
 tags:
   - name: Health
+  - name: Auth
   - name: Admin
   - name: Events
   - name: Calendar View
@@ -79,6 +80,278 @@ paths:
                     details:
                       - dependency: redis
                         status: down
+  /api/auth/service-login:
+    post:
+      tags: [Auth]
+      summary: Login operacional de integracao confiavel legado
+      deprecated: true
+      description: >
+        Autentica uma integracao local por credential_id e client_secret e emite
+        token opaco do microservico. As rotas operacionais migradas
+        `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`
+        e `GET /api/sync-status`, as escritas principais, acoes Graph,
+        `GET /api/events/{eventId}/telemetry` e `/api/sync*` ja aceitam token
+        local. Compatibilidade para POST /api/auth/token com grant_type=trusted_application.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential_id, client_secret, source_system]
+              properties:
+                credential_id:
+                  type: string
+                  example: home_office-xxxxxxxxxxxxxxxx
+                client_secret:
+                  type: string
+                  format: password
+                  example: __SECRET_EXIBIDO_APENAS_NA_CRIACAO__
+                source_system:
+                  type: string
+                  enum: [home_office, calendar_global]
+                  example: home_office
+      responses:
+        '200':
+          description: Sessao operacional criada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceLoginResponse'
+              examples:
+                homeOffice:
+                  value:
+                    success: true
+                    data:
+                      token: __TOKEN_OPACO_DO_MICROSSERVICO__
+                      token_type: Bearer
+                      expires_at: '2026-06-05T01:00:00Z'
+                      refresh_expires_at: '2026-06-05T01:15:00Z'
+                      auth_mode: trusted_application
+                      session:
+                        id: 8d8bc4b9-4f77-47b0-b625-179d68ff3e5f
+                        expires_at: '2026-06-05T01:00:00Z'
+                        refresh_expires_at: '2026-06-05T01:15:00Z'
+                      consumer:
+                        consumer_id: home_office
+                        display_name: Home Office
+                        source_system: home_office
+                      permissions: [events.create, events.read, events.update, events.delete]
+                      scopes: [events.read, events.write]
+                      operations: [events.create, events.read, events.update, events.delete]
+        '401':
+          description: Credencial ausente, invalida, revogada ou expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+              examples:
+                invalidCredential:
+                  value:
+                    success: false
+                    message: Credenciais de integracao invalidas.
+                    error_code: SERVICE_CREDENTIAL_INVALID
+                    request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                    details: []
+        '403':
+          description: Consumer desabilitado ou source_system nao permitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+              examples:
+                sourceDenied:
+                  value:
+                    success: false
+                    message: O source_system informado nao e permitido para esta integracao.
+                    error_code: SERVICE_SOURCE_NOT_ALLOWED
+                    request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
+                    details: []
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /api/auth/token:
+    post:
+      tags: [Auth]
+      summary: Emissao unificada de token operacional
+      description: >
+        Rota alvo para emitir token opaco do microservico por grant_type.
+        `trusted_application` valida somente a integracao local.
+        `trusted_application_user` valida tambem a identidade Microsoft/Entra
+        do lider/usuario e emite token local com permissoes do perfil de
+        calendario. `/api/auth/service-login` permanece alias legado/deprecated
+        de `trusted_application`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grant_type, credential_id, client_secret, source_system]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [trusted_application, trusted_application_user]
+                credential_id:
+                  type: string
+                  example: home_office-xxxxxxxxxxxxxxxx
+                client_secret:
+                  type: string
+                  format: password
+                  example: __SECRET_EXIBIDO_APENAS_NA_CRIACAO__
+                source_system:
+                  type: string
+                  enum: [home_office, calendar_global]
+                user_assertion:
+                  type: object
+                  description: Obrigatorio para trusted_application_user.
+                  properties:
+                    provider:
+                      type: string
+                      enum: [microsoft_entra]
+                    token_type:
+                      type: string
+                      enum: [id_token, access_token]
+                    token:
+                      type: string
+                      format: password
+                context:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Token operacional emitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceLoginResponse'
+        '401':
+          description: Credencial ou prova de usuario invalida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Consumer desabilitado, source_system negado ou usuario sem permissao operacional
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          description: Limite de tentativas de autenticacao excedido. Respeitar Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '503':
+          description: Provedor Microsoft Entra temporariamente indisponivel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Consulta a sessao operacional local atual
+      description: >
+        Retorna dados seguros da sessao criada por /api/auth/token.
+        Nao retorna token, token_hash, secrets ou hashes. Esta rota usa token
+        local do microservico. Nesta fase, leitura, escrita principal, acoes Graph,
+        telemetry operacional e `/api/sync*` ja aceitam esse token em modo dual.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sessao atual
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSessionMeResponse'
+        '401':
+          description: Sessao ausente, invalida, revogada ou expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Consumer desabilitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Renova e rotaciona a sessao operacional local
+      description: >
+        Recebe o token atual no header Authorization, revoga a sessao antiga
+        e emite novo token opaco se refresh_expires_at e absolute_expires_at
+        ainda estiverem validos. A rotacao e atomica, preserva session_chain_id
+        e revalida consumer, conta e permissoes atuais.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Nova sessao emitida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppSessionRefreshResponse'
+        '401':
+          description: Sessao ausente, invalida, revogada ou refresh expirado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Consumer ou ator desabilitado, ou perfil humano removido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          description: Limite de refresh excedido. Respeitar Retry-After.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoga a sessao operacional local atual
+      description: Revoga apenas a sessao representada pelo token atual, preenchendo revoked_at e revoked_reason=logout.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sessao revogada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      revoked:
+                        type: boolean
+        '401':
+          description: Sessao ausente, invalida, revogada ou expirada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Consumer desabilitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
   /api/admin/auth/entra-login:
     post:
       tags: [Admin]
@@ -1293,6 +1566,10 @@ paths:
       summary: Criar evento canonico
       description: >
         Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Em modo local, `trusted_application_user` e o fluxo principal para escrita:
+        o ator precisa ter permissao do perfil da `calendar_account` para criar no
+        calendario alvo. `source_system` e `X-Source-System` sao contexto/auditoria
+        e nao ampliam permissao.
         `owner_email` e a entrada principal. `calendar_account_id` continua suportado como fallback
         interno/admin. Quando um email valido e informado e a conta nao existe, a API cria
         automaticamente a `calendar_account` com UUID tecnico interno. Consumidores com
@@ -1563,8 +1840,10 @@ paths:
       summary: Atualizar evento canonico
       description: >
         Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
-        O consumidor autenticado so pode atualizar eventos cujo `source_system` seja igual
-        ao seu `X-Source-System`; conhecer o `eventId` nao autoriza mutacao cross-source.
+        Em modo local, `trusted_application_user` precisa ter permissao de escrita sobre
+        o calendario alvo do evento. A igualdade entre `source_system` do ator e do evento
+        nao e a fronteira primaria de autorizacao; `source_system` permanece como contexto
+        funcional e de auditoria.
         Para eventos `source_system=calendar_global`, o PATCH exige `event_link` Microsoft
         Graph ativo antes de persistir a alteracao local. Se o vinculo estiver ausente ou
         deletado, consulte `publication_diagnostics` e repare/publique o evento antes de
@@ -1646,8 +1925,10 @@ paths:
       summary: Remover evento canonico
       description: >
         Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
-        O consumidor autenticado so pode excluir eventos cujo `source_system` seja igual
-        ao seu `X-Source-System`; conhecer o `eventId` nao autoriza mutacao cross-source.
+        Em modo local, `trusted_application_user` precisa ter permissao de delete sobre
+        o calendario alvo do evento. A igualdade entre `source_system` do ator e do evento
+        nao e a fronteira primaria de autorizacao; `source_system` permanece como contexto
+        funcional e de auditoria.
         Para eventos sem publicacao Graph pendente/aplicavel, executa soft delete local.
         Para `source_system=calendar_global` com `event_link` Microsoft Graph ativo,
         a API agenda `graph_calendar_global_delete` e retorna `202` sem ocultar o
@@ -1706,8 +1987,12 @@ paths:
       tags: [Events]
       summary: Telemetria operacional local de evento Calendar Global
       description: >
-        Requer consumidor `calendar_global` e scope `sync.read`. Endpoint voltado
-        a painel administrativo/observabilidade. A leitura e 100% local: nao cria
+        Requer scope `sync.read` e operacao `telemetry.read`.
+        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, a permissao vem do perfil/grant
+        de leitura sobre a conta vinculada ao evento; evento fora do escopo retorna
+        404. Token local tecnico `trusted_application` exige grant explicito
+        `sync.read` + `telemetry.read`. Endpoint voltado a observabilidade. A leitura e 100% local: nao cria
         `calendar_account`, nao consulta Microsoft Graph/Entra ID e tambem funciona
         para evento Calendar Global soft-deletado. Eventos inexistentes, inacessiveis
         ou de outro `source_system` retornam 404 para evitar vazamento indevido.
@@ -1830,7 +2115,12 @@ paths:
       tags: [Events]
       summary: Responder convite de evento no Graph
       description: >
-        Requer scope `events.respond`. Consumidor permitido: `calendar_global`.
+        Requer scope `events.respond` e operacao `events.respond`.
+        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, a permissao vem do perfil/grant
+        sobre a conta vinculada ao evento; token local tecnico `trusted_application`
+        fica bloqueado por padrao para esta acao. O job Graph usa a origem funcional
+        do evento (`calendar_global`) e o `source_system` do chamador fica em auditoria.
         Use esta rota para `accept`, `decline` ou `tentative` em convites do Microsoft Graph.
         O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
         `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
@@ -1900,7 +2190,12 @@ paths:
       tags: [Events]
       summary: Cancelar evento no Graph
       description: >
-        Requer scope `events.cancel`. Consumidor permitido: `calendar_global`.
+        Requer scope `events.cancel` e operacao `events.cancel`.
+        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, a permissao vem do perfil/grant
+        sobre a conta vinculada ao evento; token local tecnico `trusted_application`
+        fica bloqueado por padrao para esta acao. O job Graph usa a origem funcional
+        do evento (`calendar_global`) e o `source_system` do chamador fica em auditoria.
         Use quando a conta dona do evento for a organizadora efetiva da reuniao.
         O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
         `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
@@ -1948,7 +2243,12 @@ paths:
       tags: [Events]
       summary: Encaminhar convite de evento no Graph
       description: >
-        Requer scope `events.forward`. Consumidor permitido: `calendar_global`.
+        Requer scope `events.forward` e operacao `events.forward`.
+        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, a permissao vem do perfil/grant
+        sobre a conta vinculada ao evento; token local tecnico `trusted_application`
+        fica bloqueado por padrao para esta acao. O job Graph usa a origem funcional
+        do evento (`calendar_global`) e o `source_system` do chamador fica em auditoria.
         Encaminha o convite de um evento existente para destinatarios no Microsoft Graph/Outlook.
         Esta operacao nao adiciona participantes ao evento canonico: nao altera `attendees`
         localmente e nao reprojeta o read model como mudanca de participantes. Para adicionar
@@ -2082,7 +2382,11 @@ paths:
       tags: [Sync]
       summary: Solicitar full sync por conta
       description: >
-        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        Requer scope `sync.admin` e operacao `sync.full`.
+        Consumidores permitidos: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, o ator precisa ter escrita
+        sobre a conta alvo. Token local tecnico `trusted_application` fica
+        bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
         O path aceita UUID interno ou `owner_email` URL-encoded. Quando um email valido e informado
         e a conta nao existe, a API faz bootstrap automatico antes de enfileirar o job.
       parameters:
@@ -2116,7 +2420,11 @@ paths:
       tags: [Sync]
       summary: Arquivar conta de calendario
       description: >
-        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        Requer scope `sync.admin` e operacao `sync.account.archive`.
+        Consumidores permitidos: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, o ator precisa ter escrita
+        sobre a conta alvo. Token local tecnico `trusted_application` fica
+        bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
         O path aceita UUID interno ou `owner_email` URL-encoded.
         A operacao desativa `sync_enabled` e aplica soft delete na conta para interromper
         syncs incrementais futuros sem remover o historico operacional.
@@ -2154,7 +2462,11 @@ paths:
       tags: [Sync]
       summary: Solicitar incremental sync por conta
       description: >
-        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        Requer scope `sync.admin` e operacao `sync.incremental`.
+        Consumidores permitidos: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, o ator precisa ter escrita
+        sobre a conta alvo. Token local tecnico `trusted_application` fica
+        bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
         O path aceita UUID interno ou `owner_email` URL-encoded.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
@@ -2187,7 +2499,11 @@ paths:
       tags: [Sync]
       summary: Solicitar sync por intervalo
       description: >
-        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        Requer scope `sync.admin` e operacao `sync.range`.
+        Consumidores permitidos: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, o ator precisa ter escrita
+        sobre a conta alvo. Token local tecnico `trusted_application` fica
+        bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
         O path aceita UUID interno ou `owner_email` URL-encoded.
         Esta operacao enfileira um job explicito para buscar o calendarView do Microsoft Graph
         no intervalo informado antes de o cliente consultar `GET /api/calendar-view`.
@@ -2240,7 +2556,11 @@ paths:
       tags: [Sync]
       summary: Recuperar estado operacional de sync da conta
       description: >
-        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        Requer scope `sync.admin` e operacao `sync.recover`.
+        Consumidores permitidos: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, o ator precisa ter escrita
+        sobre a conta alvo. Token local tecnico `trusted_application` fica
+        bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
         O path aceita UUID interno ou `owner_email` URL-encoded.
         Esta operacao nao chama Microsoft Graph e nao apaga eventos, checkpoints
         ou links. Ela limpa buckets recentes do rate limit interno do Graph e,
@@ -2309,7 +2629,11 @@ paths:
       tags: [Sync]
       summary: Solicitar reprocessamento de sync job
       description: >
-        Requer scope `sync.admin`. Consumidor permitido: `calendar_global`.
+        Requer scope `sync.admin` e operacao `sync.job.reprocess`.
+        Consumidores permitidos: `calendar_global` e `home_office`.
+        Com token local `trusted_application_user`, o ator precisa ter escrita
+        sobre a conta vinculada ao job. Token local tecnico `trusted_application`
+        fica bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/SyncJobIdPath'
@@ -2341,10 +2665,11 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      bearerFormat: JWT or opaque
       description: >
-        JWT Bearer emitido pelo Microsoft Entra ID no fluxo client_credentials. Use o botao Authorize do Swagger para preencher o access_token globalmente para rotas publicas `/api/events*` e `/api/sync*`.
-        Esse token nao e a sessao do painel admin, nao e token humano SSO e nao e token Microsoft Graph.
+        Token bearer operacional. Use o token opaco emitido por `/api/auth/token`. JWT Entra M2M de consumidor nao e aceito.
+        Esse token nao e a sessao do painel
+        admin, nao e token humano SSO direto e nao e token Microsoft Graph.
     adminSessionAuth:
       type: http
       scheme: bearer
@@ -2608,6 +2933,208 @@ components:
                 request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
                 details: []
   schemas:
+    ServiceLoginResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required: [token, token_type, expires_at, auth_mode, consumer, permissions, scopes, operations]
+          properties:
+            token:
+              type: string
+              description: Token opaco do microservico. Nao e token Microsoft Graph nem token Entra.
+            token_type:
+              type: string
+              enum: [Bearer]
+            expires_at:
+              type: string
+              format: date-time
+            refresh_expires_at:
+              type: string
+              format: date-time
+              nullable: true
+            auth_mode:
+              type: string
+              enum: [trusted_application, trusted_application_user]
+            session:
+              type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                session_chain_id:
+                  type: string
+                  format: uuid
+                expires_at:
+                  type: string
+                  format: date-time
+                refresh_expires_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+                absolute_expires_at:
+                  type: string
+                  format: date-time
+            consumer:
+              type: object
+              required: [consumer_id, display_name, source_system]
+              properties:
+                consumer_id:
+                  type: string
+                  enum: [home_office, calendar_global]
+                display_name:
+                  type: string
+                source_system:
+                  type: string
+                  enum: [home_office, calendar_global]
+            application:
+              type: object
+              nullable: true
+              description: Presente no grant trusted_application_user.
+              properties:
+                consumer_id:
+                  type: string
+                  enum: [home_office, calendar_global]
+                display_name:
+                  type: string
+                source_system:
+                  type: string
+                  enum: [home_office, calendar_global]
+            user:
+              type: object
+              nullable: true
+              description: Presente no grant trusted_application_user.
+              properties:
+                calendar_account_id:
+                  type: string
+                  format: uuid
+                email:
+                  type: string
+                  format: email
+                name:
+                  type: string
+                entra_object_id:
+                  type: string
+                entra_tenant_id:
+                  type: string
+                calendar_access_profile:
+                  type: string
+            permissions:
+              type: array
+              items:
+                type: string
+            scopes:
+              type: array
+              items:
+                type: string
+            operations:
+              type: array
+              items:
+                type: string
+    AppSessionMeResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required: [auth_mode, subject_type, source_system, consumer, permissions, scopes, operations, session]
+          properties:
+            auth_mode:
+              type: string
+              enum: [trusted_application, trusted_application_user]
+            subject_type:
+              type: string
+              enum: [trusted_service, calendar_account]
+            source_system:
+              type: string
+              enum: [home_office, calendar_global]
+            consumer:
+              type: object
+              properties:
+                consumer_id:
+                  type: string
+                display_name:
+                  type: string
+                enabled:
+                  type: boolean
+            permissions:
+              type: array
+              items:
+                type: string
+            scopes:
+              type: array
+              items:
+                type: string
+            operations:
+              type: array
+              items:
+                type: string
+            session:
+              type: object
+              properties:
+                issued_at:
+                  type: string
+                  format: date-time
+                expires_at:
+                  type: string
+                  format: date-time
+                refresh_expires_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+                absolute_expires_at:
+                  type: string
+                  format: date-time
+                session_chain_id:
+                  type: string
+                  format: uuid
+                last_seen_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+    AppSessionRefreshResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required: [token, token_type, expires_at, auth_mode, source_system]
+          properties:
+            token:
+              type: string
+              description: Novo token opaco do microservico. Nao e token Microsoft Graph nem token Entra.
+            token_type:
+              type: string
+              enum: [Bearer]
+            expires_at:
+              type: string
+              format: date-time
+            refresh_expires_at:
+              type: string
+              format: date-time
+              nullable: true
+            absolute_expires_at:
+              type: string
+              format: date-time
+            session_chain_id:
+              type: string
+              format: uuid
+            auth_mode:
+              type: string
+              enum: [trusted_application, trusted_application_user]
+            source_system:
+              type: string
+              enum: [home_office, calendar_global]
     AdminCalendarAccountAccess:
       type: object
       properties:

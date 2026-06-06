@@ -1,22 +1,233 @@
-# Autenticacao Externa OAuth2/JWT com Microsoft Entra ID
+# Autenticacao operacional e administrativa
 
-## Objetivo
+## Direcao aprovada
 
-Este documento descreve o modelo oficial de autenticacao server-to-server do Calendar Integration Service. O microservico e uma Resource API protegida por JWT Bearer emitido pelo Microsoft Entra ID no fluxo `client_credentials`.
+O modelo alvo das rotas operacionais nao deve depender de Microsoft Entra ID M2M (`client_credentials`).
 
-O microservico nao emite tokens, nao faz refresh de tokens e nao usa segredo compartilhado no frontend. Sistemas consumidores devem obter o `access_token` diretamente no Microsoft Entra ID e chamar a API com `Authorization: Bearer <jwt>`.
+O microservico passara a emitir seu proprio token opaco para integracoes confiaveis. O fluxo principal planejado para Home Office e Calendar Global e:
 
-## Modelo Obrigatorio
+1. A integracao usa credencial local do microservico (`credential_id + client_secret`).
+2. A integracao chama `POST /api/auth/token`.
+3. O microservico valida a credencial local, que tem secret salvo apenas como hash.
+4. Para acoes humanas, o microservico valida tambem o token Microsoft/Entra do usuario em `user_assertion`.
+5. O microservico emite token opaco em `auth_sessions`.
+6. A integracao chama as rotas operacionais com `Authorization: Bearer <token_do_microservico>`.
+7. O backend valida token, source system, scopes, operations e grants.
 
-Fluxo oficial:
+`X-Source-System` continua sendo contexto contratual, mas nao e identidade.
 
-1. O sistema consumidor usa seu backend para pedir token ao Microsoft Entra ID.
-2. O Microsoft Entra ID emite um JWT para a audience da API.
-3. O backend consumidor chama o microservico com `Authorization: Bearer <jwt>`.
-4. O microservico valida assinatura, issuer, audience, tenant, `exp` e `nbf`.
-5. O microservico identifica o consumidor por `appid` ou `azp`.
-6. O consumidor interno e resolvido por `entra_app_id`, primeiro em banco e depois no bootstrap config se ainda nao houver registro persistido.
-7. A API aplica scopes e autorizacao por recurso com `ConsumerAuthorizationService`.
+Permissoes de lideres/operadores nao devem ser diferentes por natureza entre Home Office e Calendar Global. Ambas as aplicacoes podem receber grants equivalentes para `POST`, update e delete em calendarios de terceiros. A autorizacao vem do microservico, nao do nome da aplicacao.
+
+O plano detalhado esta em:
+
+- `docs/deploy/user-token-auth-plan.md`
+- `docs/deploy/user-token-auth-implementation-checklist.md`
+- `docs/deploy/third-party-user-token-flow.md`
+
+## Estado atual validado
+
+As rotas operacionais ja aceitam token local do microservico:
+
+- `GET /api/events`;
+- `GET /api/events/{eventId}`;
+- `POST /api/events`;
+- `PATCH /api/events/{eventId}`;
+- `DELETE /api/events/{eventId}`;
+- `POST /api/events/{eventId}/respond`;
+- `POST /api/events/{eventId}/cancel`;
+- `POST /api/events/{eventId}/forward`;
+- `GET /api/events/{eventId}/telemetry`;
+- `GET /api/calendar-view`;
+- `GET /api/sync-status`;
+- `DELETE /api/sync/accounts/{calendarAccountId}`;
+- `POST /api/sync/accounts/{calendarAccountId}/full`;
+- `POST /api/sync/accounts/{calendarAccountId}/incremental`;
+- `POST /api/sync/accounts/{calendarAccountId}/range`;
+- `POST /api/sync/accounts/{calendarAccountId}/recover`;
+- `POST /api/sync/jobs/{syncJobId}/reprocess`.
+
+Estado validado: token local `trusted_application_user` funciona em leitura, escrita principal, acoes Graph, telemetry e sync administrativo. JWT Entra M2M de consumidor e rejeitado como `APP_SESSION_TOKEN_INVALID`.
+
+## Fundacao local ja disponivel
+
+A base de credenciais e sessoes locais substitui definitivamente `internal.auth` nas rotas operacionais.
+
+Variaveis:
+
+```env
+APP_AUTH_ENABLED=true
+APP_AUTH_DRIVER=local_session
+APP_AUTH_SESSION_TTL_MINUTES=480
+APP_AUTH_REFRESH_GRACE_MINUTES=15
+APP_AUTH_SERVICE_SECRET_PEPPER=
+APP_AUTH_TOKEN_BYTES=48
+```
+
+Comandos:
+
+```bash
+php artisan auth:service-credentials:create calendar_global --json
+php artisan auth:service-credentials:list
+php artisan auth:service-credentials:revoke <credential_id> --reason=rotation
+php artisan auth:sessions:list
+```
+
+O secret gerado aparece apenas na criacao. `list` exibe somente `secret_hint`.
+
+## `POST /api/auth/token`
+
+Rota alvo para emitir token operacional do microservico.
+
+Grants:
+
+- `trusted_application`: funcional nesta fase; valida somente a aplicacao confiavel por credencial local.
+- `trusted_application_user`: funcional; valida aplicacao confiavel e identidade Microsoft/Entra do lider/operador.
+
+`POST /api/auth/service-login` continua disponivel como alias legado/deprecated para `grant_type=trusted_application`.
+
+Request:
+
+```json
+{
+  "grant_type": "trusted_application",
+  "credential_id": "home_office-xxxxxxxxxxxxxxxx",
+  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
+  "source_system": "home_office"
+}
+```
+
+Response 200:
+
+```json
+{
+  "success": true,
+  "data": {
+    "token": "__TOKEN_OPACO_DO_MICROSSERVICO__",
+    "token_type": "Bearer",
+    "expires_at": "2026-06-05T01:00:00Z",
+    "refresh_expires_at": "2026-06-05T01:15:00Z",
+    "auth_mode": "trusted_application",
+    "consumer": {
+      "consumer_id": "home_office",
+      "display_name": "Home Office",
+      "source_system": "home_office"
+    },
+    "permissions": ["events.create", "events.read", "events.update", "events.delete"],
+    "scopes": ["events.read", "events.write"],
+    "operations": ["events.create", "events.read", "events.update", "events.delete"]
+  }
+}
+```
+
+O token local e aceito nas rotas de leitura (`GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view` e `GET /api/sync-status`), nas escritas principais (`POST /api/events`, `PATCH /api/events/{eventId}`, `DELETE /api/events/{eventId}`), nas acoes Graph (`POST /api/events/{eventId}/respond`, `/cancel`, `/forward`), em `GET /api/events/{eventId}/telemetry` e nas rotas administrativas `/api/sync*`. Em `/api/sync*`, `trusted_application_user` precisa de perfil com escrita sobre a conta alvo; `trusted_application` tecnico local fica bloqueado por padrao.
+
+### Grant principal: `trusted_application_user`
+
+Este e o fluxo correto para acoes que dependem da permissao de um lider/usuario:
+
+```json
+{
+  "grant_type": "trusted_application_user",
+  "credential_id": "home_office-xxxxxxxxxxxxxxxx",
+  "client_secret": "__SECRET_DA_INTEGRACAO__",
+  "source_system": "home_office",
+  "user_assertion": {
+    "provider": "microsoft_entra",
+    "token_type": "id_token",
+    "token": "__TOKEN_MICROSOFT_DO_USUARIO__"
+  },
+  "context": {
+    "application_user_id": "123",
+    "request_origin": "schedule_change"
+  }
+}
+```
+
+O microservico valida assinatura, issuer, tenant, audience, `exp`, `nbf`, `oid` e email/upn/preferred_username, resolve a `calendar_account` por `entra_object_id + entra_tenant_id` ou email normalizado e deriva permissoes pelo perfil configurado no painel. `panel_access_enabled` continua sendo controle do painel admin e nao bloqueia este login operacional.
+
+Response 200:
+
+```json
+{
+  "success": true,
+  "data": {
+    "token": "__TOKEN_OPACO_DO_MICROSSERVICO__",
+    "token_type": "Bearer",
+    "auth_mode": "trusted_application_user",
+    "application": {
+      "consumer_id": "home_office",
+      "display_name": "Home Office",
+      "source_system": "home_office"
+    },
+    "user": {
+      "calendar_account_id": "00000000-0000-0000-0000-000000000000",
+      "email": "lider@example.com",
+      "calendar_access_profile": "own_write_team_sector_write"
+    },
+    "permissions": ["calendar.events.read.own", "calendar.events.write.team"],
+    "scopes": ["events.read", "events.write"],
+    "operations": ["events.read", "events.create", "events.update", "events.delete"]
+  }
+}
+```
+
+## Ciclo de sessao operacional local
+
+Depois de `/api/auth/token`, a integracao deve guardar o token opaco ate `expires_at` e usar o secret local apenas para novo login quando necessario. O secret nao deve ser enviado em cada request.
+
+Cada login inicia uma cadeia de sessao com `session_chain_id` e `absolute_expires_at`. O refresh rotaciona o token dentro da mesma cadeia, mas nunca estende `absolute_expires_at`. Ao atingir esse limite, o consumidor deve obter uma nova assercao Entra para `trusted_application_user` e chamar `/api/auth/token` novamente. Os limites padrao sao 8 horas para sessao humana e 24 horas para sessao tecnica.
+
+Rotas implementadas:
+
+```http
+GET  /api/auth/me
+POST /api/auth/refresh
+POST /api/auth/logout
+```
+
+Uso:
+
+1. `POST /api/auth/token` com `grant_type`, `credential_id`, `client_secret` e `source_system`.
+2. Guardar o `token` retornado em storage seguro do backend consumidor.
+3. Usar `Authorization: Bearer <token>` em `/api/auth/me`, `/api/auth/refresh` e `/api/auth/logout`.
+4. Antes de `refresh_expires_at`, chamar `POST /api/auth/refresh`.
+5. Substituir o token antigo pelo novo token retornado; o token antigo e revogado.
+6. Chamar `POST /api/auth/logout` para revogar somente a sessao atual.
+
+O refresh e atomico: somente a primeira tentativa com o token antigo pode gerar uma nova sessao. Durante o refresh, o microservico recarrega o consumer e, para sessao humana, revalida a `calendar_account`, o perfil e as permissoes atuais.
+
+Erros relevantes:
+
+- `APP_SESSION_ABSOLUTE_EXPIRED`: realizar novo `/api/auth/token`;
+- `APP_SESSION_ACTOR_DISABLED`: encerrar a sessao operacional;
+- `APP_SESSION_ACTOR_PROFILE_MISSING`: encerrar a sessao operacional;
+- `APP_AUTH_RATE_LIMIT_EXCEEDED`: respeitar `Retry-After`;
+- `APP_AUTH_ENTRA_UNAVAILABLE`: tentar novamente sem reutilizar indefinidamente uma assercao expirada.
+
+`GET /api/auth/me` retorna consumer, source, permissions/scopes/operations e timestamps da sessao, sem token ou hashes.
+
+Variaveis de hardening:
+
+```env
+APP_AUTH_USER_SESSION_ABSOLUTE_TTL_MINUTES=480
+APP_AUTH_SERVICE_SESSION_ABSOLUTE_TTL_MINUTES=1440
+APP_AUTH_LAST_SEEN_UPDATE_INTERVAL_SECONDS=300
+APP_AUTH_LOGIN_RATE_LIMIT_PER_MINUTE=20
+APP_AUTH_LOGIN_RATE_LIMIT_DECAY_SECONDS=60
+APP_AUTH_REFRESH_RATE_LIMIT_PER_MINUTE=60
+APP_AUTH_REFRESH_RATE_LIMIT_DECAY_SECONDS=60
+```
+
+Limpeza operacional:
+
+```powershell
+docker compose exec -T app php artisan auth:sessions:prune --retention-days=30 --dry-run
+docker compose exec -T app php artisan auth:sessions:prune --retention-days=30 --apply
+```
+
+## Modelo operacional atual
+
+Rotas operacionais aceitam somente tokens opacos emitidos por `POST /api/auth/token`. O grant `trusted_application_user` valida uma assercao humana Entra e deriva permissoes do perfil da `calendar_account`; o grant `trusted_application` representa integracao tecnica e permanece restrito pelas politicas locais. JWT Entra M2M de consumidor, bearer fixo e assinatura estatica nao fazem parte do pipeline operacional.
 
 ## Autenticacao administrativa humana
 
@@ -74,70 +285,7 @@ Se `admin_users.must_change_password=true`, o backend permite apenas `GET /api/a
 
 ## Configuracao do Microservico
 
-```text
-ENTRA_TENANT_ID=00000000-0000-0000-0000-000000000000
-ENTRA_EXPECTED_AUDIENCE=api://calendar-global-api
-ENTRA_JWKS_CACHE_SECONDS=3600
-```
-
-Consumers, scopes, operations e grants ficam em banco e sao a fonte preferencial em runtime. `INTERNAL_AUTH_CONSUMERS_JSON` continua existindo como bootstrap inicial/fallback emergencial para cadastrar ou reparar consumers com comandos CLI. O JWT nao e fonte de permissao de dominio.
-
-Exemplo:
-
-```json
-{
-  "home_office": {
-    "consumer_id": "home_office",
-    "entra_app_id": "APP_ID_DO_HOME_OFFICE",
-    "source_system": "home_office",
-    "enabled": true,
-    "scopes": ["events.read", "events.write", "sync.read"],
-    "allow_all_accounts": true,
-    "allowed_event_sources": ["home_office"],
-    "allowed_operations": ["events.create", "events.read", "events.update", "events.delete", "sync.read"],
-    "capabilities": {"organization_override": true},
-    "allowed_ips": [],
-    "allowed_cidrs": []
-  },
-  "calendar_global": {
-    "consumer_id": "calendar_global",
-    "entra_app_id": "APP_ID_DO_CALENDAR_GLOBAL",
-    "source_system": "calendar_global",
-    "enabled": true,
-    "scopes": [
-      "events.read",
-      "events.write",
-      "events.respond",
-      "events.cancel",
-      "events.forward",
-      "sync.read",
-      "sync.admin"
-    ],
-    "allow_all_accounts": true,
-    "allowed_event_sources": ["calendar_global", "microsoft_graph"],
-    "allowed_operations": [
-      "events.create",
-      "events.read",
-      "events.update",
-      "events.delete",
-      "events.respond",
-      "events.cancel",
-      "events.forward",
-      "sync.read",
-      "sync.full",
-      "sync.incremental",
-      "sync.range",
-      "sync.recover",
-      "sync.job.reprocess",
-      "sync.account.archive",
-      "telemetry.read"
-    ],
-    "capabilities": {"organization_override": true},
-    "allowed_ips": [],
-    "allowed_cidrs": []
-  }
-}
-```
+Consumers, scopes, operations e grants ficam em banco. INTERNAL_AUTH_CONSUMERS_JSON existe somente como bootstrap para os comandos de sincronizacao; credenciais locais sao criadas e rotacionadas pelos comandos uth:service-credentials:*.
 
 ## Governanca Persistida de Consumers
 
@@ -148,7 +296,7 @@ O cadastro runtime fica nas tabelas:
 - `api_consumer_operations`: operacoes de dominio aceitas pelo `ConsumerAuthorizationService`;
 - `api_consumer_grants`: grants por `owner_email`, `team_code`, `sector_code` e `event_source`.
 
-O resolver de autenticacao consulta primeiro `api_consumers.entra_app_id`. Se encontrar, usa exclusivamente os scopes, operations e grants persistidos. O JSON de config so e usado quando nao existe consumer persistido para aquele App Registration.
+A autenticacao local resolve o consumer pela credencial persistida e usa exclusivamente scopes, operations e grants do banco.
 
 Para sincronizar o bootstrap config com o banco:
 
@@ -164,11 +312,11 @@ docker compose exec -T app php artisan consumers:list
 docker compose exec -T app php artisan consumers:show calendar_global
 ```
 
-`--apply` e idempotente e grava auditoria em `audit_logs` para criacao/atualizacao de consumers e grants. Segredos do Entra ID nao sao armazenados no banco; somente `entra_app_id` e politicas internas.
+`--apply` e idempotente e grava auditoria em `audit_logs` para criacao/atualizacao de consumers e grants. Secrets locais sao armazenados somente como hash; tokens de sessao tambem sao armazenados somente como hash.
 
 Primeira carga recomendada:
 
-1. Configure `ENTRA_TENANT_ID`, `ENTRA_EXPECTED_AUDIENCE` e os `entra_app_id` reais no `INTERNAL_AUTH_CONSUMERS_JSON`.
+1. Configure os consumers iniciais em `INTERNAL_AUTH_CONSUMERS_JSON`.
 2. Execute `php artisan migrate --force`.
 3. Execute `php artisan consumers:sync-from-config --dry-run` e confirme `consumers_read > 0`.
 4. Execute `php artisan consumers:sync-from-config --apply`.
@@ -180,87 +328,17 @@ Se o comando informar campo ausente, ajuste o bloco indicado. O formato minimo e
 {"consumer_id":"calendar_global","entra_app_id":"00000000-0000-0000-0000-000000000000","source_system":"calendar_global","enabled":true,"scopes":["events.read"],"allow_all_accounts":false,"allowed_owner_emails":[],"allowed_team_codes":[],"allowed_sector_codes":[],"allowed_event_sources":["calendar_global"],"allowed_operations":["events.read"]}
 ```
 
-## Registro da Resource API no Entra ID
-
-1. Crie ou use o App Registration que representa a API Calendar Global.
-2. Em **Expose an API**, defina o Application ID URI:
-
-```text
-api://calendar-global-api
-```
-
-3. Use esse valor em `ENTRA_EXPECTED_AUDIENCE`.
-4. Garanta que o tenant usado no token seja o mesmo `ENTRA_TENANT_ID`.
-
-## Registro dos Consumidores
-
-Para cada sistema consumidor, crie um App Registration proprio:
-
-- Home Office
-- Portal RH
-- Calendar Global Admin
-- futuros sistemas integradores
-
-Para cada App Registration consumidor:
-
-1. Anote o **Application (client) ID**.
-2. Crie um client secret.
-3. Conceda permissao para a API exposta.
-4. Use o client ID em `entra_app_id` no consumer interno correspondente.
-
-## Obter Token via Client Credentials
-
-Request:
-
-```http
-POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token
-Content-Type: application/x-www-form-urlencoded
-```
-
-Body:
-
-```text
-client_id=APP_ID_DO_CONSUMIDOR
-client_secret=CLIENT_SECRET_DO_CONSUMIDOR
-grant_type=client_credentials
-scope=api://calendar-global-api/.default
-```
-
-Exemplo `curl`:
-
-```bash
-curl -X POST "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token" \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "client_id=APP_ID_DO_CONSUMIDOR" \
-  -d "client_secret=CLIENT_SECRET_DO_CONSUMIDOR" \
-  -d "grant_type=client_credentials" \
-  -d "scope=api://calendar-global-api/.default"
-```
-
 ## Chamar a API
 
-```bash
-curl -X GET "http://localhost:48080/api/events" \
-  -H "Authorization: Bearer ACCESS_TOKEN_JWT" \
-  -H "X-Source-System: calendar_global" \
-  -H "Accept: application/json"
-```
-
-Para escrita:
-
-```bash
-curl -X POST "http://localhost:48080/api/events" \
-  -H "Authorization: Bearer ACCESS_TOKEN_JWT" \
-  -H "X-Source-System: calendar_global" \
-  -H "Content-Type: application/json" \
-  -d '{"owner_email":"owner@example.com","event_type":"personal_event","title":"Reuniao","starts_at":"2026-04-08T10:00:00-03:00","ends_at":"2026-04-08T11:00:00-03:00","timezone":"America/Sao_Paulo","is_all_day":false,"external_reference":"ref-1","idempotency_key":"idem-1"}'
-```
+1. Obtenha um token opaco em POST /api/auth/token.
+2. Envie Authorization: Bearer <token> e X-Source-System nas rotas operacionais.
+3. Nao use token Microsoft Graph, token admin ou JWT Entra M2M como token operacional.
 
 ## Autorizacao por Recurso
 
 Autenticacao e autorizacao sao camadas separadas:
 
-- o JWT prova quem chamou;
+- a sessao local prova quem chamou;
 - as tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants` definem o que esse consumidor pode fazer;
 - `INTERNAL_AUTH_CONSUMERS_JSON` e somente bootstrap/fallback quando o consumer ainda nao existe no banco;
 - `ConsumerAuthorizationService` aplica grants de owner, conta, equipe, setor, origem e operacao.
@@ -286,57 +364,33 @@ Nas rotas de listagem (`GET /api/events`, `GET /api/calendar-view` e `GET /api/s
 
 | Rota | Metodo | Scope | Consumidores |
 | --- | --- | --- | --- |
-| `/api/events` | `POST` | `events.write` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}` | `PATCH` | `events.write` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}` | `DELETE` | `events.write` | `calendar_global`, `home_office` |
-| `/api/events` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` | `calendar_global` |
-| `/api/events/{eventId}/respond` | `POST` | `events.respond` | `calendar_global` |
-| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | `calendar_global` |
-| `/api/events/{eventId}/forward` | `POST` | `events.forward` | `calendar_global` |
-| `/api/calendar-view` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/sync-status` | `GET` | `sync.read` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{id}/range` | `POST` | `sync.admin` | `calendar_global` |
+| `/api/events` | `POST` | `events.write` | Qualquer integracao/ator com grant |
+| `/api/events/{eventId}` | `PATCH` | `events.write` | Qualquer integracao/ator com grant |
+| `/api/events/{eventId}` | `DELETE` | `events.write` | Qualquer integracao/ator com grant |
+| `/api/events` | `GET` | `events.read` | Qualquer integracao/ator com grant |
+| `/api/events/{eventId}` | `GET` | `events.read` | Qualquer integracao/ator com grant |
+| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` + `telemetry.read` | Qualquer integracao/ator com grant |
+| `/api/events/{eventId}/respond` | `POST` | `events.respond` | Qualquer integracao/ator com grant e evento elegivel |
+| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | Qualquer integracao/ator com grant e evento elegivel |
+| `/api/events/{eventId}/forward` | `POST` | `events.forward` | Qualquer integracao/ator com grant e evento elegivel |
+| `/api/calendar-view` | `GET` | `events.read` | Qualquer integracao/ator com grant |
+| `/api/sync-status` | `GET` | `sync.read` | Qualquer integracao/ator com grant |
+| `/api/sync/accounts/{id}/range` | `POST` | `sync.admin` | Qualquer integracao/ator com grant |
 
 ## Erros de Autenticacao
 
-- `401 INTERNAL_AUTHENTICATION_REQUIRED`: header `Authorization` ausente.
-- `401 INTERNAL_AUTHENTICATION_MALFORMED`: header `Authorization` malformado.
-- `401 ENTRA_JWT_MALFORMED`: JWT malformado.
-- `401 ENTRA_JWT_INVALID_SIGNATURE`: assinatura invalida ou chave `kid` nao encontrada.
-- `401 ENTRA_JWT_INVALID_AUDIENCE`: `aud` diferente de `ENTRA_EXPECTED_AUDIENCE`.
-- `401 ENTRA_JWT_INVALID_ISSUER`: `iss` diferente do tenant configurado.
-- `401 ENTRA_JWT_INVALID_TENANT`: `tid` diferente de `ENTRA_TENANT_ID`.
-- `401 ENTRA_JWT_EXPIRED`: token expirado.
-- `401 ENTRA_JWT_NOT_YET_VALID`: token ainda nao valido.
-- `401 ENTRA_JWT_MISSING_APPID`: token sem `appid` e sem `azp`.
-- `401 ENTRA_JWT_CONSUMER_NOT_MAPPED`: `appid`/`azp` nao mapeado para consumer interno.
-- `401 ENTRA_JWT_CONSUMER_DISABLED`: consumer mapeado desabilitado.
+- 401 INTERNAL_AUTHENTICATION_REQUIRED: header Authorization ausente ou malformado.
+- 401 APP_SESSION_TOKEN_INVALID: token operacional desconhecido, incluindo JWT Entra M2M.
+- 401 APP_SESSION_EXPIRED: sessao operacional expirada.
+- 401 APP_SESSION_REVOKED: sessao operacional revogada.
+- 403 APP_AUTH_SOURCE_SYSTEM_MISMATCH: X-Source-System diverge da sessao.
 
 ## Teste Local no Docker
 
-1. Configure `ENTRA_TENANT_ID`, `ENTRA_EXPECTED_AUDIENCE` e `INTERNAL_AUTH_CONSUMERS_JSON` inicial.
-2. Rode `php artisan migrate --force`.
-3. Rode `php artisan consumers:sync-from-config --dry-run` e depois `--apply`.
-4. Solicite token no Entra com `client_credentials`.
-5. Chame a API local:
+1. Rode migrations e sincronize os consumers.
+2. Crie uma credencial local com php artisan auth:service-credentials:create <consumer> --json.
+3. Obtenha token em POST /api/auth/token e use-o nas rotas operacionais.
 
-```powershell
-curl.exe -X GET "http://localhost:48080/api/events" `
-  -H "Authorization: Bearer $env:ACCESS_TOKEN" `
-  -H "X-Source-System: calendar_global" `
-  -H "Accept: application/json"
-```
+## Impacto no Home Office e Calendar Global
 
-## Impacto no Home Office
-
-O Home Office deve deixar de enviar bearer token fixo e assinatura estatica. O backend do Home Office deve:
-
-1. manter `client_id` e `client_secret` do seu App Registration em ambiente seguro;
-2. pedir token ao Entra com `scope=api://calendar-global-api/.default`;
-3. cachear o token ate proximo do vencimento;
-4. enviar `Authorization: Bearer <jwt>` ao microservico;
-5. continuar enviando apenas payloads que pertencam ao seu escopo funcional.
-
-Nunca exponha `client_secret` ou token server-to-server no frontend.
+Home Office e Calendar Global usam credenciais locais no backend para obter token opaco em POST /api/auth/token. Para operacoes humanas, usam 	rusted_application_user; source_system permanece contexto/auditoria e nao define permissao.

@@ -166,7 +166,7 @@ class EventTelemetryTest extends TestCase
             ->assertJsonPath('data.summary.has_active_graph_link', true);
     }
 
-    public function test_telemetry_requires_calendar_global_consumer_and_sync_read_scope(): void
+    public function test_telemetry_requires_sync_read_scope_and_hides_events_outside_consumer_scope(): void
     {
         $event = $this->createCalendarGlobalEvent('telemetry-auth');
 
@@ -178,7 +178,7 @@ class EventTelemetryTest extends TestCase
         $this
             ->withHeaders($this->homeOfficeHeaders())
             ->getJson('/api/events/'.$event['id'].'/telemetry')
-            ->assertForbidden();
+            ->assertNotFound();
     }
 
     public function test_telemetry_timeline_is_descending_and_limit_applies_to_jobs_errors_and_audit_logs(): void

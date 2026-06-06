@@ -524,6 +524,7 @@ final class AdminCalendarAccessService
                 $permissions[] = "calendar.accounts.write.{$scopeName}";
                 $permissions[] = "calendar.events.write.{$scopeName}";
                 $permissions[] = "calendar.sync.execute.{$scopeName}";
+                $permissions[] = "calendar.sync.recover.{$scopeName}";
             }
         }
 

@@ -60,7 +60,7 @@ Rotas administrativas:
 - `POST /api/sync/accounts/{calendarAccountId}/recover`
 - `POST /api/sync/jobs/{syncJobId}/reprocess`
 
-Essas rotas sao operacionais e exigem o consumidor `calendar_global`.
+Essas rotas sao operacionais, usam token local emitido por `/api/auth/token` e aceitam `home_office` ou `calendar_global` com escopo `sync.admin` e operacao `sync.*` correspondente. Em `trusted_application_user`, o ator precisa ter escrita sobre a `calendar_account` alvo. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
 
 ## Conclusao objetiva
 

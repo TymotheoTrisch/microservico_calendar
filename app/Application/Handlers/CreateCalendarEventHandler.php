@@ -169,7 +169,10 @@ class CreateCalendarEventHandler
             entityId: $createdEvent->id,
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
-            metadata: ['event_type' => $createdEvent->eventType->value],
+            metadata: [
+                'event_type' => $createdEvent->eventType->value,
+                ...$this->operationalAuditMetadata('events.create', $createdEvent->calendarAccountId, $createdEvent->ownerEmail),
+            ],
         );
 
         return $this->eventPublicationResolver->attachToCanonicalEvent(
@@ -190,7 +193,10 @@ class CreateCalendarEventHandler
             entityId: $existingEvent->id,
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
-            metadata: ['idempotent' => true],
+            metadata: [
+                'idempotent' => true,
+                ...$this->operationalAuditMetadata('events.create', $existingEvent->calendarAccountId, $existingEvent->ownerEmail),
+            ],
         );
 
         return $this->eventPublicationResolver->attachToCanonicalEvent(
@@ -291,5 +297,28 @@ class CreateCalendarEventHandler
 
             $this->consumerAuthorizationService->assertCanCreateForOwner($consumer, $input->ownerEmail, 'events.create');
         }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function operationalAuditMetadata(string $operation, ?string $targetCalendarAccountId, ?string $targetOwnerEmail): array
+    {
+        $request = request();
+        $actor = $request?->attributes->get('operational_actor');
+
+        return [
+            'auth_mode' => $request?->attributes->get('auth_mode'),
+            'subject_type' => $request?->attributes->get('subject_type'),
+            'api_consumer_id' => $actor instanceof \App\Application\Auth\DTOs\OperationalActor ? $actor->apiConsumerId : null,
+            'consumer_id' => $request?->attributes->get('consumer_id'),
+            'source_system' => $request?->attributes->get('source_system'),
+            'actor_calendar_account_id' => $request?->attributes->get('actor_calendar_account_id'),
+            'actor_owner_email' => $request?->attributes->get('actor_owner_email'),
+            'target_calendar_account_id' => $targetCalendarAccountId,
+            'target_owner_email' => $targetOwnerEmail,
+            'operation' => $operation,
+            'request_id' => $request?->attributes->get('request_id'),
+        ];
     }
 }

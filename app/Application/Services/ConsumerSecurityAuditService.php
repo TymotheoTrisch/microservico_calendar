@@ -4,6 +4,7 @@ namespace App\Application\Services;
 
 use App\Application\DTOs\AuthenticatedConsumer;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -42,6 +43,12 @@ class ConsumerSecurityAuditService
             metadata: [
                 'consumer_id' => $consumer->consumerId,
                 'entra_app_id' => $consumer->entraAppId,
+                'source_system' => $consumer->sourceSystem,
+                'auth_mode' => $this->stringAttribute($request, 'auth_mode'),
+                'subject_type' => $this->stringAttribute($request, 'subject_type'),
+                'api_consumer_id' => $this->stringAttribute($request, 'authenticated_consumer_model.id'),
+                'actor_calendar_account_id' => $this->stringAttribute($request, 'actor_calendar_account_id'),
+                'actor_owner_email' => $this->stringAttribute($request, 'actor_owner_email'),
                 'method' => $request->method(),
                 'path' => $request->getPathInfo(),
                 'route' => $request->route()?->uri() ?? $request->path(),
@@ -74,6 +81,12 @@ class ConsumerSecurityAuditService
             metadata: [
                 'consumer_id' => $consumer->consumerId,
                 'entra_app_id' => $consumer->entraAppId,
+                'source_system' => $consumer->sourceSystem,
+                'auth_mode' => $this->stringAttribute($request, 'auth_mode'),
+                'subject_type' => $this->stringAttribute($request, 'subject_type'),
+                'api_consumer_id' => $this->stringAttribute($request, 'authenticated_consumer_model.id'),
+                'actor_calendar_account_id' => $this->stringAttribute($request, 'actor_calendar_account_id'),
+                'actor_owner_email' => $this->stringAttribute($request, 'actor_owner_email'),
                 'method' => $request->method(),
                 'path' => $request->getPathInfo(),
                 'route' => $request->route()?->uri() ?? $request->path(),
@@ -91,12 +104,27 @@ class ConsumerSecurityAuditService
      */
     private function targetFor(Request $request): array
     {
+        $eventId = $this->routeParameter($request, 'eventId');
+        $eventTarget = $eventId !== null ? $this->eventTarget($eventId) : [];
+        $calendarAccountId = $this->routeParameter($request, 'calendarAccountId')
+            ?? $this->stringValue($request->input('calendar_account_id', $request->query('calendar_account_id')));
+        $accountTarget = $calendarAccountId !== null ? $this->accountTarget($calendarAccountId) : [];
+        $syncJobId = $this->routeParameter($request, 'syncJobId');
+        $syncJobTarget = $syncJobId !== null ? $this->syncJobTarget($syncJobId) : [];
+
         return [
-            'event_id' => $this->routeParameter($request, 'eventId'),
-            'sync_job_id' => $this->routeParameter($request, 'syncJobId'),
+            'event_id' => $eventId,
+            'sync_job_id' => $syncJobId,
             'owner_email' => $this->stringValue($request->input('owner_email', $request->query('owner_email'))),
-            'calendar_account_id' => $this->routeParameter($request, 'calendarAccountId')
-                ?? $this->stringValue($request->input('calendar_account_id', $request->query('calendar_account_id'))),
+            'calendar_account_id' => $calendarAccountId,
+            'target_calendar_account_id' => $eventTarget['calendar_account_id']
+                ?? $accountTarget['calendar_account_id']
+                ?? $syncJobTarget['calendar_account_id']
+                ?? null,
+            'target_owner_email' => $eventTarget['owner_email']
+                ?? $accountTarget['owner_email']
+                ?? $syncJobTarget['owner_email']
+                ?? null,
             'team_code' => $this->stringValue($request->input('team_code', $request->query('team_code'))),
             'sector_code' => $this->stringValue($request->input('sector_code', $request->query('sector_code'))),
         ];
@@ -155,8 +183,87 @@ class ConsumerSecurityAuditService
         return is_string($value) && trim($value) !== '' ? trim($value) : null;
     }
 
+    /**
+     * @return array{calendar_account_id?: string|null, owner_email?: string|null}
+     */
+    private function eventTarget(string $eventId): array
+    {
+        $event = DB::table('calendar_events')
+            ->where('id', $eventId)
+            ->select(['calendar_account_id', 'owner_email'])
+            ->first();
+
+        if ($event === null) {
+            return [];
+        }
+
+        return [
+            'calendar_account_id' => is_string($event->calendar_account_id ?? null) ? $event->calendar_account_id : null,
+            'owner_email' => is_string($event->owner_email ?? null) ? $event->owner_email : null,
+        ];
+    }
+
+    /**
+     * @return array{calendar_account_id?: string|null, owner_email?: string|null}
+     */
+    private function accountTarget(string $calendarAccountId): array
+    {
+        $account = DB::table('calendar_accounts')
+            ->where('id', $calendarAccountId)
+            ->select(['id', 'owner_email'])
+            ->first();
+
+        if ($account === null) {
+            return [];
+        }
+
+        return [
+            'calendar_account_id' => is_string($account->id ?? null) ? $account->id : null,
+            'owner_email' => is_string($account->owner_email ?? null) ? $account->owner_email : null,
+        ];
+    }
+
+    /**
+     * @return array{calendar_account_id?: string|null, owner_email?: string|null}
+     */
+    private function syncJobTarget(string $syncJobId): array
+    {
+        $syncJob = DB::table('sync_jobs')
+            ->where('id', $syncJobId)
+            ->select(['calendar_account_id', 'payload'])
+            ->first();
+
+        if ($syncJob === null) {
+            return [];
+        }
+
+        $calendarAccountId = is_string($syncJob->calendar_account_id ?? null) ? $syncJob->calendar_account_id : null;
+
+        if ($calendarAccountId === null && is_string($syncJob->payload ?? null)) {
+            $payload = json_decode($syncJob->payload, true);
+            $payloadAccountId = is_array($payload) ? ($payload['calendar_account_id'] ?? null) : null;
+            $calendarAccountId = is_string($payloadAccountId) ? $payloadAccountId : null;
+        }
+
+        return $calendarAccountId !== null ? $this->accountTarget($calendarAccountId) : [];
+    }
+
     private function stringValue(mixed $value): ?string
     {
+        return is_string($value) && trim($value) !== '' ? trim($value) : null;
+    }
+
+    private function stringAttribute(Request $request, string $name): ?string
+    {
+        if ($name === 'authenticated_consumer_model.id') {
+            $model = $request->attributes->get('authenticated_consumer_model');
+            $value = is_object($model) && method_exists($model, 'getAttribute') ? $model->getAttribute('id') : null;
+
+            return is_string($value) && trim($value) !== '' ? trim($value) : null;
+        }
+
+        $value = $request->attributes->get($name);
+
         return is_string($value) && trim($value) !== '' ? trim($value) : null;
     }
 

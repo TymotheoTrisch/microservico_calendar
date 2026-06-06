@@ -28,11 +28,6 @@ $parseBoolean = static function (mixed $value, bool $default = false): bool {
 
 return [
     'consumers' => $parseStructuredConsumers(env('INTERNAL_AUTH_CONSUMERS_JSON', '')),
-    'entra' => [
-        'tenant_id' => env('ENTRA_TENANT_ID', ''),
-        'expected_audience' => env('ENTRA_EXPECTED_AUDIENCE', 'api://calendar-global-api'),
-        'jwks_cache_seconds' => (int) env('ENTRA_JWKS_CACHE_SECONDS', 3600),
-    ],
     'deprecated' => [
         'fixed_bearer_tokens' => 'INTERNAL_AUTH_CONSUMERS and access_tokens are deprecated and ignored by the authentication pipeline.',
         'static_signatures' => 'X-Request-Signature and signing_secrets are deprecated and ignored by the authentication pipeline.',

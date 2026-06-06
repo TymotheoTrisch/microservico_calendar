@@ -15,9 +15,6 @@ class ConsumerResourceAuthorizationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PARTNER_TOKEN = 'partner-resource-jwt';
-    private const NO_GRANTS_TOKEN = 'no-grants-resource-jwt';
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -395,12 +392,6 @@ class ConsumerResourceAuthorizationTest extends TestCase
         ];
 
         config()->set('internal_auth.consumers', $consumers);
-        $this->bindFakeEntraJwtValidator([
-            self::CALENDAR_GLOBAL_TOKEN => 'calendar-global-app-id',
-            self::LIMITED_TOKEN => 'calendar-global-limited-app-id',
-            self::HOME_OFFICE_TOKEN => 'home-office-app-id',
-            self::PARTNER_TOKEN => 'partner-resource-app-id',
-        ]);
     }
 
     private function appendNoGrantsConsumer(): void
@@ -424,13 +415,6 @@ class ConsumerResourceAuthorizationTest extends TestCase
         ];
 
         config()->set('internal_auth.consumers', $consumers);
-        $this->bindFakeEntraJwtValidator([
-            self::CALENDAR_GLOBAL_TOKEN => 'calendar-global-app-id',
-            self::LIMITED_TOKEN => 'calendar-global-limited-app-id',
-            self::HOME_OFFICE_TOKEN => 'home-office-app-id',
-            self::PARTNER_TOKEN => 'partner-resource-app-id',
-            self::NO_GRANTS_TOKEN => 'no-grants-resource-app-id',
-        ]);
     }
 
     /**
@@ -438,11 +422,7 @@ class ConsumerResourceAuthorizationTest extends TestCase
      */
     private function partnerHeaders(): array
     {
-        return [
-            'Authorization' => 'Bearer '.self::PARTNER_TOKEN,
-            'X-Source-System' => 'calendar_global',
-            'Accept' => 'application/json',
-        ];
+        return $this->operationalHeadersForConsumer('partner_x');
     }
 
     /**
@@ -450,11 +430,7 @@ class ConsumerResourceAuthorizationTest extends TestCase
      */
     private function noGrantsHeaders(): array
     {
-        return [
-            'Authorization' => 'Bearer '.self::NO_GRANTS_TOKEN,
-            'X-Source-System' => 'calendar_global',
-            'Accept' => 'application/json',
-        ];
+        return $this->operationalHeadersForConsumer('no_grants');
     }
 
     /**

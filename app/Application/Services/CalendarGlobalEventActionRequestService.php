@@ -11,6 +11,7 @@ use App\Application\DTOs\CancelCalendarEventInput;
 use App\Application\DTOs\ForwardCalendarEventInput;
 use App\Application\DTOs\RespondToCalendarEventInput;
 use App\Application\DTOs\SyncOperationAccepted;
+use App\Application\Auth\DTOs\OperationalActor;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Jobs\DispatchCancelCalendarGlobalGraphEventJob;
 use App\Jobs\DispatchForwardCalendarGlobalGraphEventJob;
@@ -42,10 +43,11 @@ class CalendarGlobalEventActionRequestService
         $this->assertOwnerEmailMatches($input->ownerEmail, $account->ownerEmail);
         $providerEventId = $this->requireProviderEventId($event->id);
         $this->assertRespondEligibility($event, $account->ownerEmail, $input);
+        $jobSourceSystem = $event->sourceSystem;
 
         $syncJob = $this->syncJobWriteRepository->createPending(
             jobType: 'graph_calendar_global_respond',
-            sourceSystem: $sourceSystem,
+            sourceSystem: $jobSourceSystem,
             provider: 'microsoft_graph',
             payload: [
                 'event_id' => $event->id,
@@ -60,7 +62,7 @@ class CalendarGlobalEventActionRequestService
             calendarAccountId: $account->id,
         );
 
-        DispatchRespondCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $sourceSystem);
+        DispatchRespondCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $jobSourceSystem);
         $this->auditTrailService->record(
             sourceSystem: $sourceSystem,
             operationType: 'calendar_global_respond_request',
@@ -68,11 +70,12 @@ class CalendarGlobalEventActionRequestService
             entityId: $event->id,
             status: 'pending',
             provider: 'microsoft_graph',
-            metadata: [
+            metadata: $this->operationalAuditMetadata('events.respond', $event, $account, [
                 'sync_job_id' => $syncJob->id,
                 'provider_event_id' => $providerEventId,
+                'job_source_system' => $jobSourceSystem,
                 'action' => $input->action,
-            ],
+            ]),
         );
 
         return new SyncOperationAccepted($syncJob->id, 'graph_calendar_global_respond', 'pending');
@@ -89,6 +92,7 @@ class CalendarGlobalEventActionRequestService
         $this->consumerAuthorizationService->assertCanAccessEvent($consumer, $event, 'events.cancel');
         $this->assertOwnerEmailMatches($input->ownerEmail, $account->ownerEmail);
         $providerEventId = $this->requireProviderEventId($event->id);
+        $jobSourceSystem = $event->sourceSystem;
 
         if (! $this->isOrganizer($event, $account->ownerEmail)) {
             throw ValidationException::withMessages([
@@ -98,7 +102,7 @@ class CalendarGlobalEventActionRequestService
 
         $syncJob = $this->syncJobWriteRepository->createPending(
             jobType: 'graph_calendar_global_cancel',
-            sourceSystem: $sourceSystem,
+            sourceSystem: $jobSourceSystem,
             provider: 'microsoft_graph',
             payload: [
                 'event_id' => $event->id,
@@ -110,7 +114,7 @@ class CalendarGlobalEventActionRequestService
             calendarAccountId: $account->id,
         );
 
-        DispatchCancelCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $sourceSystem);
+        DispatchCancelCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $jobSourceSystem);
         $this->auditTrailService->record(
             sourceSystem: $sourceSystem,
             operationType: 'calendar_global_cancel_request',
@@ -118,10 +122,11 @@ class CalendarGlobalEventActionRequestService
             entityId: $event->id,
             status: 'pending',
             provider: 'microsoft_graph',
-            metadata: [
+            metadata: $this->operationalAuditMetadata('events.cancel', $event, $account, [
                 'sync_job_id' => $syncJob->id,
                 'provider_event_id' => $providerEventId,
-            ],
+                'job_source_system' => $jobSourceSystem,
+            ]),
         );
 
         return new SyncOperationAccepted($syncJob->id, 'graph_calendar_global_cancel', 'pending');
@@ -140,10 +145,11 @@ class CalendarGlobalEventActionRequestService
         $providerEventId = $this->requireProviderEventId($event->id);
         $this->assertForwardEligibility($event, $account->ownerEmail);
         $this->assertForwardRecipients($input, $account->ownerEmail);
+        $jobSourceSystem = $event->sourceSystem;
 
         $syncJob = $this->syncJobWriteRepository->createPending(
             jobType: 'graph_calendar_global_forward',
-            sourceSystem: $sourceSystem,
+            sourceSystem: $jobSourceSystem,
             provider: 'microsoft_graph',
             payload: [
                 'operation' => 'forward_invitation',
@@ -158,7 +164,7 @@ class CalendarGlobalEventActionRequestService
             calendarAccountId: $account->id,
         );
 
-        DispatchForwardCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $sourceSystem);
+        DispatchForwardCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $jobSourceSystem);
         $this->auditTrailService->record(
             sourceSystem: $sourceSystem,
             operationType: 'calendar_global_forward_request',
@@ -166,11 +172,12 @@ class CalendarGlobalEventActionRequestService
             entityId: $event->id,
             status: 'pending',
             provider: 'microsoft_graph',
-            metadata: [
+            metadata: $this->operationalAuditMetadata('events.forward', $event, $account, [
                 'sync_job_id' => $syncJob->id,
                 'provider_event_id' => $providerEventId,
+                'job_source_system' => $jobSourceSystem,
                 'recipient_count' => count($input->recipients),
-            ],
+            ]),
         );
 
         return new SyncOperationAccepted($syncJob->id, 'graph_calendar_global_forward', 'pending');
@@ -393,5 +400,34 @@ class CalendarGlobalEventActionRequestService
         $ownerEmail = $accountOwnerEmail !== null ? mb_strtolower(trim($accountOwnerEmail)) : '';
 
         return $organizerEmail !== '' && $organizerEmail === $ownerEmail;
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function operationalAuditMetadata(
+        string $operation,
+        CalendarEvent $event,
+        \App\Domain\CalendarAccount\Entities\CalendarAccount $account,
+        array $extra = [],
+    ): array {
+        $request = request();
+        $actor = $request?->attributes->get('operational_actor');
+
+        return array_merge([
+            'auth_mode' => $request?->attributes->get('auth_mode'),
+            'subject_type' => $request?->attributes->get('subject_type'),
+            'api_consumer_id' => $actor instanceof OperationalActor ? $actor->apiConsumerId : null,
+            'consumer_id' => $request?->attributes->get('consumer_id'),
+            'source_system' => $request?->attributes->get('source_system'),
+            'actor_calendar_account_id' => $request?->attributes->get('actor_calendar_account_id'),
+            'actor_owner_email' => $request?->attributes->get('actor_owner_email'),
+            'target_calendar_account_id' => $account->id,
+            'target_owner_email' => $account->ownerEmail,
+            'event_id' => $event->id,
+            'operation' => $operation,
+            'request_id' => $request?->attributes->get('request_id'),
+        ], $extra);
     }
 }

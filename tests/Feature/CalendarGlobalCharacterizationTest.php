@@ -493,7 +493,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         Queue::assertPushed(DispatchUpdateCalendarGlobalGraphEventJob::class);
     }
 
-    public function test_calendar_global_rejects_patch_for_home_office_event(): void
+    public function test_calendar_global_patch_for_home_office_event_is_blocked_by_resource_authorization(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -506,13 +506,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ]);
 
         $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonPath(
-                'details.event_id.0',
-                'The authenticated consumer source_system=calendar_global cannot mutate an event from source_system=home_office.',
-            );
+            ->assertForbidden()
+            ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
@@ -525,7 +520,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         ]);
     }
 
-    public function test_home_office_rejects_patch_for_calendar_global_event(): void
+    public function test_home_office_patch_for_calendar_global_event_is_blocked_by_resource_authorization(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -538,13 +533,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ]);
 
         $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonPath(
-                'details.event_id.0',
-                'The authenticated consumer source_system=home_office cannot mutate an event from source_system=calendar_global.',
-            );
+            ->assertForbidden()
+            ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
@@ -1149,7 +1139,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         ]);
     }
 
-    public function test_calendar_global_delete_rejects_home_office_event(): void
+    public function test_calendar_global_delete_for_home_office_event_is_blocked_by_resource_authorization(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -1160,13 +1150,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->deleteJson('/api/events/'.$event['id']);
 
         $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonPath(
-                'details.event_id.0',
-                'The authenticated consumer source_system=calendar_global cannot mutate an event from source_system=home_office.',
-            );
+            ->assertForbidden()
+            ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
@@ -1178,7 +1163,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         ]);
     }
 
-    public function test_home_office_delete_rejects_calendar_global_event(): void
+    public function test_home_office_delete_for_calendar_global_event_is_blocked_by_resource_authorization(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -1188,13 +1173,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->deleteJson('/api/events/'.$event['id'].'?force_delete=true');
 
         $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonPath(
-                'details.event_id.0',
-                'The authenticated consumer source_system=home_office cannot mutate an event from source_system=calendar_global.',
-            );
+            ->assertForbidden()
+            ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
@@ -1206,7 +1186,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         ]);
     }
 
-    public function test_calendar_global_delete_rejects_blackout_event_from_other_source(): void
+    public function test_calendar_global_delete_for_blackout_event_from_other_source_is_blocked_by_resource_authorization(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -1217,13 +1197,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->deleteJson('/api/events/'.$event['id']);
 
         $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonPath(
-                'details.event_id.0',
-                'The authenticated consumer source_system=calendar_global cannot mutate an event from source_system=other_system.',
-            );
+            ->assertForbidden()
+            ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
@@ -2445,7 +2420,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         Queue::assertNotPushed(DispatchRangeSyncForCalendarAccountJob::class);
     }
 
-    public function test_calendar_global_range_sync_rejects_other_source_systems(): void
+    public function test_calendar_global_range_sync_allows_home_office_with_sync_admin_scope(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -2458,10 +2433,11 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ]);
 
         $response
-            ->assertForbidden()
-            ->assertJsonPath('success', false);
+            ->assertAccepted()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.operation', 'sync_range_account');
 
-        Queue::assertNotPushed(DispatchRangeSyncForCalendarAccountJob::class);
+        Queue::assertPushed(DispatchRangeSyncForCalendarAccountJob::class);
     }
 
     /**

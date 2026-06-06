@@ -55,18 +55,37 @@ class ConsumerAuthorizationService
 
     public function canAccessAccount(AuthenticatedConsumer $consumer, CalendarAccount $account): bool
     {
-        $policy = $consumer->resourcePolicy;
+        return $this->canAccessAccountForOperation($consumer, $account);
+    }
 
-        if ($policy->allowAllAccounts) {
+    private function canAccessAccountForOperation(
+        AuthenticatedConsumer $consumer,
+        CalendarAccount $account,
+        ?string $operation = null,
+    ): bool
+    {
+        $policy = $consumer->resourcePolicy;
+        [$allowAllAccounts, $ownerEmails, $teamCodes, $sectorCodes] = $this->accountGrantsForOperation($policy, $operation);
+
+        if ($allowAllAccounts) {
             return true;
         }
 
-        return $this->matches($this->normalizeEmail($account->ownerEmail), $policy->allowedOwnerEmails)
-            || $this->matches($this->normalizeCode($account->teamCode), $policy->allowedTeamCodes)
-            || $this->matches($this->normalizeCode($account->sectorCode), $policy->allowedSectorCodes);
+        return $this->matches($this->normalizeEmail($account->ownerEmail), $ownerEmails)
+            || $this->matches($this->normalizeCode($account->teamCode), $teamCodes)
+            || $this->matches($this->normalizeCode($account->sectorCode), $sectorCodes);
     }
 
     public function canAccessEvent(AuthenticatedConsumer $consumer, CalendarEvent $event): bool
+    {
+        return $this->canAccessEventForOperation($consumer, $event);
+    }
+
+    private function canAccessEventForOperation(
+        AuthenticatedConsumer $consumer,
+        CalendarEvent $event,
+        ?string $operation = null,
+    ): bool
     {
         $policy = $consumer->resourcePolicy;
 
@@ -74,24 +93,36 @@ class ConsumerAuthorizationService
             return false;
         }
 
-        if ($policy->allowAllAccounts) {
+        [$allowAllAccounts, $ownerEmails, $teamCodes, $sectorCodes] = $this->accountGrantsForOperation($policy, $operation);
+
+        if ($allowAllAccounts) {
             return true;
         }
 
-        return $this->matches($this->normalizeEmail($event->ownerEmail), $policy->allowedOwnerEmails)
-            || $this->matches($this->normalizeCode($event->teamCode), $policy->allowedTeamCodes)
-            || $this->matches($this->normalizeCode($event->sectorCode), $policy->allowedSectorCodes);
+        return $this->matches($this->normalizeEmail($event->ownerEmail), $ownerEmails)
+            || $this->matches($this->normalizeCode($event->teamCode), $teamCodes)
+            || $this->matches($this->normalizeCode($event->sectorCode), $sectorCodes);
     }
 
     public function canCreateForOwner(AuthenticatedConsumer $consumer, string $ownerEmail): bool
     {
-        $policy = $consumer->resourcePolicy;
+        return $this->canCreateForOwnerForOperation($consumer, $ownerEmail);
+    }
 
-        if ($policy->allowAllAccounts) {
+    private function canCreateForOwnerForOperation(
+        AuthenticatedConsumer $consumer,
+        string $ownerEmail,
+        ?string $operation = null,
+    ): bool
+    {
+        $policy = $consumer->resourcePolicy;
+        [$allowAllAccounts, $ownerEmails] = $this->accountGrantsForOperation($policy, $operation);
+
+        if ($allowAllAccounts) {
             return true;
         }
 
-        return $this->matches($this->normalizeEmail($ownerEmail), $policy->allowedOwnerEmails);
+        return $this->matches($this->normalizeEmail($ownerEmail), $ownerEmails);
     }
 
     public function assertCanAccessAccount(
@@ -99,7 +130,7 @@ class ConsumerAuthorizationService
         CalendarAccount $account,
         ?string $operation = null,
     ): void {
-        if ($this->operationAllowed($consumer, $operation) && $this->canAccessAccount($consumer, $account)) {
+        if ($this->operationAllowed($consumer, $operation) && $this->canAccessAccountForOperation($consumer, $account, $operation)) {
             return;
         }
 
@@ -111,7 +142,7 @@ class ConsumerAuthorizationService
         CalendarEvent $event,
         ?string $operation = null,
     ): void {
-        if ($this->operationAllowed($consumer, $operation) && $this->canAccessEvent($consumer, $event)) {
+        if ($this->operationAllowed($consumer, $operation) && $this->canAccessEventForOperation($consumer, $event, $operation)) {
             return;
         }
 
@@ -123,7 +154,7 @@ class ConsumerAuthorizationService
         string $ownerEmail,
         ?string $operation = null,
     ): void {
-        if ($this->operationAllowed($consumer, $operation) && $this->canCreateForOwner($consumer, $ownerEmail)) {
+        if ($this->operationAllowed($consumer, $operation) && $this->canCreateForOwnerForOperation($consumer, $ownerEmail, $operation)) {
             return;
         }
 
@@ -133,6 +164,47 @@ class ConsumerAuthorizationService
     private function operationAllowed(AuthenticatedConsumer $consumer, ?string $operation): bool
     {
         return $operation === null || $consumer->resourcePolicy->operationAllowed($operation);
+    }
+
+    /**
+     * @return array{0: bool, 1: array<int, string>, 2: array<int, string>, 3: array<int, string>}
+     */
+    private function accountGrantsForOperation(\App\Application\DTOs\ConsumerResourcePolicy $policy, ?string $operation): array
+    {
+        if ($operation !== null && $this->isWriteOperation($operation)) {
+            return [
+                $policy->allowAllWriteAccounts ?? $policy->allowAllAccounts,
+                $policy->allowedWriteOwnerEmails ?? $policy->allowedOwnerEmails,
+                $policy->allowedWriteTeamCodes ?? $policy->allowedTeamCodes,
+                $policy->allowedWriteSectorCodes ?? $policy->allowedSectorCodes,
+            ];
+        }
+
+        return [
+            $policy->allowAllAccounts,
+            $policy->allowedOwnerEmails,
+            $policy->allowedTeamCodes,
+            $policy->allowedSectorCodes,
+        ];
+    }
+
+    private function isWriteOperation(string $operation): bool
+    {
+        return in_array($operation, [
+            'events.write',
+            'events.create',
+            'events.update',
+            'events.delete',
+            'events.respond',
+            'events.cancel',
+            'events.forward',
+            'sync.full',
+            'sync.incremental',
+            'sync.range',
+            'sync.recover',
+            'sync.account.archive',
+            'sync.job.reprocess',
+        ], true);
     }
 
     /**

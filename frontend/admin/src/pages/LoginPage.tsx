@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { KeyRound, ShieldCheck } from 'lucide-react';
-import { adminLoginRequest, adminMsalClient, isAdminEntraConfigured } from '../auth/msalClient';
+import { adminLoginRequest, getAdminMsalClient, isAdminEntraConfigured } from '../auth/msalClient';
 import { useAuth } from '../auth/useAuth';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
@@ -40,9 +40,10 @@ export function LoginPage() {
     || new URLSearchParams(location.hash.replace(/^#/, '')).has('code')
     || new URLSearchParams(location.hash.replace(/^#/, '')).has('access_token')
     || new URLSearchParams(location.hash.replace(/^#/, '')).has('id_token');
+  const entraConfigured = isAdminEntraConfigured();
 
   useEffect(() => {
-    if (!isAdminEntraConfigured()) {
+    if (!entraConfigured) {
       return;
     }
 
@@ -50,6 +51,8 @@ export function LoginPage() {
 
     async function completeMicrosoftRedirect() {
       try {
+        const adminMsalClient = getAdminMsalClient();
+
         await adminMsalClient.initialize();
         const redirectResponse = await adminMsalClient.handleRedirectPromise();
 
@@ -97,7 +100,7 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [auth, from, navigate]);
+  }, [auth, entraConfigured, from, navigate]);
 
   if (auth.isAuthenticated && !hasMicrosoftRedirectResponse) {
     return <Navigate to="/admin/dashboard" replace />;
@@ -123,9 +126,11 @@ export function LoginPage() {
     setIsMicrosoftSubmitting(true);
 
     try {
-      if (!isAdminEntraConfigured()) {
-        throw new Error('Login Microsoft Entra ID nao esta configurado no frontend.');
+      if (!entraConfigured) {
+        throw new Error('Login Microsoft Entra ID requer HTTPS ou localhost neste navegador.');
       }
+
+      const adminMsalClient = getAdminMsalClient();
 
       await adminMsalClient.initialize();
       window.sessionStorage.setItem(postLoginPathKey, from);
@@ -150,10 +155,16 @@ export function LoginPage() {
         </div>
 
         <div className="space-y-4">
-          <Button className="w-full" type="button" onClick={handleMicrosoftLogin} disabled={isMicrosoftSubmitting}>
+          <Button className="w-full" type="button" onClick={handleMicrosoftLogin} disabled={isMicrosoftSubmitting || !entraConfigured}>
             <ShieldCheck className="mr-2 h-4 w-4" aria-hidden="true" />
             {isMicrosoftSubmitting ? 'Conectando...' : 'Entrar com Microsoft'}
           </Button>
+
+          {!entraConfigured ? (
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Login Microsoft requer HTTPS ou localhost. Use o acesso bootstrap neste endereco por IP.
+            </p>
+          ) : null}
 
           {error ? <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-danger">{error}</p> : null}
           {!error && expired ? (

@@ -92,8 +92,8 @@ class ConsumerRegistryGovernanceTest extends TestCase
         $this
             ->withHeaders($this->calendarGlobalHeaders())
             ->getJson('/api/events')
-            ->assertUnauthorized()
-            ->assertJsonPath('error_code', 'ENTRA_JWT_CONSUMER_DISABLED');
+            ->assertForbidden()
+            ->assertJsonPath('error_code', 'APP_SESSION_CONSUMER_DISABLED');
     }
 
     public function test_persisted_grants_drive_resource_authorization_and_list_filters(): void

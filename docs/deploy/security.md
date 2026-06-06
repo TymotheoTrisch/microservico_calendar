@@ -2,20 +2,44 @@
 
 ## Visao Geral
 
-O microservico usa autenticacao server-to-server por OAuth2/JWT emitido pelo Microsoft Entra ID. Ele valida localmente o JWT recebido e nao aceita bearer token fixo nem assinatura estatica como autenticacao funcional.
+As rotas operacionais usam autenticacao local de integracao confiavel, com token opaco emitido pelo proprio microservico. JWT Entra M2M de consumidor nao e aceito.
 
-Controles implementados:
+No modelo alvo, o microservico nao confia em `X-Source-System` como identidade e nao usa token Microsoft Graph como token da API. Integracoes como Home Office usam `credential_id + client_secret` local para obter sessao em `POST /api/auth/token`; o secret e salvo apenas como hash.
 
-- JWT Bearer Entra ID com assinatura RSA validada via JWKS publico;
-- validacao de `iss`, `aud`, `tid`, `exp` e `nbf`;
-- resolucao do consumidor por `appid` ou `azp` mapeado para `entra_app_id`, com banco como fonte preferencial;
-- autorizacao por scope;
-- autorizacao por recurso via owner, equipe, setor, origem e operacao;
-- allowlist opcional de IP/CIDR por consumidor;
-- rate limiting para chamadas autenticadas;
+Permissoes de lideres/operadores devem ser equivalentes entre Home Office e Calendar Global. `source_system` e contexto/auditoria, nao fronteira de permissao. Criar, atualizar e deletar eventos em calendarios de terceiros depende de scopes, operations e grants no microservico.
+
+Fundacao implementada e validada: credenciais locais ficam em `api_consumer_credentials` com `secret_hash`; sessoes ficam em `auth_sessions` com `token_hash`. `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`, `GET /api/sync-status`, escritas principais (`POST/PATCH/DELETE /api/events`), acoes Graph (`respond`, `cancel`, `forward`), telemetry operacional e rotas administrativas `/api/sync*` aceitam token local. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
+
+`POST /api/auth/token` e a rota alvo de emissao de token operacional. O grant `trusted_application` autentica `credential_id + client_secret + source_system`, emite token opaco e registra auditoria segura. `POST /api/auth/service-login` permanece como alias legado/deprecated desse grant. O service nao retorna `secret_hash`, `token_hash`, secret bruto, nem token em auditoria. Falhas de credencial usam mensagem generica para nao revelar se o `credential_id` existe.
+
+O grant `trusted_application_user` valida tambem a identidade Microsoft/Entra do lider/usuario no microservico, resolve `calendar_accounts` por `entra_object_id + entra_tenant_id` ou `owner_email` normalizado e deriva permissoes de `calendar_access_profile_id`. O microservico nao deve confiar em `actor_email`, `leader_email`, `X-Source-System` ou payload como prova de identidade.
+
+Nas escritas principais de eventos, a autorizacao e por ator e calendario alvo: o perfil do lider/operador define se ele pode criar, atualizar ou deletar na propria conta, equipe, setor ou todos. `source_system` continua em auditoria e semantica funcional, mas nao e fronteira primaria de permissao. Tokens locais `trusted_application` tecnicos sao bloqueados para escrita por padrao, salvo grant tecnico explicito futuro.
+
+As rotas `GET /api/auth/me`, `POST /api/auth/refresh` e `POST /api/auth/logout` validam o token opaco contra `auth_sessions`. O refresh usa transacao e bloqueio da sessao antiga, rotaciona o token uma unica vez, revalida o ator e nunca ultrapassa `absolute_expires_at`; logout revoga apenas a sessao atual. Auditoria registra ids de sessao/consumer e contexto seguro, nunca token bruto, `token_hash`, secrets ou hashes.
+
+Controles operacionais ativos:
+
+- token opaco de sessao validado por hash;
+- autorizacao por scope, operacao e grants persistidos;
+- validacao de contexto `X-Source-System`;
+- rate limiting, auditoria e sanitizacao.
 - rate limiting para tentativas invalidas repetidas;
+- rate limiting dedicado para login e refresh operacional;
+- limite absoluto por cadeia de sessao;
+- limpeza agendada de sessoes expiradas/revogadas antigas;
 - auditoria persistida das negacoes relevantes;
 - sanitizacao de logs, auditoria e mensagens de erro.
+
+Controles implementados para o modelo local:
+
+- credenciais locais por integracao;
+- `client_secret_hash` em banco, nunca secret bruto;
+- token operacional opaco salvo apenas como `token_hash`;
+- TTL e refresh com rotacao;
+- revogacao por sessao e por credencial;
+- scopes, operations e grants reaproveitados de `api_consumers*`;
+- auditoria com `consumer_id`, `source_system`, `auth_mode`, alvo e metadados de ator informados pelo consumidor.
 
 ## Seguranca do painel administrativo
 
@@ -68,9 +92,13 @@ php artisan admin:bootstrap-user --email=admin@empresa.com --name="Admin Empresa
 php artisan admin:list-users
 ```
 
-## Cadastro de Consumidores
+## Cadastro de Consumidores e Integracoes
 
-Os consumidores sao persistidos no banco nas tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants`. O JWT identifica o App Registration chamador; os grants continuam no servidor. `INTERNAL_AUTH_CONSUMERS_JSON` e bootstrap/fallback emergencial e deve ser sincronizado via CLI.
+Os consumidores sao persistidos no banco nas tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants`.
+
+No estado atual legado, o JWT identifica o App Registration chamador por `entra_app_id`. No modelo alvo, `api_consumers` deve representar a integracao confiavel local e uma tabela complementar de credenciais deve guardar `credential_id` e `client_secret_hash`.
+
+`INTERNAL_AUTH_CONSUMERS_JSON` deve permanecer apenas como bootstrap/fallback transicional enquanto a gestao local de credenciais nao estiver implementada.
 
 Estrutura minima:
 
@@ -111,23 +139,23 @@ Capabilities opcionais por consumidor:
 
 - `organization_override`: permite que o consumidor envie `organization` nos writes de eventos.
 
+Capabilities nao devem substituir grants. Se Home Office e Calendar Global tiverem os mesmos grants, devem ter o mesmo alcance operacional de lider para `POST`, update e delete em calendarios de terceiros.
+
 Se a configuracao critica estiver ausente ou invalida, a API protegida responde com `503 INTERNAL_SECURITY_CONFIGURATION_ERROR`.
 
 ## Contrato Obrigatorio de Requisicao
 
-Toda rota protegida exige:
-
 ```http
-Authorization: Bearer <jwt-emitido-pelo-entra>
+Authorization: Bearer <token_opaco_emitido_pelo_microservico>
 ```
 
-`X-Source-System` pode ser enviado como contexto contratual auxiliar, mas nao e identidade e nao substitui o JWT.
+`X-Source-System` pode ser enviado como contexto contratual auxiliar, mas nao e identidade e nao substitui a sessao local.
 
 ## Swagger Authorize e Tipos de Token
 
 O botao **Authorize** do Swagger injeta `Authorization: Bearer ...` nas chamadas executadas pela UI. O token correto depende da rota:
 
-- API server-to-server (`/api/events*`, `/api/calendar-view`, `/api/sync-status`, `/api/sync*`): use token Entra `client_credentials` do consumidor, com `aud` igual a `ENTRA_EXPECTED_AUDIENCE` e `appid`/`azp` mapeado em `api_consumers.entra_app_id`.
+- API operacional alvo (`/api/events*`, `/api/calendar-view`, `/api/sync-status`, `/api/sync*`): usar token opaco retornado por `POST /api/auth/token`.
 - Admin API (`/api/admin/*`): use token opaco de sessao administrativa retornado por `POST /api/admin/auth/login` ou `POST /api/admin/auth/entra-login`. Esse token nao e JWT e o banco guarda somente `token_hash`.
 - Login humano SSO admin: o frontend obtem token interativo via MSAL e envia para `POST /api/admin/auth/entra-login`; o backend emite sessao admin local. Esse token humano nao deve ser usado diretamente nas rotas operacionais.
 - Microsoft Graph direto: token para `https://graph.microsoft.com`; serve para chamadas ao Graph fora deste microservico e nao autentica a API interna.
@@ -136,25 +164,21 @@ Para diagnostico seguro, use `POST /api/admin/security/jwt/inspect` ou a tela **
 
 ## Como Validar Manualmente
 
-1. Solicite token no Entra ID usando `client_credentials`.
-2. Use `scope=api://calendar-global-api/.default`.
-3. Envie o token em `Authorization`.
+1. Solicite sessao local em `POST /api/auth/token`.
+2. Envie o token opaco em `Authorization`.
 
-```http
-Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIs...
-X-Source-System: calendar_global
-```
+JWT Entra M2M de consumidor, token Microsoft Graph e sessao administrativa nao sao aceitos como token operacional.
 
 ## Rotacao de Credenciais
 
-A rotacao agora acontece no Microsoft Entra ID:
+1. crie novo secret local para a integracao no painel/admin ou CLI;
+2. exiba o secret uma unica vez;
+3. salve apenas `client_secret_hash`;
+4. atualize o backend consumidor;
+5. valide `/api/auth/token` e chamadas operacionais;
+6. revogue o secret antigo.
 
-1. crie um novo client secret no App Registration consumidor;
-2. atualize o backend consumidor;
-3. valide chamadas por `request_id`, `consumer_id` e `source_system`;
-4. remova ou expire o client secret antigo no Entra.
-
-Nao reutilize o mesmo App Registration ou secret entre consumidores e ambientes.
+Nao reutilize a mesma credencial local entre consumidores e ambientes.
 
 ## Rate Limiting e Abuso
 
@@ -236,7 +260,6 @@ Tambem mascara padroes textuais como:
 
 `ENTRA_JWT_INVALID_AUDIENCE`
 
-- `aud` nao bate com `ENTRA_EXPECTED_AUDIENCE`
 
 `ENTRA_JWT_INVALID_ISSUER` ou `ENTRA_JWT_INVALID_TENANT`
 

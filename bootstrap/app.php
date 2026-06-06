@@ -1,9 +1,11 @@
 <?php
 
-use App\Http\Middleware\AuthenticateInternalRequest;
-use App\Http\Middleware\AuthenticateAdminRequest;
 use App\Http\Middleware\ApplyInternalRateLimit;
+use App\Http\Middleware\ApplyAuthEndpointRateLimit;
 use App\Http\Middleware\AuditConsumerRequest;
+use App\Http\Middleware\AuthenticateAdminRequest;
+use App\Http\Middleware\AuthenticateAppSession;
+use App\Http\Middleware\AuthenticateOperationalRequest;
 use App\Http\Middleware\AuthorizeAdminPermission;
 use App\Http\Middleware\AuthorizeInternalConsumer;
 use App\Http\Middleware\AuthorizeInternalOperation;
@@ -11,12 +13,14 @@ use App\Http\Middleware\AuthorizeInternalScope;
 use App\Http\Middleware\AuthorizeSyncAdministration;
 use App\Http\Middleware\SetRequestContext;
 use App\Http\Middleware\ValidateInternalRequestOrigin;
-use App\Support\Http\ApiErrorResponse;
 use App\Support\Http\AdminApiResponse;
+use App\Support\Http\ApiErrorResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -26,7 +30,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->api(prepend: [SetRequestContext::class]);
         $middleware->alias([
-            'internal.auth' => AuthenticateInternalRequest::class,
+            'operational.auth' => AuthenticateOperationalRequest::class,
+            'app.auth' => AuthenticateAppSession::class,
+            'app.auth.rate_limit' => ApplyAuthEndpointRateLimit::class,
             'internal.origin' => ValidateInternalRequestOrigin::class,
             'internal.rate_limit' => ApplyInternalRateLimit::class,
             'internal.audit' => AuditConsumerRequest::class,
@@ -40,16 +46,16 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request, \Throwable $throwable) => $request->is('api/*') || $request->expectsJson()
+            fn (Request $request, Throwable $throwable) => $request->is('api/*') || $request->expectsJson()
         );
 
-        $exceptions->render(function (\Throwable $throwable, Request $request) {
+        $exceptions->render(function (Throwable $throwable, Request $request) {
             if (! $request->is('api/*') && ! $request->expectsJson()) {
                 return null;
             }
 
             if ($request->is('api/admin/*')) {
-                if ($throwable instanceof \Illuminate\Validation\ValidationException) {
+                if ($throwable instanceof ValidationException) {
                     return AdminApiResponse::error(
                         request: $request,
                         code: 'admin.validation_failed',
@@ -59,7 +65,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     );
                 }
 
-                if ($throwable instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                if ($throwable instanceof HttpExceptionInterface) {
                     $status = $throwable->getStatusCode();
 
                     return AdminApiResponse::error(
