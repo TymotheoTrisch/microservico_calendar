@@ -8,6 +8,7 @@ import {
   LogOut,
   Network,
   ScanSearch,
+  TestTube2,
   ShieldCheck,
   ShieldPlus,
   TriangleAlert,
@@ -34,6 +35,7 @@ const menu = [
   { to: '/admin/security/roles', label: 'Roles técnicas', icon: ShieldCheck },
   { to: '/admin/security/sessions', label: 'Sessões', icon: Users },
   { to: '/admin/security/jwt', label: 'Tokens', icon: ScanSearch },
+  { to: '/admin/security/operational-token-test', label: 'Teste auth usuário', icon: TestTube2 },
 ];
 
 export function AdminLayout() {
