@@ -12,20 +12,12 @@ Microservico corporativo API-only em `PHP 8.4` + `Laravel 12` para integrar cale
 
 ## Como ler a documentacao
 
-- Visao geral: `docs/deploy/overview.md`
-- Arquitetura: `docs/deploy/architecture.md`
-- Modelo de dominio: `docs/deploy/domain-model.md`
-- Guia humano da API: `docs/deploy/api-guide.md`
-- Autenticacao externa OAuth2/JWT Entra ID: `docs/deploy/authentication.md`
-- Sincronizacao: `docs/deploy/synchronization.md`
-- Integracao Home Office: `docs/deploy/consumer-home-office.md`
-- Integracao Calendario Global: `docs/deploy/consumer-calendar-global.md`
-- Execucao local: `docs/deploy/local-development.md`
-- Deploy Home Office: `docs/deploy/home-office-production.md`
-- Deploy Calendar Global: `docs/deploy/calendar-global-production.md`
-- Observabilidade: `docs/deploy/observability.md`
-- Boas praticas: `docs/deploy/best-practices.md`
-- OpenAPI canonico: `docs/deploy/openapi.yaml`
+Use [`docs/README.md`](docs/README.md) como indice. A documentacao esta separada
+em arquitetura, guias, integracoes, operacao e contrato OpenAPI. Trabalho futuro
+fica somente em [`docs/BACKLOG.md`](docs/BACKLOG.md).
+
+Agentes e colaboradores que alteram o repositorio devem ler
+[`AGENTS.md`](AGENTS.md) antes de iniciar.
 
 ## Resumo operacional
 
@@ -145,7 +137,3 @@ Leitura operacional, escrita principal de eventos, acoes Graph, telemetry operac
 - `POST /api/sync/jobs/{syncJobId}/reprocess`
 - `GET /swagger`
 - `GET /swagger/openapi.yaml`
-
-## Historico tecnico
-
-Os documentos em `docs/deploy/architecture/` continuam relevantes como historico de implementacao e auditoria, mas nao sao mais a porta de entrada principal para onboarding ou integracao.
