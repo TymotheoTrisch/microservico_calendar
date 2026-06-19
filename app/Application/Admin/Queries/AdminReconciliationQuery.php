@@ -30,15 +30,8 @@ final class AdminReconciliationQuery
     public function findings(array $filters): array
     {
         $query = CalendarEventReconciliationFindingModel::query()->with(['event', 'account']);
-        $readableAccountIds = $this->calendarAccess->readableAccountIds();
 
-        $query->where(function (Builder $scope) use ($readableAccountIds): void {
-            if ($readableAccountIds !== []) {
-                $scope->whereIn('calendar_account_id', $readableAccountIds);
-            }
-
-            $scope->orWhereHas('event', fn (Builder $event) => $this->calendarAccess->applyReadableEvents($event));
-        });
+        $this->applyReadableFindingScope($query);
 
         foreach (['status', 'severity', 'finding_code', 'recommended_action', 'calendar_account_id', 'calendar_event_id'] as $field) {
             if (($filters[$field] ?? null) !== null && $filters[$field] !== '') {
@@ -48,6 +41,14 @@ final class AdminReconciliationQuery
 
         if (($filters['owner_email'] ?? null) !== null && $filters['owner_email'] !== '') {
             $query->whereRaw('lower(owner_email) like ?', ['%'.mb_strtolower((string) $filters['owner_email']).'%']);
+        }
+
+        if (($filters['source_system'] ?? null) !== null && $filters['source_system'] !== '') {
+            $sourceSystem = (string) $filters['source_system'];
+            $query->where(function (Builder $inner) use ($sourceSystem): void {
+                $inner->whereHas('event', fn (Builder $event): Builder => $event->where('source_system', $sourceSystem))
+                    ->orWhereHas('account', fn (Builder $account): Builder => $account->where('source_system', $sourceSystem));
+            });
         }
 
         if (($filters['search'] ?? null) !== null && $filters['search'] !== '') {
@@ -85,7 +86,14 @@ final class AdminReconciliationQuery
     {
         $finding = $this->scopedFindingsQuery()->with(['event', 'account'])->find($id);
 
-        return $finding instanceof CalendarEventReconciliationFindingModel ? $this->map($finding) : null;
+        if (! $finding instanceof CalendarEventReconciliationFindingModel) {
+            return null;
+        }
+
+        $eventId = (string) ($finding->getAttribute('calendar_event_id') ?? '');
+        $latestJobs = $this->latestJobsByEventId($eventId !== '' ? [$eventId] : []);
+
+        return $this->map($finding, $latestJobs[$eventId] ?? null);
     }
 
     /**
@@ -95,14 +103,30 @@ final class AdminReconciliationQuery
     {
         $activeStatuses = ['open', 'reopened', 'failed_repair', 'running_action'];
         $base = $this->scopedFindingsQuery()->whereIn('status', $activeStatuses);
-        $resolved24h = $this->scopedFindingsQuery()
-            ->where('status', 'resolved')
-            ->where('resolved_at', '>=', now()->subDay())
-            ->count();
-        $reopened24h = $this->scopedFindingsQuery()
-            ->where('status', 'reopened')
-            ->where('updated_at', '>=', now()->subDay())
-            ->count();
+        $staleThreshold = now()->subMinutes((int) config('services.reconciliation.stale_processing_minutes', 30));
+        $activeSummary = (clone $base)
+            ->selectRaw(
+                'count(*) as total_open, '.
+                "sum(case when severity = 'critical' then 1 else 0 end) as total_critical, ".
+                "sum(case when severity = 'error' then 1 else 0 end) as total_error, ".
+                "sum(case when severity = 'warning' then 1 else 0 end) as total_warning, ".
+                "sum(case when severity = 'info' then 1 else 0 end) as total_info, ".
+                'sum(case when auto_repairable = ? and safe_to_run = ? then 1 else 0 end) as total_auto_repairable, '.
+                'sum(case when auto_repairable = ? or safe_to_run = ? then 1 else 0 end) as total_manual_review, '.
+                "sum(case when status = 'running_action' and action_started_at <= ? then 1 else 0 end) as stale_findings_count",
+                [true, true, false, false, $staleThreshold],
+            )
+            ->first();
+        $last24h = now()->subDay();
+        $recentSummary = $this->scopedFindingsQuery()
+            ->selectRaw(
+                "sum(case when status = 'resolved' and resolved_at >= ? then 1 else 0 end) as resolved_24h, ".
+                "sum(case when status = 'reopened' and updated_at >= ? then 1 else 0 end) as reopened_24h",
+                [$last24h, $last24h],
+            )
+            ->first();
+        $resolved24h = (int) ($recentSummary?->getAttribute('resolved_24h') ?? 0);
+        $reopened24h = (int) ($recentSummary?->getAttribute('reopened_24h') ?? 0);
         $lastScheduler = AuditLogModel::query()
             ->where('entity_type', 'calendar_event_reconciliation_scheduler')
             ->whereIn('operation_type', ['scheduler_finished', 'scheduler_failed'])
@@ -141,19 +165,17 @@ final class AdminReconciliationQuery
             ->values()
             ->all();
 
-        $critical = (clone $base)->where('severity', 'critical')->count();
-        $error = (clone $base)->where('severity', 'error')->count();
-        $manualReview = (clone $base)->where(function (Builder $query): void {
-            $query->where('auto_repairable', false)->orWhere('safe_to_run', false);
-        })->count();
+        $critical = (int) ($activeSummary?->getAttribute('total_critical') ?? 0);
+        $error = (int) ($activeSummary?->getAttribute('total_error') ?? 0);
+        $manualReview = (int) ($activeSummary?->getAttribute('total_manual_review') ?? 0);
 
         return [
-            'total_open' => (clone $base)->count(),
+            'total_open' => (int) ($activeSummary?->getAttribute('total_open') ?? 0),
             'total_critical' => $critical,
             'total_error' => $error,
-            'total_warning' => (clone $base)->where('severity', 'warning')->count(),
-            'total_info' => (clone $base)->where('severity', 'info')->count(),
-            'total_auto_repairable' => (clone $base)->where('auto_repairable', true)->where('safe_to_run', true)->count(),
+            'total_warning' => (int) ($activeSummary?->getAttribute('total_warning') ?? 0),
+            'total_info' => (int) ($activeSummary?->getAttribute('total_info') ?? 0),
+            'total_auto_repairable' => (int) ($activeSummary?->getAttribute('total_auto_repairable') ?? 0),
             'total_manual_review' => $manualReview,
             'total_ignored' => $this->scopedFindingsQuery()->where('status', 'ignored')->count(),
             'total_resolved_24h' => $resolved24h,
@@ -161,10 +183,7 @@ final class AdminReconciliationQuery
             'top_finding_codes' => $topCodes,
             'top_owner_emails' => $topOwners,
             'top_calendar_accounts' => $topAccounts,
-            'stale_findings_count' => (clone $base)
-                ->where('status', 'running_action')
-                ->where('action_started_at', '<=', now()->subMinutes((int) config('services.reconciliation.stale_processing_minutes', 30)))
-                ->count(),
+            'stale_findings_count' => (int) ($activeSummary?->getAttribute('stale_findings_count') ?? 0),
             'last_scheduler_run' => $this->formatDate($lastScheduler?->getAttribute('created_at')),
             'last_scheduler_status' => $lastScheduler?->getAttribute('status'),
             'scheduler_enabled' => (bool) config('services.reconciliation.scheduler_enabled', false),
@@ -204,14 +223,15 @@ final class AdminReconciliationQuery
     private function scopedFindingsQuery(): Builder
     {
         $query = CalendarEventReconciliationFindingModel::query();
-        $readableAccountIds = $this->calendarAccess->readableAccountIds();
 
-        return $query->where(function (Builder $scope) use ($readableAccountIds): void {
-            if ($readableAccountIds !== []) {
-                $scope->whereIn('calendar_account_id', $readableAccountIds);
-            }
+        return $this->applyReadableFindingScope($query);
+    }
 
-            $scope->orWhereHas('event', fn (Builder $event) => $this->calendarAccess->applyReadableEvents($event));
+    private function applyReadableFindingScope(Builder $query): Builder
+    {
+        return $query->where(function (Builder $scope): void {
+            $scope->where(fn (Builder $account) => $this->calendarAccess->applyReadableAccountIdScope($account, 'calendar_account_id'))
+                ->orWhereHas('event', fn (Builder $event) => $this->calendarAccess->applyReadableEvents($event));
         });
     }
 
@@ -257,12 +277,24 @@ final class AdminReconciliationQuery
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = max(1, min(100, (int) ($filters['per_page'] ?? 25)));
         $total = (clone $query)->count();
+        $findings = $query
+            ->forPage($page, $perPage)
+            ->get();
+        $latestJobs = $this->latestJobsByEventId(
+            $findings
+                ->pluck('calendar_event_id')
+                ->filter()
+                ->map(static fn ($id): string => (string) $id)
+                ->values()
+                ->all(),
+        );
 
         return [
-            'items' => $query
-                ->forPage($page, $perPage)
-                ->get()
-                ->map(fn (CalendarEventReconciliationFindingModel $finding): array => $this->map($finding))
+            'items' => $findings
+                ->map(fn (CalendarEventReconciliationFindingModel $finding): array => $this->map(
+                    $finding,
+                    $latestJobs[(string) $finding->getAttribute('calendar_event_id')] ?? null,
+                ))
                 ->values()
                 ->all(),
             'pagination' => [
@@ -277,7 +309,7 @@ final class AdminReconciliationQuery
     /**
      * @return array<string, mixed>
      */
-    private function map(CalendarEventReconciliationFindingModel $finding): array
+    private function map(CalendarEventReconciliationFindingModel $finding, ?SyncJobModel $latestJob = null): array
     {
         $payload = $this->reconciliation->mapFinding($finding);
         $event = $finding->event;
@@ -301,14 +333,6 @@ final class AdminReconciliationQuery
             'sector_code' => $account->getAttribute('sector_code'),
             'sector_name' => $account->getAttribute('sector_name'),
         ] : null;
-        $latestJob = SyncJobModel::query()
-            ->where(function (Builder $query) use ($finding): void {
-                $eventId = (string) $finding->getAttribute('calendar_event_id');
-                $query->where('payload->event_id', $eventId)
-                    ->orWhere('payload->calendar_event_id', $eventId);
-            })
-            ->orderByDesc('updated_at')
-            ->first();
         $payload['latest_job'] = $latestJob instanceof SyncJobModel ? [
             'id' => $latestJob->getAttribute('id'),
             'job_type' => $latestJob->getAttribute('job_type'),
@@ -323,6 +347,42 @@ final class AdminReconciliationQuery
         ];
 
         return $payload;
+    }
+
+    /**
+     * @param  array<int, string>  $eventIds
+     * @return array<string, SyncJobModel>
+     */
+    private function latestJobsByEventId(array $eventIds): array
+    {
+        if ($eventIds === []) {
+            return [];
+        }
+
+        return SyncJobModel::query()
+            ->where(function (Builder $query) use ($eventIds): void {
+                $query->whereIn('payload->event_id', $eventIds)
+                    ->orWhereIn('payload->calendar_event_id', $eventIds);
+            })
+            ->orderByRaw('coalesce(finished_at, started_at, created_at, updated_at) desc')
+            ->orderByDesc('created_at')
+            ->get()
+            ->unique(function (SyncJobModel $job): string {
+                $payload = $job->getAttribute('payload');
+
+                return is_array($payload)
+                    ? (string) ($payload['event_id'] ?? $payload['calendar_event_id'] ?? $job->getAttribute('id'))
+                    : (string) $job->getAttribute('id');
+            })
+            ->mapWithKeys(function (SyncJobModel $job): array {
+                $payload = $job->getAttribute('payload');
+                $eventId = is_array($payload)
+                    ? (string) ($payload['event_id'] ?? $payload['calendar_event_id'] ?? '')
+                    : '';
+
+                return $eventId !== '' ? [$eventId => $job] : [];
+            })
+            ->all();
     }
 
     /**
