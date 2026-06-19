@@ -1,21 +1,39 @@
 import { useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import { adminApi } from '../api/adminApi';
-import { DataTable } from '../shared/components/DataTable';
-import { FilterBar } from '../shared/components/FilterBar';
-import { JsonPreview } from '../shared/components/JsonPreview';
+import { JobsFilters } from '../features/jobs/JobsFilters';
+import { JobsSummary } from '../features/jobs/JobsSummary';
+import { JobsTable } from '../features/jobs/JobsTable';
+import { accountLabel, calendarAccountOptions, formatDate, formatJobType, formatSource, numberValue, text } from '../features/jobs/jobFormatters';
+import { activeFilterCount } from '../features/jobs/jobsState';
+import { DataListToolbar } from '../shared/components/DataListToolbar';
+import { ExportButtons } from '../shared/components/ExportButtons';
 import { PageHeader } from '../shared/components/PageHeader';
-import { StatusBadge } from '../shared/components/StatusBadge';
+import { Pagination } from '../shared/components/Pagination';
 import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
-import { formatOperationalDateTime } from '../shared/formatters/dateTime';
+import { sourceSystemSelectOptions, useSourceSystemOptions } from '../shared/hooks/useSourceSystemOptions';
 import type { AdminListFilters } from '../types/admin';
 
+const DEFAULT_FILTERS: AdminListFilters = { page: 1, per_page: 25 };
+
 export function JobsPage() {
-  const [filters, setFilters] = useState<AdminListFilters>({ page: 1, per_page: 25 });
+  const [filters, setFilters] = useState<AdminListFilters>(DEFAULT_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: ['admin-jobs', filters], queryFn: () => adminApi.jobs(filters) });
+  const query = useQuery({
+    queryKey: ['admin-jobs', filters],
+    queryFn: () => adminApi.jobs(filters),
+    staleTime: 15000,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+  });
+  const accountsQuery = useQuery({
+    queryKey: ['admin-jobs-account-options'],
+    queryFn: () => adminApi.calendarAccounts({ page: 1, per_page: 100 }),
+    staleTime: 5 * 60 * 1000,
+  });
   const reprocess = useMutation({
     mutationFn: adminApi.reprocessJob,
     onSuccess: async () => {
@@ -23,79 +41,114 @@ export function JobsPage() {
       await queryClient.invalidateQueries({ queryKey: ['admin-sync-status'] });
     },
   });
+  const acknowledge = useMutation({
+    mutationFn: adminApi.acknowledgeJob,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin-jobs'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin-sync-status'] });
+      await queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+    },
+  });
   const items = useMemo(() => query.data?.items ?? [], [query.data?.items]);
+  const accountOptions = useMemo(() => calendarAccountOptions(accountsQuery.data?.items ?? []), [accountsQuery.data?.items]);
+  const availableSourceOptions = useSourceSystemOptions();
+  const sourceOptions = sourceSystemSelectOptions(availableSourceOptions, filters.source_system);
+  const summary = query.data?.summary ?? {};
+  const total = query.data?.pagination?.total ?? items.length;
+  const activeFiltersCount = activeFilterCount(filters, ['search', 'page', 'per_page']);
+
+  function updateFilter(key: keyof AdminListFilters, value: string) {
+    setFilters((current) => ({ ...current, [key]: value, page: 1 }));
+  }
+
+  function updateStatusFilter(value: string) {
+    setFilters((current) => {
+      const next: AdminListFilters = { ...current, status: value, page: 1 };
+      if (value !== 'failed') {
+        next.acknowledgement_status = undefined;
+      }
+      return next;
+    });
+  }
 
   return (
     <>
-      <PageHeader title="Jobs" description="Monitor operacional de sincronização, publicação Graph e reprocessamento controlado." />
+      <PageHeader title="Jobs" description="Monitor operacional de trabalhos de sincronização, publicação Graph e reprocessamento controlado." />
       <div className="space-y-4">
-        <FilterBar search={filters.search} onSearchChange={(search) => setFilters((current) => ({ ...current, search, page: 1 }))} onClear={() => setFilters({ page: 1, per_page: 25 })}>
-          <select className="h-10 rounded-md border border-border px-3 text-sm" value={filters.status ?? ''} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value, page: 1 }))}>
-            <option value="">Todos os status</option>
-            <option value="pending">Pendente</option>
-            <option value="queued">Na fila</option>
-            <option value="processing">Processando</option>
-            <option value="running">Em execução</option>
-            <option value="completed">Concluído</option>
-            <option value="failed">Falhou</option>
-          </select>
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="job_type" value={filters.job_type ?? ''} onChange={(event) => setFilters((current) => ({ ...current, job_type: event.target.value, page: 1 }))} />
-          <input className="h-10 rounded-md border border-border px-3 text-sm" placeholder="calendar_account_id" value={filters.calendar_account_id ?? ''} onChange={(event) => setFilters((current) => ({ ...current, calendar_account_id: event.target.value, page: 1 }))} />
-        </FilterBar>
+        <DataListToolbar
+          search={filters.search ?? ''}
+          activeFiltersCount={activeFiltersCount}
+          onSearchChange={(search) => setFilters((current) => ({ ...current, search: search || undefined, page: 1 }))}
+          onClearSearch={() => setFilters((current) => ({ ...current, search: undefined, page: 1 }))}
+          onOpenFilters={() => setFiltersOpen(true)}
+          actions={(
+            <>
+              <ExportButtons
+                items={items}
+                fileName="jobs"
+                columns={[
+                  { key: 'id', header: 'Trabalho', value: (item) => text(item.id) },
+                  { key: 'type', header: 'Tipo', value: (item) => formatJobType(item.job_type) },
+                  { key: 'status', header: 'Status', value: (item) => text(item.status) },
+                  { key: 'source', header: 'Origem', value: (item) => formatSource(item.source_system) },
+                  { key: 'provider', header: 'Provider', value: (item) => formatSource(item.provider) },
+                  { key: 'account', header: 'Conta Outlook', value: (item) => accountLabel(item.calendar_account_id, accountOptions) },
+                  { key: 'processed', header: 'Processados', value: (item) => numberValue(item.processed_count) },
+                  { key: 'failed', header: 'Falhas', value: (item) => numberValue(item.failed_count) },
+                  { key: 'error', header: 'Erro', value: (item) => text(item.error_code) },
+                  { key: 'updated', header: 'Atualizado', value: (item) => formatDate(item.updated_at) },
+                ]}
+              />
+              <Button type="button" variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>
+                <RefreshCw className={query.isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+                {query.isFetching ? 'Atualizando...' : 'Atualizar'}
+              </Button>
+            </>
+          )}
+        />
+
+        <JobsSummary items={items} reprocessPending={reprocess.isPending} summary={summary} total={total} />
+
         {query.isLoading ? <LoadingState label="Carregando jobs..." /> : null}
         {query.isError ? <ErrorState message={query.error.message} /> : null}
         {reprocess.isError ? <ErrorState message={reprocess.error.message} /> : null}
+        {acknowledge.isError ? <ErrorState message={acknowledge.error.message} /> : null}
         {reprocess.isSuccess ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">Reprocessamento solicitado.</div> : null}
+        {acknowledge.isSuccess ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">Job marcado como visto.</div> : null}
+
         {query.data ? (
           <>
-            <DataTable
+            <JobsTable
+              acknowledgePending={acknowledge.isPending}
+              acknowledgedJobId={acknowledge.variables}
+              accountOptions={accountOptions}
               items={items}
-              emptyMessage="Nenhum job encontrado."
-              columns={[
-                {
-                  key: 'id',
-                  header: 'Job',
-                  render: (item) =>
-                    item.id ? (
-                      <Link className="font-mono text-xs font-semibold text-accent hover:underline" to={`/admin/jobs/${String(item.id)}`}>
-                        {String(item.id)}
-                      </Link>
-                    ) : (
-                      '-'
-                    ),
-                },
-                { key: 'type', header: 'Tipo', render: (item) => String(item.job_type ?? '-') },
-                { key: 'status', header: 'Status', render: (item) => <StatusBadge value={item.status} /> },
-                { key: 'account', header: 'Conta', render: (item) => <span className="font-mono text-xs">{String(item.calendar_account_id ?? '-')}</span> },
-                { key: 'error', header: 'Erro', render: (item) => String(item.error_code ?? '-') },
-                { key: 'updated', header: 'Atualizado', render: (item) => formatOperationalDateTime(item.updated_at) },
-                {
-                  key: 'actions',
-                  header: 'Ações',
-                  render: (item) =>
-                    item.status === 'failed' && item.id ? (
-                      <Button
-                        className="h-8 px-2"
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm('Confirmar reprocessamento deste job falho?')) {
-                            reprocess.mutate(String(item.id));
-                          }
-                        }}
-                        disabled={reprocess.isPending}
-                      >
-                        Reprocessar
-                      </Button>
-                    ) : (
-                      '-'
-                    ),
-                },
-              ]}
+              onAcknowledge={(jobId) => acknowledge.mutate(jobId)}
+              onReprocess={(jobId) => reprocess.mutate(jobId)}
+              reprocessPending={reprocess.isPending}
             />
-            {items[0] ? <JsonPreview title="Ver payload técnico do job mais recente" data={items[0]} /> : null}
+            <Pagination
+              page={query.data.pagination?.page ?? 1}
+              lastPage={query.data.pagination?.last_page ?? 1}
+              perPage={query.data.pagination?.per_page ?? filters.per_page}
+              total={query.data.pagination?.total}
+              onPage={(page) => setFilters((current) => ({ ...current, page }))}
+              onPerPage={(per_page) => setFilters((current) => ({ ...current, per_page, page: 1 }))}
+            />
           </>
         ) : null}
       </div>
+      {filtersOpen ? (
+        <JobsFilters
+          accountOptions={accountOptions}
+          filters={filters}
+          sourceOptions={sourceOptions}
+          onChange={updateFilter}
+          onClose={() => setFiltersOpen(false)}
+          onReset={() => setFilters(DEFAULT_FILTERS)}
+          onStatusChange={updateStatusFilter}
+        />
+      ) : null}
     </>
   );
 }
