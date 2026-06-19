@@ -23,9 +23,7 @@ final class AdminCalendarAccountScopeResolver
             return $query;
         }
 
-        $ids = $this->readableAccountIds($actor);
-
-        return $ids === [] ? $query->whereRaw('1 = 0') : $query->whereIn('id', $ids);
+        return $this->applyAccountIdScope($query, 'id', 'read', $actor);
     }
 
     public function applyReadableEvents(Builder $query, ?AdminActor $actor = null): Builder
@@ -34,9 +32,34 @@ final class AdminCalendarAccountScopeResolver
             return $query;
         }
 
-        $ids = $this->readableAccountIds($actor);
+        return $this->applyAccountIdScope($query, 'calendar_account_id', 'read', $actor);
+    }
 
-        return $ids === [] ? $query->whereRaw('1 = 0') : $query->whereIn('calendar_account_id', $ids);
+    public function applyReadableAccountIdScope(Builder $query, string $column, ?AdminActor $actor = null): Builder
+    {
+        if ($this->canReadAll($actor)) {
+            return $query;
+        }
+
+        return $this->applyAccountIdScope($query, $column, 'read', $actor);
+    }
+
+    public function applyWritableAccountIdScope(Builder $query, string $column, ?AdminActor $actor = null): Builder
+    {
+        if ($this->canWriteAll($actor)) {
+            return $query;
+        }
+
+        return $this->applyAccountIdScope($query, $column, 'write', $actor);
+    }
+
+    public function applyReadableEventIdScope(Builder $query, string $column, ?AdminActor $actor = null): Builder
+    {
+        if ($this->canReadAll($actor)) {
+            return $query;
+        }
+
+        return $query->whereIn($column, $this->readableEventsQuery($actor)->select('id'));
     }
 
     public function canReadEvent(string $eventId, ?AdminActor $actor = null): bool
@@ -53,7 +76,12 @@ final class AdminCalendarAccountScopeResolver
             return CalendarAccountModel::withTrashed()->where('id', $accountId)->exists();
         }
 
-        return in_array($accountId, $this->readableAccountIds($actor), true);
+        return $this->applyAccountIdScope(
+            CalendarAccountModel::query()->where('id', $accountId),
+            'id',
+            'read',
+            $actor,
+        )->exists();
     }
 
     public function canReadAll(?AdminActor $actor = null): bool
@@ -100,7 +128,12 @@ final class AdminCalendarAccountScopeResolver
             return CalendarAccountModel::withTrashed()->where('id', $accountId)->exists();
         }
 
-        return in_array($accountId, $this->writableAccountIds($actor), true);
+        return $this->applyAccountIdScope(
+            CalendarAccountModel::query()->where('id', $accountId),
+            'id',
+            'write',
+            $actor,
+        )->exists();
     }
 
     /**
@@ -247,32 +280,32 @@ final class AdminCalendarAccountScopeResolver
     {
         $actor ??= $this->actor();
 
+        if ($this->actorHasPlatformAdminRole($actor)) {
+            return CalendarAccountModel::query()->pluck('id')->map(static fn ($id): string => (string) $id)->all();
+        }
+
         if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
             $source = CalendarAccountModel::query()->find($actor->calendarAccountId);
             $profile = $source instanceof CalendarAccountModel ? $this->profiles->profileForAccount($source) : null;
 
             return $source instanceof CalendarAccountModel
-                ? $this->accountIdsForSource($source, $profile, $mode)
+                ? $this->accountScopeQueryForSource($source, $profile, $mode)->pluck('id')->map(static fn ($id): string => (string) $id)->all()
                 : [];
-        }
-
-        if ($this->actorHasPlatformAdminRole($actor)) {
-            return CalendarAccountModel::query()->pluck('id')->map(static fn ($id): string => (string) $id)->all();
         }
 
         return [];
     }
 
     /**
-     * @return array<int, string>
+     * @return Builder<CalendarAccountModel>
      */
-    private function accountIdsForSource(CalendarAccountModel $source, ?AdminCalendarAccessProfileModel $profile, string $mode): array
+    private function accountScopeQueryForSource(CalendarAccountModel $source, ?AdminCalendarAccessProfileModel $profile, string $mode): Builder
     {
         if ($this->permissions->profileCan($profile, $mode, 'all')) {
-            return CalendarAccountModel::query()->pluck('id')->map(static fn ($id): string => (string) $id)->all();
+            return CalendarAccountModel::query();
         }
 
-        $query = CalendarAccountModel::query()->where(function (Builder $scope) use ($source, $profile, $mode): void {
+        return CalendarAccountModel::query()->where(function (Builder $scope) use ($source, $profile, $mode): void {
             $hasRule = false;
 
             if ($this->permissions->profileCan($profile, $mode, 'own')) {
@@ -294,8 +327,36 @@ final class AdminCalendarAccountScopeResolver
                 $scope->whereRaw('1 = 0');
             }
         });
+    }
 
-        return $query->pluck('id')->map(static fn ($id): string => (string) $id)->all();
+    private function applyAccountIdScope(Builder $query, string $column, string $mode, ?AdminActor $actor = null): Builder
+    {
+        $actor ??= $this->actor();
+
+        if ($actor instanceof AdminActor && $actor->authMode === 'entra_calendar_account' && $actor->calendarAccountId !== null) {
+            $source = CalendarAccountModel::query()->find($actor->calendarAccountId);
+            $profile = $source instanceof CalendarAccountModel ? $this->profiles->profileForAccount($source) : null;
+
+            if (! $source instanceof CalendarAccountModel) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->whereIn($column, $this->accountScopeQueryForSource($source, $profile, $mode)->select('id'));
+        }
+
+        if ($this->actorHasPlatformAdminRole($actor)) {
+            return $query;
+        }
+
+        return $query->whereRaw('1 = 0');
+    }
+
+    /**
+     * @return Builder<CalendarEventModel>
+     */
+    private function readableEventsQuery(?AdminActor $actor = null): Builder
+    {
+        return $this->applyReadableEvents(CalendarEventModel::query(), $actor);
     }
 
     private function actor(): ?AdminActor

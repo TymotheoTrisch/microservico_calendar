@@ -3,7 +3,6 @@
 namespace App\Application\Admin\Support;
 
 use App\Application\Admin\Actions\AdminCalendarAccessService;
-use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -22,28 +21,11 @@ final readonly class AdminOperationalEntityScope
         $query = SyncJobModel::query();
 
         if (! $this->calendarAccess->canReadAll()) {
-            $accountIds = $this->calendarAccess->readableAccountIds();
-            $eventIds = $this->calendarAccess->applyReadableEvents(CalendarEventModel::query())
-                ->pluck('id')
-                ->map(static fn ($id): string => (string) $id)
-                ->all();
-
-            $query->where(function (Builder $scope) use ($accountIds, $eventIds): void {
-                if ($accountIds === [] && $eventIds === []) {
-                    $scope->whereRaw('1 = 0');
-
-                    return;
-                }
-
-                if ($accountIds !== []) {
-                    $scope->orWhereIn('calendar_account_id', $accountIds)
-                        ->orWhereIn('payload->calendar_account_id', $accountIds);
-                }
-
-                if ($eventIds !== []) {
-                    $scope->orWhereIn('payload->event_id', $eventIds)
-                        ->orWhereIn('payload->calendar_event_id', $eventIds);
-                }
+            $query->where(function (Builder $scope): void {
+                $scope->where(fn (Builder $inner) => $this->calendarAccess->applyReadableAccountIdScope($inner, 'calendar_account_id'))
+                    ->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableAccountIdScope($inner, 'payload->calendar_account_id'))
+                    ->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope($inner, 'payload->event_id'))
+                    ->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope($inner, 'payload->calendar_event_id'));
             });
         }
 
@@ -56,46 +38,37 @@ final readonly class AdminOperationalEntityScope
             return;
         }
 
-        $accountIds = $this->calendarAccess->readableAccountIds();
-        $eventIds = $this->calendarAccess->applyReadableEvents(CalendarEventModel::query())
-            ->pluck('id')
-            ->map(static fn ($id): string => (string) $id)
-            ->all();
         $table = $query->getModel()->getTable();
         $hasPayload = $this->schema->hasColumn($table, 'payload');
         $hasMetadata = $this->schema->hasColumn($table, 'metadata');
 
-        $query->where(function (Builder $scope) use ($accountIds, $eventIds, $hasPayload, $hasMetadata): void {
-            if ($accountIds === [] && $eventIds === []) {
-                $scope->whereRaw('1 = 0');
+        $query->where(function (Builder $scope) use ($hasPayload, $hasMetadata): void {
+            $scope->where(fn (Builder $inner) => $this->calendarAccess->applyReadableAccountIdScope(
+                $inner->where('entity_type', 'calendar_account'),
+                'entity_id',
+            ));
 
-                return;
+            if ($hasMetadata) {
+                $scope->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableAccountIdScope($inner, 'metadata->calendar_account_id'));
             }
 
-            if ($accountIds !== []) {
-                $scope->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_account')->whereIn('entity_id', $accountIds));
-
-                if ($hasMetadata) {
-                    $scope->orWhereIn('metadata->calendar_account_id', $accountIds);
-                }
-
-                if ($hasPayload) {
-                    $scope->orWhereIn('payload->calendar_account_id', $accountIds);
-                }
+            if ($hasPayload) {
+                $scope->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableAccountIdScope($inner, 'payload->calendar_account_id'));
             }
 
-            if ($eventIds !== []) {
-                $scope->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_event')->whereIn('entity_id', $eventIds));
+            $scope->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope(
+                $inner->where('entity_type', 'calendar_event'),
+                'entity_id',
+            ));
 
-                if ($hasMetadata) {
-                    $scope->orWhereIn('metadata->event_id', $eventIds)
-                        ->orWhereIn('metadata->calendar_event_id', $eventIds);
-                }
+            if ($hasMetadata) {
+                $scope->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope($inner, 'metadata->event_id'))
+                    ->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope($inner, 'metadata->calendar_event_id'));
+            }
 
-                if ($hasPayload) {
-                    $scope->orWhereIn('payload->event_id', $eventIds)
-                        ->orWhereIn('payload->calendar_event_id', $eventIds);
-                }
+            if ($hasPayload) {
+                $scope->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope($inner, 'payload->event_id'))
+                    ->orWhere(fn (Builder $inner) => $this->calendarAccess->applyReadableEventIdScope($inner, 'payload->calendar_event_id'));
             }
         });
     }

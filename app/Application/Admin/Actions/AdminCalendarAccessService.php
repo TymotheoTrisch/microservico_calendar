@@ -70,6 +70,21 @@ final class AdminCalendarAccessService
         return $this->scope->applyReadableEvents($query, $actor);
     }
 
+    public function applyReadableAccountIdScope(Builder $query, string $column, ?AdminActor $actor = null): Builder
+    {
+        return $this->scope->applyReadableAccountIdScope($query, $column, $actor);
+    }
+
+    public function applyWritableAccountIdScope(Builder $query, string $column, ?AdminActor $actor = null): Builder
+    {
+        return $this->scope->applyWritableAccountIdScope($query, $column, $actor);
+    }
+
+    public function applyReadableEventIdScope(Builder $query, string $column, ?AdminActor $actor = null): Builder
+    {
+        return $this->scope->applyReadableEventIdScope($query, $column, $actor);
+    }
+
     public function canReadEvent(string $eventId, ?AdminActor $actor = null): bool
     {
         return $this->scope->canReadEvent($eventId, $actor);
