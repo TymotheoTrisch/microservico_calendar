@@ -1,63 +1,191 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { adminApi } from '../api/adminApi';
-import { DataTable } from '../shared/components/DataTable';
+import { SecurityRoleDialog } from '../features/security-roles/SecurityRoleDialog';
+import { SecurityRolesFilters } from '../features/security-roles/SecurityRolesFilters';
+import { SecurityRolesTable } from '../features/security-roles/SecurityRolesTable';
+import { securityRoleColumns } from '../features/security-roles/securityRoleColumns';
+import {
+  emptySecurityRoleFilters,
+  emptySecurityRoleProfile,
+  profileActiveFiltersCount,
+  profileHasScope,
+  profileSearchText,
+  profileToInput,
+} from '../features/security-roles/securityRoleFormatters';
+import type { CalendarProfileFormInput, SecurityRoleDialogState } from '../features/security-roles/securityRoleTypes';
+import { DataListToolbar } from '../shared/components/DataListToolbar';
+import type { DataTableSort } from '../shared/components/DataTable';
+import { Pagination } from '../shared/components/Pagination';
 import { PageHeader } from '../shared/components/PageHeader';
 import { ErrorState, LoadingState } from '../shared/components/States';
+import { Button } from '../shared/components/ui/Button';
+import { sortTableItems } from '../shared/utils/tableSort';
+import type { AdminCalendarAccessProfile } from '../types/admin';
+
+const pageSizeOptions = [15, 25, 50, 100];
 
 export function SecurityRolesPage() {
-  const query = useQuery({ queryKey: ['admin-security-roles'], queryFn: adminApi.securityRoles });
+  const queryClient = useQueryClient();
   const profilesQuery = useQuery({ queryKey: ['admin-calendar-access-profiles'], queryFn: adminApi.calendarAccessProfiles });
+  const [dialog, setDialog] = useState<SecurityRoleDialogState | null>(null);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(25);
+  const [sort, setSort] = useState<DataTableSort>({ key: 'name', direction: 'asc' });
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [profileFilters, setProfileFilters] = useState(emptySecurityRoleFilters);
+
+  const saveProfileMutation = useMutation({
+    mutationFn: (input: CalendarProfileFormInput) => {
+      if (dialog?.mode === 'edit' && dialog.profile.id) {
+        return adminApi.updateCalendarAccessProfile(dialog.profile.id, input);
+      }
+
+      return adminApi.createCalendarAccessProfile(input);
+    },
+    onSuccess: async () => {
+      setDialog(null);
+      await queryClient.invalidateQueries({ queryKey: ['admin-calendar-access-profiles'] });
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({ profile, enabled }: { profile: AdminCalendarAccessProfile; enabled: boolean }) => {
+      if (!profile.id) throw new Error('Perfil sem identificador.');
+      return adminApi.updateCalendarAccessProfile(profile.id, { ...profileToInput(profile), enabled });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin-calendar-access-profiles'] });
+    },
+  });
+
+  const columns = useMemo(
+    () => securityRoleColumns(
+      statusMutation.isPending,
+      (profile) => setDialog({ mode: 'edit', profile }),
+      (profile, enabled) => statusMutation.mutate({ profile, enabled }),
+    ),
+    [statusMutation],
+  );
+  const filteredProfiles = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const items = profilesQuery.data ?? [];
+
+    if (term === '') return items;
+
+    return items.filter((item) => [
+      profileSearchText(item),
+    ].some((value) => String(value ?? '').toLowerCase().includes(term)));
+  }, [profilesQuery.data, search]);
+  const filteredByModal = useMemo(() => {
+    return filteredProfiles.filter((item) => {
+      if (profileFilters.status === 'enabled' && item.enabled === false) return false;
+      if (profileFilters.status === 'disabled' && item.enabled !== false) return false;
+      if (profileFilters.scope !== '' && !profileHasScope(item, profileFilters.scope)) return false;
+      return true;
+    });
+  }, [filteredProfiles, profileFilters]);
+  const sortedProfiles = useMemo(() => {
+    const column = columns.find((item) => item.key === sort.key);
+    if (!column) return filteredByModal;
+
+    return sortTableItems(filteredByModal, (item) => column.sortValue?.(item) ?? item[sort.key as keyof AdminCalendarAccessProfile] as string | number | null | undefined, sort.direction);
+  }, [columns, filteredByModal, sort]);
+  const lastPage = Math.max(1, Math.ceil(sortedProfiles.length / perPage));
+  const currentPage = Math.min(page, lastPage);
+  const pagedProfiles = sortedProfiles.slice((currentPage - 1) * perPage, currentPage * perPage);
+  const mutationError = saveProfileMutation.error instanceof Error ? saveProfileMutation.error.message : null;
+  const statusError = statusMutation.error instanceof Error ? statusMutation.error.message : null;
+  const activeFiltersCount = profileActiveFiltersCount(profileFilters);
 
   return (
     <>
-      <PageHeader title="Roles e permissoes" description="Roles tecnicas do painel ficam separadas dos perfis de calendario das Contas Outlook." />
+      <PageHeader
+        title="Perfis de calendario"
+        description="Perfis funcionais que definem leitura e operacao por propria conta, equipe, setor ou acesso global."
+        actions={(
+          <Button type="button" onClick={() => setDialog({ mode: 'create', profile: emptySecurityRoleProfile })}>
+            <Plus className="h-4 w-4" />
+            Novo perfil
+          </Button>
+        )}
+      />
       <div className="space-y-4">
-        {query.isLoading ? <LoadingState label="Carregando roles..." /> : null}
-        {query.isError ? <ErrorState message={query.error.message} /> : null}
+        <DataListToolbar
+          search={search}
+          activeFiltersCount={activeFiltersCount}
+          searchPlaceholder="Buscar por nome, código, descrição, escopo, status ou uso..."
+          onSearchChange={(value) => {
+            setSearch(value);
+            setPage(1);
+          }}
+          onClearSearch={() => {
+            setSearch('');
+            setPage(1);
+          }}
+          onOpenFilters={() => setFiltersOpen(true)}
+        />
+
         {profilesQuery.isLoading ? <LoadingState label="Carregando perfis de calendario..." /> : null}
         {profilesQuery.isError ? <ErrorState message={profilesQuery.error.message} /> : null}
-        <section className="space-y-2">
-          <div>
-            <h2 className="text-sm font-semibold text-ink">Roles tecnicas do painel</h2>
-            <p className="text-sm text-slate-600">Controlam bootstrap local, seguranca e operacao administrativa. Nao sao perfis de Conta Outlook.</p>
-          </div>
-        <DataTable
-          items={query.data ?? []}
-          emptyMessage="Nenhuma role administrativa encontrada. Execute admin:sync-roles."
-          columns={[
-            { key: 'name', header: 'Role', render: (item) => <div><p className="font-medium text-ink">{item.name}</p><p className="text-xs text-slate-500">{item.display_name}</p></div> },
-            { key: 'description', header: 'Descricao', render: (item) => item.description },
-            { key: 'permissions', header: 'Permissoes', render: (item) => <span className="text-xs">{item.permissions.join(', ')}</span> },
-          ]}
-        />
-        </section>
-        <section className="space-y-2">
-          <div>
-            <h2 className="text-sm font-semibold text-ink">Perfis de calendario das Contas Outlook</h2>
-            <p className="text-sm text-slate-600">Controlam leitura e operacao sobre propria conta, equipe, setor ou todos os calendarios quando a Conta Outlook entra via Entra ID.</p>
-          </div>
-          <DataTable
-            items={profilesQuery.data ?? []}
-            emptyMessage="Nenhum perfil de calendario encontrado."
-            columns={[
-              { key: 'name', header: 'Perfil de calendario', render: (item) => <div><p className="font-medium text-ink">{item.name}</p><p className="font-mono text-xs text-slate-500">{item.code}</p></div> },
-              { key: 'description', header: 'Descricao', render: (item) => item.description ?? '-' },
-              { key: 'scope', header: 'Escopo', render: (item) => calendarScope(item) },
-            ]}
+        {statusError ? <ErrorState message={statusError} /> : null}
+
+        <section className="space-y-3">
+          <SecurityRolesTable
+            items={pagedProfiles}
+            sort={sort}
+            statusPending={statusMutation.isPending}
+            onEdit={(profile) => setDialog({ mode: 'edit', profile })}
+            onSortChange={(nextSort) => {
+              setSort(nextSort);
+              setPage(1);
+            }}
+            onStatusChange={(profile, enabled) => statusMutation.mutate({ profile, enabled })}
+          />
+          <Pagination
+            page={currentPage}
+            lastPage={lastPage}
+            total={sortedProfiles.length}
+            perPage={perPage}
+            onPage={setPage}
+            onPerPage={(value) => {
+              setPerPage(pageSizeOptions.includes(value) ? value : 25);
+              setPage(1);
+            }}
           />
         </section>
       </div>
+
+      {dialog ? (
+        <SecurityRoleDialog
+          mode={dialog.mode}
+          profile={dialog.profile}
+          isSaving={saveProfileMutation.isPending}
+          error={mutationError}
+          onClose={() => {
+            saveProfileMutation.reset();
+            setDialog(null);
+          }}
+          onSubmit={(input) => saveProfileMutation.mutate(input)}
+        />
+      ) : null}
+
+      {filtersOpen ? (
+        <SecurityRolesFilters
+          filters={profileFilters}
+          onChange={(nextFilters) => {
+            setProfileFilters(nextFilters);
+            setPage(1);
+          }}
+          onClear={() => {
+            setProfileFilters(emptySecurityRoleFilters);
+            setPage(1);
+          }}
+          onClose={() => setFiltersOpen(false)}
+        />
+      ) : null}
     </>
   );
-}
-
-function calendarScope(item: Record<string, unknown>): string {
-  const scopes = [];
-
-  if (item.can_read_own || item.can_write_own) scopes.push('propria conta');
-  if (item.can_read_team || item.can_write_team) scopes.push('equipe');
-  if (item.can_read_sector || item.can_write_sector) scopes.push('setor');
-  if (item.can_read_all || item.can_write_all) scopes.push('todos os calendarios');
-
-  return scopes.length > 0 ? scopes.join(', ') : 'sem escopo';
 }
