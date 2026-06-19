@@ -1,79 +1,174 @@
+import { useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { adminApi } from '../api/adminApi';
-import { DataTable } from '../shared/components/DataTable';
-import { JsonPreview } from '../shared/components/JsonPreview';
+import { SyncErrorsDialog } from '../features/sync-status/SyncErrorsDialog';
+import { SyncStatusAccountsTable } from '../features/sync-status/SyncStatusAccountsTable';
+import { SyncStatusFilters } from '../features/sync-status/SyncStatusFilters';
+import { SyncStatusSummary } from '../features/sync-status/SyncStatusSummary';
+import {
+  accountStatuses,
+  activeSyncFilterCount,
+  checkpointStatus,
+  errorSummary,
+  filterOptions,
+  formatSource,
+  formatSyncDate,
+  hasVisibleSyncError,
+  lastSuccessfulSync,
+  latestJob,
+  numberValue,
+  organizationName,
+  reprocessableJobs,
+  summaryRecord,
+  syncAccountQueryFilters,
+  text,
+} from '../features/sync-status/syncStatusFormatters';
+import { initialSyncFilters, type SyncFilters } from '../features/sync-status/syncStatusTypes';
+import { DataListToolbar } from '../shared/components/DataListToolbar';
+import { ExportButtons } from '../shared/components/ExportButtons';
 import { PageHeader } from '../shared/components/PageHeader';
+import { Pagination } from '../shared/components/Pagination';
 import { ErrorState, LoadingState } from '../shared/components/States';
-import { StatusBadge } from '../shared/components/StatusBadge';
-import { Card } from '../shared/components/ui/Card';
-import { formatOperationalDateTime } from '../shared/formatters/dateTime';
+import { Button } from '../shared/components/ui/Button';
 
 export function SyncStatusPage() {
-  const query = useQuery({ queryKey: ['admin-sync-status'], queryFn: adminApi.syncStatus });
+  const [filters, setFilters] = useState<SyncFilters>(initialSyncFilters);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(25);
+  const [errorsOpen, setErrorsOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const statusQuery = useQuery({
+    queryKey: ['admin-sync-status'],
+    queryFn: adminApi.syncStatus,
+    staleTime: 30000,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+  });
+  const accountQueryFilters = useMemo(() => syncAccountQueryFilters(filters, page, perPage), [filters, page, perPage]);
+  const accountsQuery = useQuery({
+    queryKey: ['admin-sync-status-accounts', accountQueryFilters],
+    queryFn: () => adminApi.syncStatusAccounts(accountQueryFilters),
+    staleTime: 30000,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+  });
+
+  const accounts = useMemo(() => accountStatuses(accountsQuery.data), [accountsQuery.data]);
+  const failedJobs = useMemo(() => reprocessableJobs(accountsQuery.data), [accountsQuery.data]);
+  const accountsWithError = useMemo(() => accounts.filter(hasVisibleSyncError), [accounts]);
+  const summary = summaryRecord(accountsQuery.data);
+  const pagination = accountsQuery.data?.pagination;
+  const lastPage = pagination?.last_page ?? 1;
+  const providerOptions = useMemo(() => filterOptions(accountsQuery.data, 'providers', formatSource), [accountsQuery.data]);
+  const checkpointOptions = useMemo(() => filterOptions(accountsQuery.data, 'checkpoints'), [accountsQuery.data]);
+  const teamOptions = useMemo(() => filterOptions(accountsQuery.data, 'teams'), [accountsQuery.data]);
+  const sectorOptions = useMemo(() => filterOptions(accountsQuery.data, 'sectors'), [accountsQuery.data]);
+  const totalAccounts = numberValue(summary.total ?? pagination?.total);
+  const healthyAccounts = numberValue(summary.healthy);
+  const pendingAccounts = numberValue(summary.pending ?? statusQuery.data?.pending_jobs);
+  const failedAccounts = numberValue(summary.failed ?? statusQuery.data?.failed_jobs);
+  const activeFiltersCount = activeSyncFilterCount(filters, ['search']);
+  const isLoading = statusQuery.isLoading || accountsQuery.isLoading;
+  const isFetching = statusQuery.isFetching || accountsQuery.isFetching;
+  const error = statusQuery.error ?? accountsQuery.error;
 
   return (
     <>
-      <PageHeader title="Status de sincronização" description="Visão local dos jobs, contas e falhas reprocessáveis sem chamada ao Microsoft Graph." />
-      {query.isLoading ? <LoadingState label="Carregando status de sincronização..." /> : null}
-      {query.isError ? <ErrorState message={query.error.message} /> : null}
-      {query.data ? (
+      <PageHeader
+        title="Status de sincronização"
+        description="Acompanhamento local das contas Outlook, checkpoints e trabalhos de sincronização sem consultar o Microsoft Graph em tempo real."
+      />
+
+      {isLoading ? <LoadingState label="Carregando status de sincronização..." /> : null}
+      {error ? <ErrorState message={error.message} /> : null}
+
+      {accountsQuery.data ? (
         <div className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-3">
-            <Metric title="Jobs pendentes" value={query.data.pending_jobs} />
-            <Metric title="Jobs com falha" value={query.data.failed_jobs} />
-            <Metric title="Contas exibidas" value={Array.isArray(query.data.account_statuses) ? query.data.account_statuses.length : 0} />
-          </div>
-          <LatestJob job={query.data.last_job as Record<string, unknown> | null | undefined} />
-          <DataTable
-            items={Array.isArray(query.data.account_statuses) ? query.data.account_statuses as Array<Record<string, unknown>> : []}
-            emptyMessage="Nenhuma conta de calendário encontrada no escopo."
-            columns={[
-              { key: 'owner', header: 'Conta', render: (item) => <div><p className="font-medium text-ink">{String(item.owner_email ?? '-')}</p><p className="text-xs text-slate-500">{String(item.provider ?? 'microsoft_graph')}</p></div> },
-              { key: 'last_sync', header: 'Último sync válido', render: (item) => formatDate(item.last_successful_sync_at ?? item.last_synced_at) },
-              { key: 'checkpoint', header: 'Checkpoint', render: (item) => <div className="space-y-1"><StatusBadge value={item.checkpoint_status ?? (checkpoint(item)?.checkpoint_status ?? 'unknown')} />{item.requires_resync ? <p className="text-xs font-medium text-amber-700">requer resync</p> : null}</div> },
-              { key: 'job', header: 'Último job', render: (item) => <StatusBadge value={item.latest_job && typeof item.latest_job === 'object' ? (item.latest_job as Record<string, unknown>).status : item.last_job_status} /> },
-              { key: 'error', header: 'Última falha', render: (item) => <div><p>{String(item.last_sync_error_code ?? item.last_job_error_code ?? '-')}</p><p className="text-xs text-slate-500">{formatDate(item.last_failed_sync_at)}</p></div> },
-              { key: 'org', header: 'Organização', render: (item) => <div className="text-xs text-slate-600"><p>{String(item.team_code ?? '-')}</p><p>{String(item.sector_code ?? '-')}</p></div> },
-            ]}
+          <DataListToolbar
+            search={filters.search}
+            activeFiltersCount={activeFiltersCount}
+            onSearchChange={(search) => {
+              setFilters((current) => ({ ...current, search }));
+              setPage(1);
+            }}
+            onClearSearch={() => {
+              setFilters((current) => ({ ...current, search: '' }));
+              setPage(1);
+            }}
+            onOpenFilters={() => setFiltersOpen(true)}
+            actions={(
+              <>
+                <ExportButtons
+                  items={accounts}
+                  fileName="status-sincronizacao"
+                  columns={[
+                    { key: 'owner', header: 'Conta Outlook', value: (item) => text(item.owner_email) },
+                    { key: 'provider', header: 'Provider', value: (item) => text(item.provider) },
+                    { key: 'team', header: 'Equipe', value: (item) => organizationName(item, 'team') },
+                    { key: 'sector', header: 'Setor', value: (item) => organizationName(item, 'sector') },
+                    { key: 'last_sync', header: 'Último sync', value: (item) => formatSyncDate(lastSuccessfulSync(item)) },
+                    { key: 'checkpoint', header: 'Checkpoint', value: (item) => checkpointStatus(item) },
+                    { key: 'last_job', header: 'Último trabalho', value: (item) => text(latestJob(item)?.status ?? item.last_job_status) },
+                    { key: 'error', header: 'Erro', value: (item) => errorSummary(item) },
+                  ]}
+                />
+                <Button type="button" variant="secondary" disabled={isFetching} onClick={() => {
+                  void statusQuery.refetch();
+                  void accountsQuery.refetch();
+                }}>
+                  <RefreshCw className={isFetching ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+                  {isFetching ? 'Atualizando...' : 'Atualizar'}
+                </Button>
+              </>
+            )}
           />
-          <JsonPreview title="Ver payload técnico" data={query.data} />
+
+          <SyncStatusSummary
+            accountsOnPage={accounts.length}
+            failedAccounts={failedAccounts}
+            healthyAccounts={healthyAccounts}
+            pendingAccounts={pendingAccounts}
+            totalAccounts={totalAccounts}
+            onOpenErrors={() => setErrorsOpen(true)}
+          />
+
+          {filtersOpen ? (
+            <SyncStatusFilters
+              filters={filters}
+              providerOptions={providerOptions}
+              checkpointOptions={checkpointOptions}
+              teamOptions={teamOptions}
+              sectorOptions={sectorOptions}
+              onChange={setFilters}
+              onResetPage={() => setPage(1)}
+              onClose={() => setFiltersOpen(false)}
+            />
+          ) : null}
+
+          <SyncStatusAccountsTable accounts={accounts} onOpenErrors={() => setErrorsOpen(true)} />
+          <Pagination
+            page={Math.min(page, lastPage)}
+            lastPage={lastPage}
+            perPage={perPage}
+            total={pagination?.total ?? accounts.length}
+            onPage={setPage}
+            onPerPage={(nextPerPage) => {
+              setPerPage(nextPerPage);
+              setPage(1);
+            }}
+          />
+
+          {errorsOpen ? (
+            <SyncErrorsDialog
+              accounts={accountsWithError}
+              jobs={failedJobs}
+              onClose={() => setErrorsOpen(false)}
+            />
+          ) : null}
         </div>
       ) : null}
     </>
   );
-}
-
-function LatestJob({ job }: { job?: Record<string, unknown> | null }) {
-  if (!job) {
-    return <Card className="text-sm text-slate-600">Nenhum job recente encontrado.</Card>;
-  }
-
-  return (
-    <Card className="grid gap-3 md:grid-cols-4">
-      <Metric title="Job mais recente" value={job.id} />
-      <Metric title="Tipo" value={job.job_type} />
-      <div>
-        <p className="text-sm text-slate-600">Status</p>
-        <div className="mt-2"><StatusBadge value={job.status} /></div>
-      </div>
-      <Metric title="Atualizado em" value={formatDate(job.updated_at)} />
-    </Card>
-  );
-}
-
-function Metric({ title, value }: { title: string; value: unknown }) {
-  return (
-    <Card>
-      <p className="text-sm text-slate-600">{title}</p>
-      <p className="mt-2 text-2xl font-semibold text-ink">{String(value ?? 0)}</p>
-    </Card>
-  );
-}
-
-function formatDate(value: unknown): string {
-  return formatOperationalDateTime(value);
-}
-
-function checkpoint(item: Record<string, unknown>): Record<string, unknown> | null {
-  return item.checkpoint && typeof item.checkpoint === 'object' ? item.checkpoint as Record<string, unknown> : null;
 }
