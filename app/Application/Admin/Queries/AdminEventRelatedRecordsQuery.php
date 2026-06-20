@@ -6,7 +6,9 @@ use App\Infrastructure\Persistence\Models\AuditLogModel;
 use App\Infrastructure\Persistence\Models\EventLinkModel;
 use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 final class AdminEventRelatedRecordsQuery
 {
@@ -24,25 +26,24 @@ final class AdminEventRelatedRecordsQuery
         $accountId = (string) ($event->calendarAccountId ?? '');
         $providerEventId = (string) ($event->externalReference ?? '');
 
-        return SyncJobModel::query()
-            ->where(function (Builder $query) use ($eventId, $accountId, $providerEventId): void {
-                $query
-                    ->where('payload->event_id', $eventId)
-                    ->orWhere('payload->calendar_event_id', $eventId);
+        $candidates = [
+            $this->latestSyncJobMatching(fn (Builder $query) => $query->where('payload->event_id', $eventId)),
+            $this->latestSyncJobMatching(fn (Builder $query) => $query->where('payload->calendar_event_id', $eventId)),
+        ];
 
-                if ($accountId !== '') {
-                    $query->orWhere('calendar_account_id', $accountId)
-                        ->orWhere('payload->calendar_account_id', $accountId);
-                }
+        if ($accountId !== '') {
+            $candidates[] = $this->latestSyncJobMatching(fn (Builder $query) => $query->where('calendar_account_id', $accountId));
+            $candidates[] = $this->latestSyncJobMatching(fn (Builder $query) => $query->where('payload->calendar_account_id', $accountId));
+        }
 
-                if ($providerEventId !== '') {
-                    $query->orWhere('payload->provider_event_id', $providerEventId);
-                }
-            })
-            ->where('status', '!=', 'superseded')
-            ->orderByDesc('updated_at')
-            ->orderByDesc('created_at')
-            ->first();
+        if ($providerEventId !== '') {
+            $candidates[] = $this->latestSyncJobMatching(fn (Builder $query) => $query->where('payload->provider_event_id', $providerEventId));
+        }
+
+        /** @var SyncJobModel|null $latest */
+        $latest = $this->latestModelBy($candidates, ['updated_at', 'created_at']);
+
+        return $latest;
     }
 
     public function latestAccountSyncJob(object $event): ?SyncJobModel
@@ -66,20 +67,22 @@ final class AdminEventRelatedRecordsQuery
     {
         $providerEventId = (string) ($event->externalReference ?? '');
 
-        return IntegrationErrorModel::query()
-            ->where(function (Builder $query) use ($eventId, $providerEventId): void {
-                $query
-                    ->where(fn (Builder $inner) => $inner->where('entity_type', 'calendar_event')->where('entity_id', $eventId))
-                    ->orWhere('payload->event_id', $eventId)
-                    ->orWhere('payload->calendar_event_id', $eventId);
+        $candidates = [
+            $this->latestIntegrationErrorMatching(
+                fn (Builder $query) => $query->where('entity_type', 'calendar_event')->where('entity_id', $eventId)
+            ),
+            $this->latestIntegrationErrorMatching(fn (Builder $query) => $query->where('payload->event_id', $eventId)),
+            $this->latestIntegrationErrorMatching(fn (Builder $query) => $query->where('payload->calendar_event_id', $eventId)),
+        ];
 
-                if ($providerEventId !== '') {
-                    $query->orWhere('payload->provider_event_id', $providerEventId);
-                }
-            })
-            ->orderByDesc('occurred_at')
-            ->orderByDesc('created_at')
-            ->first();
+        if ($providerEventId !== '') {
+            $candidates[] = $this->latestIntegrationErrorMatching(fn (Builder $query) => $query->where('payload->provider_event_id', $providerEventId));
+        }
+
+        /** @var IntegrationErrorModel|null $latest */
+        $latest = $this->latestModelBy($candidates, ['occurred_at', 'created_at']);
+
+        return $latest;
     }
 
     public function latestAuditLog(string $eventId, object $event): ?AuditLogModel
@@ -87,22 +90,110 @@ final class AdminEventRelatedRecordsQuery
         $accountId = (string) ($event->calendarAccountId ?? '');
         $providerEventId = (string) ($event->externalReference ?? '');
 
-        return AuditLogModel::query()
-            ->where(function (Builder $query) use ($eventId, $accountId, $providerEventId): void {
-                $query->where(fn (Builder $inner) => $inner->where('entity_type', 'calendar_event')->where('entity_id', $eventId))
-                    ->orWhere('metadata->event_id', $eventId)
-                    ->orWhere('metadata->calendar_event_id', $eventId);
+        $candidates = [
+            $this->latestAuditLogMatching(
+                fn (Builder $query) => $query->where('entity_type', 'calendar_event')->where('entity_id', $eventId)
+            ),
+            $this->latestAuditLogMatching(fn (Builder $query) => $query->where('metadata->event_id', $eventId)),
+            $this->latestAuditLogMatching(fn (Builder $query) => $query->where('metadata->calendar_event_id', $eventId)),
+        ];
 
-                if ($accountId !== '') {
-                    $query->orWhere(fn (Builder $inner) => $inner->where('entity_type', 'calendar_account')->where('entity_id', $accountId))
-                        ->orWhere('metadata->calendar_account_id', $accountId);
-                }
+        if ($accountId !== '') {
+            $candidates[] = $this->latestAuditLogMatching(
+                fn (Builder $query) => $query->where('entity_type', 'calendar_account')->where('entity_id', $accountId)
+            );
+            $candidates[] = $this->latestAuditLogMatching(fn (Builder $query) => $query->where('metadata->calendar_account_id', $accountId));
+        }
 
-                if ($providerEventId !== '') {
-                    $query->orWhere('metadata->provider_event_id', $providerEventId);
-                }
-            })
+        if ($providerEventId !== '') {
+            $candidates[] = $this->latestAuditLogMatching(fn (Builder $query) => $query->where('metadata->provider_event_id', $providerEventId));
+        }
+
+        /** @var AuditLogModel|null $latest */
+        $latest = $this->latestModelBy($candidates, ['created_at']);
+
+        return $latest;
+    }
+
+    /**
+     * @param  callable(Builder): void  $scope
+     */
+    private function latestSyncJobMatching(callable $scope): ?SyncJobModel
+    {
+        $query = SyncJobModel::query()
+            ->where('status', '!=', 'superseded');
+
+        $scope($query);
+
+        return $query
+            ->orderByDesc('updated_at')
             ->orderByDesc('created_at')
             ->first();
+    }
+
+    /**
+     * @param  callable(Builder): void  $scope
+     */
+    private function latestIntegrationErrorMatching(callable $scope): ?IntegrationErrorModel
+    {
+        $query = IntegrationErrorModel::query();
+
+        $scope($query);
+
+        return $query
+            ->orderByDesc('occurred_at')
+            ->orderByDesc('created_at')
+            ->first();
+    }
+
+    /**
+     * @param  callable(Builder): void  $scope
+     */
+    private function latestAuditLogMatching(callable $scope): ?AuditLogModel
+    {
+        $query = AuditLogModel::query();
+
+        $scope($query);
+
+        return $query
+            ->orderByDesc('created_at')
+            ->first();
+    }
+
+    /**
+     * @param  array<int, Model|null>  $candidates
+     * @param  array<int, string>  $columns
+     */
+    private function latestModelBy(array $candidates, array $columns): ?Model
+    {
+        $models = array_values(array_filter($candidates));
+
+        usort($models, function (Model $left, Model $right) use ($columns): int {
+            foreach ($columns as $column) {
+                $leftValue = $this->sortableTimestamp($left->getAttribute($column));
+                $rightValue = $this->sortableTimestamp($right->getAttribute($column));
+
+                if ($leftValue !== $rightValue) {
+                    return $rightValue <=> $leftValue;
+                }
+            }
+
+            return 0;
+        });
+
+        return $models[0] ?? null;
+    }
+
+    private function sortableTimestamp(mixed $value): float
+    {
+        if ($value instanceof DateTimeInterface) {
+            return (float) $value->format('U.u');
+        }
+
+        if ($value === null || $value === '') {
+            return 0.0;
+        }
+
+        return (float) (strtotime((string) $value) ?: 0);
     }
 }
