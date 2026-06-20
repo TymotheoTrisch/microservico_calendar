@@ -2,7 +2,6 @@
 
 namespace App\Application\Services;
 
-use App\Application\Contracts\AuditLogRepositoryInterface;
 use App\Application\Contracts\CalendarAccountRepositoryInterface;
 use App\Application\Contracts\CalendarEventRepositoryInterface;
 use App\Application\Contracts\EventLinkRepositoryInterface;
@@ -12,9 +11,8 @@ use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
 use App\Domain\CalendarEvent\Enums\EventType;
 use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
-use App\Domain\Shared\Entities\AuditLog;
-use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
+use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeltaEventsRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
@@ -25,15 +23,12 @@ use App\Integrations\MicrosoftGraph\Exceptions\GraphIntegrationException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphRateLimitException;
 use App\Integrations\MicrosoftGraph\Mappers\MicrosoftGraphEventMapper;
-use App\Support\Context\RequestContextStore;
 use App\Support\Enums\SyncJobType;
 use App\Support\Exceptions\CalendarAccountNotFoundException;
 use App\Support\Exceptions\SyncJobNotFoundException;
 use App\Support\Utils\CalendarEventGraphMetadata;
-use App\Support\Utils\WindowsTimeZoneMapper;
 use DateInterval;
 use DateTimeImmutable;
-use DateTimeInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -52,10 +47,10 @@ class CalendarAccountGraphSyncExecutionService
         private readonly MicrosoftGraphEventMapper $microsoftGraphEventMapper,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
         private readonly EntraOrganizationResolverService $entraOrganizationResolverService,
-        private readonly AuditLogRepositoryInterface $auditLogRepository,
-        private readonly RequestContextStore $requestContextStore,
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
-        private readonly WindowsTimeZoneMapper $timeZoneMapper,
+        private readonly GraphSyncAuditWriter $auditWriter,
+        private readonly GraphSyncTelemetryFactory $telemetryFactory,
+        private readonly GraphEventDateResolver $dateResolver,
     ) {
     }
 
@@ -97,6 +92,8 @@ class CalendarAccountGraphSyncExecutionService
         if (! $lock->get()) {
             return;
         }
+
+        $startedAt = hrtime(true);
 
         try {
             $syncJob = $this->syncJobWriteRepository->findById($syncJobId);
@@ -159,15 +156,16 @@ class CalendarAccountGraphSyncExecutionService
                     $processedCount += $this->applyGraphEvent($account, $sourceSystem, $graphEvent);
                 }
             } catch (GraphRateLimitException $exception) {
-                $this->writeAudit(
+                $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
                     operationType: $mode,
                     entityType: 'calendar_account',
                     entityId: $calendarAccountId,
                     status: 'failed',
+                    durationMs: $this->auditWriter->elapsedMs($startedAt),
                     errorCode: $exception->errorCode,
                     errorMessage: $exception->getMessage(),
-                    metadata: $this->rangeSyncTelemetryMetadata(
+                    metadata: $this->telemetryFactory->rangeMetadata(
                         syncJobId: $syncJobId,
                         startsAt: $startsAt,
                         endsAt: $endsAt,
@@ -178,15 +176,16 @@ class CalendarAccountGraphSyncExecutionService
 
                 throw $exception;
             } catch (GraphIntegrationException $exception) {
-                $this->writeAudit(
+                $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
                     operationType: $mode,
                     entityType: 'calendar_account',
                     entityId: $calendarAccountId,
                     status: 'failed',
+                    durationMs: $this->auditWriter->elapsedMs($startedAt),
                     errorCode: $exception->errorCode,
                     errorMessage: $exception->getMessage(),
-                    metadata: $this->rangeSyncTelemetryMetadata(
+                    metadata: $this->telemetryFactory->rangeMetadata(
                         syncJobId: $syncJobId,
                         startsAt: $startsAt,
                         endsAt: $endsAt,
@@ -203,13 +202,14 @@ class CalendarAccountGraphSyncExecutionService
                 processedCount: $processedCount,
             );
 
-            $this->writeAudit(
+            $this->auditWriter->write(
                 sourceSystem: $sourceSystem,
                 operationType: $mode,
                 entityType: 'calendar_account',
                 entityId: $calendarAccountId,
                 status: 'completed',
-                metadata: $this->rangeSyncTelemetryMetadata(
+                durationMs: $this->auditWriter->elapsedMs($startedAt),
+                metadata: $this->telemetryFactory->rangeMetadata(
                     syncJobId: $syncJobId,
                     startsAt: $startsAt,
                     endsAt: $endsAt,
@@ -238,6 +238,8 @@ class CalendarAccountGraphSyncExecutionService
         if (! $lock->get()) {
             return;
         }
+
+        $startedAt = hrtime(true);
 
         try {
             $syncJob = $this->syncJobWriteRepository->findById($syncJobId);
@@ -340,7 +342,7 @@ class CalendarAccountGraphSyncExecutionService
                     );
                 } while (true);
             } catch (GraphDeltaTokenExpiredException $exception) {
-                $metadata = $this->syncTelemetryMetadata(
+                $metadata = $this->telemetryFactory->syncMetadata(
                     syncJobId: $syncJobId,
                     checkpointToken: $existingCheckpoint?->checkpointToken,
                     latestToken: $latestDeltaToken,
@@ -371,12 +373,13 @@ class CalendarAccountGraphSyncExecutionService
                     errorMessage: $exception->getMessage(),
                 );
 
-                $this->writeAudit(
+                $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
                     operationType: $mode,
                     entityType: 'calendar_account',
                     entityId: $calendarAccountId,
                     status: 'failed',
+                    durationMs: $this->auditWriter->elapsedMs($startedAt),
                     errorCode: $exception->errorCode,
                     errorMessage: $exception->getMessage(),
                     metadata: array_merge($metadata, [
@@ -388,15 +391,16 @@ class CalendarAccountGraphSyncExecutionService
 
                 throw $exception;
             } catch (GraphRateLimitException $exception) {
-                $this->writeAudit(
+                $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
                     operationType: $mode,
                     entityType: 'calendar_account',
                     entityId: $calendarAccountId,
                     status: 'failed',
+                    durationMs: $this->auditWriter->elapsedMs($startedAt),
                     errorCode: $exception->errorCode,
                     errorMessage: $exception->getMessage(),
-                    metadata: $this->syncTelemetryMetadata(
+                    metadata: $this->telemetryFactory->syncMetadata(
                         syncJobId: $syncJobId,
                         checkpointToken: $existingCheckpoint?->checkpointToken,
                         latestToken: $latestDeltaToken,
@@ -412,15 +416,16 @@ class CalendarAccountGraphSyncExecutionService
 
                 throw $exception;
             } catch (GraphIntegrationException $exception) {
-                $this->writeAudit(
+                $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
                     operationType: $mode,
                     entityType: 'calendar_account',
                     entityId: $calendarAccountId,
                     status: 'failed',
+                    durationMs: $this->auditWriter->elapsedMs($startedAt),
                     errorCode: $exception->errorCode,
                     errorMessage: $exception->getMessage(),
-                    metadata: $this->syncTelemetryMetadata(
+                    metadata: $this->telemetryFactory->syncMetadata(
                         syncJobId: $syncJobId,
                         checkpointToken: $existingCheckpoint?->checkpointToken,
                         latestToken: $latestDeltaToken,
@@ -447,7 +452,7 @@ class CalendarAccountGraphSyncExecutionService
                 checkpointKey: $checkpointKey,
                 calendarAccountId: $calendarAccountId,
                 checkpointToken: $latestDeltaToken,
-                metadata: $this->syncTelemetryMetadata(
+                metadata: $this->telemetryFactory->syncMetadata(
                     syncJobId: $syncJobId,
                     checkpointToken: $existingCheckpoint?->checkpointToken,
                     latestToken: $latestDeltaToken,
@@ -469,13 +474,14 @@ class CalendarAccountGraphSyncExecutionService
             );
             $this->markAccountSyncSucceeded($calendarAccountId, $mode);
 
-            $this->writeAudit(
+            $this->auditWriter->write(
                 sourceSystem: $sourceSystem,
                 operationType: $mode,
                 entityType: 'calendar_account',
                 entityId: $calendarAccountId,
                 status: 'completed',
-                metadata: $this->syncTelemetryMetadata(
+                durationMs: $this->auditWriter->elapsedMs($startedAt),
+                metadata: $this->telemetryFactory->syncMetadata(
                     syncJobId: $syncJobId,
                     checkpointToken: $existingCheckpoint?->checkpointToken,
                     latestToken: $checkpoint->checkpointToken,
@@ -550,7 +556,7 @@ class CalendarAccountGraphSyncExecutionService
             );
 
             if ($ambiguousEvent !== null && $ambiguousEvent->sourceSystem !== 'microsoft_graph') {
-                $this->writeAudit(
+                $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
                     operationType: 'graph_delta_ignored_ambiguous_external_reference',
                     entityType: 'calendar_event',
@@ -568,7 +574,7 @@ class CalendarAccountGraphSyncExecutionService
         }
 
         if ($this->shouldIgnoreReimportForDeletedInternalEvent($existingLink, $existingEvent, $graphEvent->providerEventId)) {
-            $this->writeAudit(
+            $this->auditWriter->write(
                 sourceSystem: $sourceSystem,
                 operationType: 'graph_delta_ignored_deleted_internal_event',
                 entityType: 'calendar_event',
@@ -587,7 +593,7 @@ class CalendarAccountGraphSyncExecutionService
             $existingEvent->eventType,
             $existingEvent->sourceSystem,
         )) {
-            $this->writeAudit(
+            $this->auditWriter->write(
                 sourceSystem: $sourceSystem,
                 operationType: 'graph_delta_ignored_internal_authority',
                 entityType: 'calendar_event',
@@ -633,8 +639,8 @@ class CalendarAccountGraphSyncExecutionService
                 categories: $graphEvent->categories,
             );
         $now = new DateTimeImmutable();
-        $startsAt = $this->toDateTime($graphEvent->startsAt, $now, $graphEvent->timezone);
-        $endsAt = $this->toDateTime($graphEvent->endsAt, $startsAt->add(new DateInterval('PT1H')), $graphEvent->timezone);
+        $startsAt = $this->dateResolver->toDateTime($graphEvent->startsAt, $now, $graphEvent->timezone);
+        $endsAt = $this->dateResolver->toDateTime($graphEvent->endsAt, $startsAt->add(new DateInterval('PT1H')), $graphEvent->timezone);
         $limitedGraphPayload = $graphEvent->subject === null || trim($graphEvent->subject) === '';
         $timezoneFallback = $graphEvent->timezoneResolution === 'fallback_unknown_timezone_utc';
 
@@ -714,7 +720,7 @@ class CalendarAccountGraphSyncExecutionService
         $this->calendarEventReadModelProjector->project($savedEvent);
 
         if ($timezoneFallback) {
-            $this->writeAudit(
+            $this->auditWriter->write(
                 sourceSystem: $sourceSystem,
                 operationType: 'graph_timezone_unmapped',
                 entityType: 'calendar_event',
@@ -815,7 +821,7 @@ class CalendarAccountGraphSyncExecutionService
             $savedEvent = $this->calendarEventRepository->update($eventWithReference);
             $this->calendarEventReadModelProjector->project($savedEvent);
 
-            $this->writeAudit(
+            $this->auditWriter->write(
                 sourceSystem: $sourceSystem,
                 operationType: 'holiday_reconcile_publish_to_graph',
                 entityType: 'calendar_event',
@@ -861,113 +867,5 @@ class CalendarAccountGraphSyncExecutionService
             updatedAt: now()->toImmutable(),
             deletedAt: $event->deletedAt,
         );
-    }
-
-    /**
-     * @param  array<string, mixed>|null  $metadata
-     */
-    private function writeAudit(
-        string $sourceSystem,
-        string $operationType,
-        string $entityType,
-        ?string $entityId,
-        string $status,
-        ?string $errorCode = null,
-        ?string $errorMessage = null,
-        ?array $metadata = null,
-    ): void {
-        $context = $this->requestContextStore->context();
-
-        $this->auditLogRepository->create(new AuditLog(
-            id: (string) Str::uuid(),
-            requestId: $context->requestId,
-            correlationId: $context->correlationId,
-            sourceSystem: $sourceSystem,
-            operationType: $operationType,
-            entityType: $entityType,
-            entityId: $entityId,
-            provider: 'microsoft_graph',
-            status: $status,
-            durationMs: null,
-            errorCode: $errorCode,
-            errorMessage: $this->sensitiveDataSanitizer->sanitizeMessage($errorMessage),
-            metadata: $this->sensitiveDataSanitizer->maskArray($metadata),
-            createdAt: now()->toImmutable(),
-        ));
-    }
-
-    /**
-     * @param  array<string, mixed>  $extra
-     * @return array<string, mixed>
-     */
-    private function syncTelemetryMetadata(
-        string $syncJobId,
-        ?string $checkpointToken,
-        ?string $latestToken,
-        bool $hasCheckpoint,
-        bool $initialWindowApplied,
-        ?string $startDateTime,
-        ?string $endDateTime,
-        int $pageCount,
-        int $deltaItemCount,
-        int $hydrationGetCount,
-        array $extra = [],
-    ): array {
-        return array_replace([
-            'sync_job_id' => $syncJobId,
-            'has_checkpoint' => $hasCheckpoint,
-            'checkpoint_token_present' => $checkpointToken !== null && $checkpointToken !== '',
-            'latest_token_present' => $latestToken !== null && $latestToken !== '',
-            'initial_window_applied' => $initialWindowApplied,
-            'initial_window_start' => $startDateTime,
-            'initial_window_end' => $endDateTime,
-            'pages_processed' => $pageCount,
-            'delta_items_seen' => $deltaItemCount,
-            'hydration_gets' => $hydrationGetCount,
-        ], $extra);
-    }
-
-    /**
-     * @param  array<string, mixed>  $extra
-     * @return array<string, mixed>
-     */
-    private function rangeSyncTelemetryMetadata(
-        string $syncJobId,
-        string $startsAt,
-        string $endsAt,
-        int $rangeItemCount,
-        int $hydrationGetCount,
-        array $extra = [],
-    ): array {
-        return array_replace([
-            'sync_job_id' => $syncJobId,
-            'range_start' => $startsAt,
-            'range_end' => $endsAt,
-            'range_items_seen' => $rangeItemCount,
-            'hydration_gets' => $hydrationGetCount,
-            'checkpoint_advanced' => false,
-        ], $extra);
-    }
-
-    private function toDateTime(?string $value, DateTimeImmutable $fallback, ?string $timezone): DateTimeImmutable
-    {
-        if ($value === null || trim($value) === '') {
-            return $fallback;
-        }
-
-        try {
-            if (! $this->hasExplicitOffset($value)) {
-                return new DateTimeImmutable($value, $this->timeZoneMapper->resolve($timezone));
-            }
-
-            return new DateTimeImmutable($value);
-        } catch (\Throwable) {
-            return $fallback;
-        }
-    }
-
-    private function hasExplicitOffset(string $value): bool
-    {
-        return preg_match('/(?:Z|[+-]\d{2}:?\d{2})$/', trim($value)) === 1;
     }
 }
