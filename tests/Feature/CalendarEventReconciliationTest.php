@@ -64,6 +64,45 @@ class CalendarEventReconciliationTest extends TestCase
             ->assertJsonFragment(['recommended_action' => 'reprocess_failed_job']);
     }
 
+    public function test_ignores_historical_failed_operation_after_later_successful_graph_job(): void
+    {
+        $eventId = $this->seedEvent();
+        $this->linkEvent($eventId, 'updated');
+        $this->seedJob($eventId, 'failed', createdAt: now()->subMinutes(5));
+        $this->seedJob($eventId, 'completed', createdAt: now(), jobType: 'graph_calendar_global_update');
+
+        $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
+            ->assertOk()
+            ->assertJsonMissing(['code' => 'failed_operation']);
+    }
+
+    public function test_ignores_failed_update_after_completed_delete_for_deleted_event(): void
+    {
+        $eventId = $this->seedEvent(deleted: true);
+        $this->linkEvent($eventId, 'deleted');
+        $this->seedJob($eventId, 'completed', createdAt: now()->subMinute(), jobType: 'graph_calendar_global_delete');
+        $this->seedJob($eventId, 'failed', createdAt: now(), jobType: 'graph_calendar_global_update');
+
+        $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
+            ->assertOk()
+            ->assertJsonMissing(['code' => 'failed_operation']);
+    }
+
+    public function test_keeps_failed_delete_as_active_failed_operation(): void
+    {
+        $eventId = $this->seedEvent(deleted: true);
+        $this->linkEvent($eventId, 'linked');
+        $this->seedJob($eventId, 'failed', createdAt: now(), jobType: 'graph_calendar_global_delete');
+
+        $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
+            ->assertOk()
+            ->assertJsonFragment(['code' => 'failed_operation'])
+            ->assertJsonFragment(['recommended_action' => 'reprocess_failed_job']);
+    }
+
     public function test_expired_account_checkpoint_is_reported_separately_from_linked_event_publication(): void
     {
         $eventId = $this->seedEvent();
@@ -328,6 +367,47 @@ class CalendarEventReconciliationTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_reconciliation_findings_can_be_filtered_by_source_system(): void
+    {
+        $calendarGlobalEventId = $this->seedEvent(sourceSystem: 'calendar_global');
+        $this->seedJob($calendarGlobalEventId, 'failed');
+
+        $this->accountId = null;
+        $homeOfficeEventId = $this->seedEvent(sourceSystem: 'home_office', ownerEmail: 'home-office-reconcile@example.test');
+        $this->seedJob($homeOfficeEventId, 'failed');
+
+        Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $calendarGlobalEventId]);
+        Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $homeOfficeEventId]);
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/reconciliation/findings?source_system=home_office')
+            ->assertOk();
+
+        $this->assertNotEmpty($response->json('data.items'));
+        $this->assertSame(
+            [$homeOfficeEventId],
+            collect($response->json('data.items'))->pluck('calendar_event_id')->unique()->values()->all(),
+        );
+    }
+
+    public function test_admin_finding_detail_returns_happy_path_with_latest_job(): void
+    {
+        $eventId = $this->seedEvent();
+        $jobId = $this->seedJob($eventId, 'failed');
+        Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $eventId]);
+        $findingId = (string) DB::table('calendar_event_reconciliation_findings')
+            ->where('finding_code', 'failed_operation')
+            ->value('id');
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/reconciliation/findings/'.$findingId)
+            ->assertOk()
+            ->assertJsonPath('data.id', $findingId)
+            ->assertJsonPath('data.event.id', $eventId)
+            ->assertJsonPath('data.account.id', $this->accountId)
+            ->assertJsonPath('data.latest_job.id', $jobId);
+    }
+
     public function test_reconciliation_actions_respect_admin_calendar_access_scope(): void
     {
         Bus::fake();
@@ -371,7 +451,7 @@ class CalendarEventReconciliationTest extends TestCase
 
         $this->withHeaders($scopedHeaders)
             ->postJson('/api/admin/reconciliation/findings/'.$foreignFindingId.'/ignore')
-            ->assertForbidden();
+            ->assertNotFound();
     }
 
     public function test_telemetry_includes_reconciliation_and_audits_analysis(): void
@@ -400,7 +480,7 @@ class CalendarEventReconciliationTest extends TestCase
     /**
      * @param array<string, mixed> $metadata
      */
-    private function seedEvent(array $metadata = [], bool $deleted = false): string
+    private function seedEvent(array $metadata = [], bool $deleted = false, string $sourceSystem = 'calendar_global', string $ownerEmail = 'reconcile@example.test'): string
     {
         $this->accountId ??= (string) Str::uuid();
         $eventId = (string) Str::uuid();
@@ -409,10 +489,10 @@ class CalendarEventReconciliationTest extends TestCase
         if (! DB::table('calendar_accounts')->where('id', $this->accountId)->exists()) {
             DB::table('calendar_accounts')->insert([
                 'id' => $this->accountId,
-                'source_system' => 'calendar_global',
-                'owner_email' => 'reconcile@example.test',
+                'source_system' => $sourceSystem,
+                'owner_email' => $ownerEmail,
                 'provider' => 'microsoft_graph',
-                'provider_account_id' => 'reconcile@example.test',
+                'provider_account_id' => $ownerEmail,
                 'sync_enabled' => true,
                 'team_code' => 'team-a',
                 'team_name' => 'Equipe A',
@@ -428,7 +508,7 @@ class CalendarEventReconciliationTest extends TestCase
         DB::table('calendar_events')->insert([
             'id' => $eventId,
             'calendar_account_id' => $this->accountId,
-            'owner_email' => 'reconcile@example.test',
+            'owner_email' => $ownerEmail,
             'team_code' => 'team-a',
             'team_name' => 'Equipe A',
             'sector_code' => 'sector-a',
@@ -436,7 +516,7 @@ class CalendarEventReconciliationTest extends TestCase
             'organization_resolution_status' => 'resolved',
             'event_type' => 'personal_event',
             'authority' => 'internal_optional_publication',
-            'source_system' => 'calendar_global',
+            'source_system' => $sourceSystem,
             'title' => 'Evento reconcile',
             'starts_at' => '2026-04-08T10:00:00+00:00',
             'ends_at' => '2026-04-08T11:00:00+00:00',
@@ -452,14 +532,14 @@ class CalendarEventReconciliationTest extends TestCase
         return $eventId;
     }
 
-    private function seedJob(string $eventId, string $status, mixed $createdAt = null, mixed $startedAt = null): string
+    private function seedJob(string $eventId, string $status, mixed $createdAt = null, mixed $startedAt = null, string $jobType = 'graph_calendar_global_update'): string
     {
         $jobId = (string) Str::uuid();
         $createdAt ??= now();
 
         DB::table('sync_jobs')->insert([
             'id' => $jobId,
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => $jobType,
             'source_system' => 'calendar_global',
             'status' => $status,
             'provider' => 'microsoft_graph',
@@ -497,13 +577,14 @@ class CalendarEventReconciliationTest extends TestCase
      */
     private function adminHeaders(string $email = 'admin@local', string $password = 'secret-admin-password'): array
     {
-        $token = $this->postJson('/api/admin/auth/login', [
+        $token = (string) $this->postJson('/api/admin/auth/login', [
             'email' => $email,
             'password' => $password,
         ])->json('data.token');
 
+        $this->withAdminSession($token);
+
         return [
-            'Authorization' => 'Bearer '.$token,
             'Accept' => 'application/json',
         ];
     }
@@ -590,12 +671,13 @@ class CalendarEventReconciliationTest extends TestCase
         });
         $this->app->forgetInstance(AdminAuthTokenService::class);
 
-        $token = $this->postJson('/api/admin/auth/entra-login', [
+        $token = (string) $this->postJson('/api/admin/auth/entra-login', [
             'access_token' => $email,
         ])->json('data.token');
 
+        $this->withAdminSession($token);
+
         return [
-            'Authorization' => 'Bearer '.$token,
             'Accept' => 'application/json',
         ];
     }
