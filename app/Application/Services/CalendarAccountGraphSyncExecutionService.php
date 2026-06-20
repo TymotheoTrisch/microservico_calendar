@@ -10,12 +10,10 @@ use App\Application\Contracts\SyncJobWriteRepositoryInterface;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
 use App\Domain\CalendarEvent\Enums\EventType;
-use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeltaEventsRequest;
-use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
 use App\Integrations\MicrosoftGraph\DTOs\GraphGetEventRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphListEventsRequest;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphDeltaTokenExpiredException;
@@ -37,7 +35,6 @@ class CalendarAccountGraphSyncExecutionService
         private readonly SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         private readonly SyncCheckpointLifecycleService $syncCheckpointLifecycleService,
         private readonly GraphEventProviderInterface $graphEventProvider,
-        private readonly EventAuthorityPolicy $eventAuthorityPolicy,
         private readonly GraphEventCategoryService $graphEventCategoryService,
         private readonly MicrosoftGraphEventMapper $microsoftGraphEventMapper,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
@@ -45,7 +42,7 @@ class CalendarAccountGraphSyncExecutionService
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
         private readonly GraphSyncAuditWriter $auditWriter,
         private readonly GraphSyncTelemetryFactory $telemetryFactory,
-        private readonly GraphEventImportMapper $eventImportMapper,
+        private readonly GraphEventApplyService $graphEventApplyService,
     ) {
     }
 
@@ -148,7 +145,9 @@ class CalendarAccountGraphSyncExecutionService
                         $hydrationGetCount++;
                     }
 
-                    $processedCount += $this->applyGraphEvent($account, $sourceSystem, $graphEvent);
+                    $processedCount += $this->graphEventApplyService
+                        ->apply($account, $sourceSystem, $graphEvent)
+                        ->processedCount;
                 }
             } catch (GraphRateLimitException $exception) {
                 $this->auditWriter->write(
@@ -301,7 +300,9 @@ class CalendarAccountGraphSyncExecutionService
                     $hydrationGetCount += $deltaResponse->hydrationGetCount;
 
                     foreach ($deltaResponse->items as $graphEvent) {
-                        $processedCount += $this->applyGraphEvent($account, $sourceSystem, $graphEvent);
+                        $processedCount += $this->graphEventApplyService
+                            ->apply($account, $sourceSystem, $graphEvent)
+                            ->processedCount;
                     }
 
                     if ($deltaResponse->deltaToken !== null && $deltaResponse->deltaToken !== '') {
@@ -532,131 +533,6 @@ class CalendarAccountGraphSyncExecutionService
             ]);
     }
 
-    private function applyGraphEvent(
-        \App\Domain\CalendarAccount\Entities\CalendarAccount $account,
-        string $sourceSystem,
-        GraphEventResponse $graphEvent,
-    ): int
-    {
-        $calendarAccountId = $account->id;
-        $existingLink = $this->eventLinkRepository->findByProviderEventId('microsoft_graph', $graphEvent->providerEventId);
-        $existingEvent = $existingLink !== null
-            ? $this->calendarEventRepository->findById($existingLink->calendarEventId)
-            : $this->calendarEventRepository->findByExternalReference('microsoft_graph', $graphEvent->providerEventId);
-
-        if ($existingLink === null && $existingEvent === null) {
-            $ambiguousEvent = $this->calendarEventRepository->findByCalendarAccountAndExternalReference(
-                $calendarAccountId,
-                $graphEvent->providerEventId,
-            );
-
-            if ($ambiguousEvent !== null && $ambiguousEvent->sourceSystem !== 'microsoft_graph') {
-                $this->auditWriter->write(
-                    sourceSystem: $sourceSystem,
-                    operationType: 'graph_delta_ignored_ambiguous_external_reference',
-                    entityType: 'calendar_event',
-                    entityId: $ambiguousEvent->id,
-                    status: 'ignored',
-                    metadata: [
-                        'provider_event_id' => $graphEvent->providerEventId,
-                        'matched_source_system' => $ambiguousEvent->sourceSystem,
-                        'matched_event_type' => $ambiguousEvent->eventType->value,
-                    ],
-                );
-
-                return 0;
-            }
-        }
-
-        if ($this->shouldIgnoreReimportForDeletedInternalEvent($existingLink, $existingEvent, $graphEvent->providerEventId)) {
-            $this->auditWriter->write(
-                sourceSystem: $sourceSystem,
-                operationType: 'graph_delta_ignored_deleted_internal_event',
-                entityType: 'calendar_event',
-                entityId: $existingLink?->calendarEventId,
-                status: 'ignored',
-                metadata: [
-                    'provider_event_id' => $graphEvent->providerEventId,
-                    'link_status' => $existingLink?->linkStatus,
-                ],
-            );
-
-            return 0;
-        }
-
-        if ($existingEvent !== null && ! $this->eventAuthorityPolicy->canBeOverwrittenByGraph(
-            $existingEvent->eventType,
-            $existingEvent->sourceSystem,
-        )) {
-            $this->auditWriter->write(
-                sourceSystem: $sourceSystem,
-                operationType: 'graph_delta_ignored_internal_authority',
-                entityType: 'calendar_event',
-                entityId: $existingEvent->id,
-                status: 'ignored',
-                metadata: [
-                    'provider_event_id' => $graphEvent->providerEventId,
-                    'event_type' => $existingEvent->eventType->value,
-                ],
-            );
-
-            return 0;
-        }
-
-        if ($graphEvent->isDeleted) {
-            if ($existingLink === null) {
-                return 0;
-            }
-
-            $event = $existingEvent;
-
-            if ($event === null) {
-                return 0;
-            }
-
-            $this->calendarEventRepository->softDelete($event->id);
-            $this->calendarEventReadModelProjector->markDeleted($event->id);
-            $this->eventLinkRepository->upsert(
-                calendarEventId: $event->id,
-                provider: 'microsoft_graph',
-                providerEventId: $graphEvent->providerEventId,
-                linkStatus: 'deleted',
-                lastSyncedAt: now()->toAtomString(),
-            );
-
-            return 1;
-        }
-
-        $mapping = $this->eventImportMapper->map($account, $graphEvent, $existingEvent);
-
-        $savedEvent = $existingEvent === null
-            ? $this->calendarEventRepository->create($mapping->event)
-            : $this->calendarEventRepository->update($mapping->event);
-
-        $this->eventLinkRepository->upsert(
-            calendarEventId: $savedEvent->id,
-            provider: 'microsoft_graph',
-            providerEventId: $graphEvent->providerEventId,
-            linkStatus: $existingEvent === null ? 'linked' : 'updated',
-            lastSyncedAt: now()->toAtomString(),
-        );
-
-        $this->calendarEventReadModelProjector->project($savedEvent);
-
-        if ($mapping->timezoneFallback) {
-            $this->auditWriter->write(
-                sourceSystem: $sourceSystem,
-                operationType: 'graph_timezone_unmapped',
-                entityType: 'calendar_event',
-                entityId: $savedEvent->id,
-                status: 'completed',
-                metadata: $mapping->timezoneAuditMetadata,
-            );
-        }
-
-        return 1;
-    }
-
     private function refreshOrganizationSnapshotForSync(
         \App\Domain\CalendarAccount\Entities\CalendarAccount $account,
         string $sourceSystem,
@@ -667,28 +543,6 @@ class CalendarAccountGraphSyncExecutionService
             sourceSystem: $sourceSystem,
             operationType: $mode.'_organization_resolution',
         );
-    }
-
-    private function shouldIgnoreReimportForDeletedInternalEvent(
-        ?\App\Domain\CalendarEvent\Entities\EventLink $existingLink,
-        ?CalendarEvent $existingEvent,
-        string $providerEventId,
-    ): bool {
-        if ($existingLink === null || $existingEvent !== null || $existingLink->linkStatus !== 'deleted') {
-            return false;
-        }
-
-        $deletedLinkedEvent = $this->calendarEventRepository->findByIdIncludingDeleted($existingLink->calendarEventId);
-
-        if ($deletedLinkedEvent === null || $deletedLinkedEvent->deletedAt === null) {
-            return false;
-        }
-
-        if ($deletedLinkedEvent->sourceSystem === 'microsoft_graph') {
-            return false;
-        }
-
-        return $deletedLinkedEvent->externalReference === $providerEventId;
     }
 
     private function reconcileLocalOnlyHolidayEvents(
