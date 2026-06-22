@@ -3,8 +3,8 @@
 namespace App\Application\Admin\Queries;
 
 use App\Application\Admin\Actions\AdminCalendarAccessService;
-use App\Application\Admin\Support\AdminOperationFormatters;
 use App\Application\Admin\Support\AdminOperationalEntityScope;
+use App\Application\Admin\Support\AdminOperationFormatters;
 use App\Application\Admin\Support\AdminOperationsJobSupport;
 use App\Application\Admin\Support\AdminOperationsPaginator;
 use App\Application\Admin\Support\AdminOperationsReadModelMapper;
@@ -12,13 +12,13 @@ use App\Application\Admin\Support\AdminSchemaInspector;
 use App\Application\Admin\Support\AdminSyncStatusSupport;
 use App\Infrastructure\Persistence\Models\AuditLogModel;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
-use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncCheckpointModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Throwable;
 
 abstract class AdminOperationsQuerySupport
 {
@@ -33,8 +33,7 @@ abstract class AdminOperationsQuerySupport
         private readonly AdminOperationalEntityScope $entityScope,
         private readonly AdminOperationsJobSupport $jobsSupport,
         private readonly AdminSyncStatusSupport $syncStatusSupport,
-    ) {
-    }
+    ) {}
 
     protected function mapAuditLog(AuditLogModel $log, bool $includeMetadata = false): array
     {
@@ -228,7 +227,7 @@ abstract class AdminOperationsQuerySupport
     {
         try {
             return $this->schema->hasTable($table);
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return false;
         }
     }

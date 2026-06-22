@@ -4,6 +4,7 @@ namespace App\Application\Services;
 
 use App\Application\DTOs\AuthenticatedConsumer;
 use App\Application\DTOs\CalendarEventQueryFilters;
+use App\Application\DTOs\ConsumerResourcePolicy;
 use App\Domain\CalendarAccount\Entities\CalendarAccount;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -62,8 +63,7 @@ class ConsumerAuthorizationService
         AuthenticatedConsumer $consumer,
         CalendarAccount $account,
         ?string $operation = null,
-    ): bool
-    {
+    ): bool {
         $policy = $consumer->resourcePolicy;
         [$allowAllAccounts, $ownerEmails, $teamCodes, $sectorCodes] = $this->accountGrantsForOperation($policy, $operation);
 
@@ -85,8 +85,7 @@ class ConsumerAuthorizationService
         AuthenticatedConsumer $consumer,
         CalendarEvent $event,
         ?string $operation = null,
-    ): bool
-    {
+    ): bool {
         $policy = $consumer->resourcePolicy;
 
         if ($policy->allowedEventSources !== [] && ! in_array($event->sourceSystem, $policy->allowedEventSources, true)) {
@@ -113,8 +112,7 @@ class ConsumerAuthorizationService
         AuthenticatedConsumer $consumer,
         string $ownerEmail,
         ?string $operation = null,
-    ): bool
-    {
+    ): bool {
         $policy = $consumer->resourcePolicy;
         [$allowAllAccounts, $ownerEmails] = $this->accountGrantsForOperation($policy, $operation);
 
@@ -169,7 +167,7 @@ class ConsumerAuthorizationService
     /**
      * @return array{0: bool, 1: array<int, string>, 2: array<int, string>, 3: array<int, string>}
      */
-    private function accountGrantsForOperation(\App\Application\DTOs\ConsumerResourcePolicy $policy, ?string $operation): array
+    private function accountGrantsForOperation(ConsumerResourcePolicy $policy, ?string $operation): array
     {
         if ($operation !== null && $this->isWriteOperation($operation)) {
             return [
