@@ -140,10 +140,6 @@ class EloquentCalendarEventRepository implements CalendarEventRepositoryInterfac
             $query->whereIn('source_system', $filters->allowedSourceSystems);
         }
 
-        if ($filters->eventType !== null) {
-            $query->where('event_type', $filters->eventType->value);
-        }
-
         if ($filters->status !== null) {
             $query->where('status', $filters->status->value);
         }

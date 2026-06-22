@@ -15,8 +15,6 @@ use App\Application\Services\CanonicalCalendarEventMapper;
 use App\Application\Services\ConsumerAuthorizationService;
 use App\Application\Services\EventPublicationResolver;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
-use App\Domain\CalendarEvent\Enums\EventType;
-use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use App\Support\Exceptions\CalendarEventNotFoundException;
 use DateTimeImmutable;
@@ -27,7 +25,6 @@ class UpdateCalendarEventHandler
 {
     public function __construct(
         private readonly CalendarEventRepositoryInterface $repository,
-        private readonly EventAuthorityPolicy $eventAuthorityPolicy,
         private readonly CanonicalCalendarEventMapper $mapper,
         private readonly CalendarAccountReferenceResolver $calendarAccountReferenceResolver,
         private readonly CalendarEventMutationGuard $calendarEventMutationGuard,
@@ -52,7 +49,6 @@ class UpdateCalendarEventHandler
         $this->consumerAuthorizationService->assertCanAccessEvent($consumer, $existingEvent, 'events.update');
         $this->assertOrganizationOverrideAllowed($input->organization, $consumer);
 
-        $eventType = $input->has('event_type') ? $input->eventType : $existingEvent->eventType;
         $this->assertRequiredCalendarAccount($existingEvent);
         $startsAt = $input->has('starts_at') ? $input->startsAt : $existingEvent->startsAt;
         $endsAt = $input->has('ends_at') ? $input->endsAt : $existingEvent->endsAt;
@@ -99,8 +95,7 @@ class UpdateCalendarEventHandler
             leaderEmail: $calendarAccount?->leaderEmail ?? $existingEvent->leaderEmail,
             organizationResolutionStatus: $calendarAccount?->organizationResolutionStatus->value
                 ?? $existingEvent->organizationResolutionStatus,
-            eventType: $eventType,
-            authority: $this->eventAuthorityPolicy->resolve($eventType, $existingEvent->sourceSystem),
+            authority: $existingEvent->authority,
             sourceSystem: $existingEvent->sourceSystem,
             title: $input->has('title') ? (string) $input->title : $existingEvent->title,
             description: $input->has('description') ? $input->description : $existingEvent->description,
@@ -132,7 +127,6 @@ class UpdateCalendarEventHandler
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
             metadata: [
-                'event_type' => $updatedEvent->eventType->value,
                 ...$this->operationalAuditMetadata('events.update', $updatedEvent->calendarAccountId, $updatedEvent->ownerEmail),
             ],
         );

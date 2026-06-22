@@ -22,7 +22,6 @@ class ConsumerAuthorizationService
 
         return new CalendarEventQueryFilters(
             sourceSystem: $filters->sourceSystem,
-            eventType: $filters->eventType,
             status: $filters->status,
             calendarAccountId: $filters->calendarAccountId,
             ownerEmail: $filters->ownerEmail,

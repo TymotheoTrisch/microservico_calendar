@@ -26,7 +26,6 @@ final readonly class CanonicalCalendarEvent
         public ?string $sectorName,
         public ?string $leaderEmail,
         public ?string $organizationResolutionStatus,
-        public string $eventType,
         public string $authority,
         public string $sourceSystem,
         public string $title,

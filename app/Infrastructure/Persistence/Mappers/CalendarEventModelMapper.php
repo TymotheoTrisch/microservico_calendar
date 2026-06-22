@@ -5,7 +5,6 @@ namespace App\Infrastructure\Persistence\Mappers;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
 use App\Domain\CalendarEvent\Enums\EventAuthority;
-use App\Domain\CalendarEvent\Enums\EventType;
 use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use DateTimeImmutable;
@@ -26,7 +25,6 @@ class CalendarEventModelMapper
             sectorName: $model->getAttribute('sector_name'),
             leaderEmail: $model->getAttribute('leader_email'),
             organizationResolutionStatus: $model->getAttribute('organization_resolution_status'),
-            eventType: EventType::from((string) $model->getAttribute('event_type')),
             authority: EventAuthority::from((string) $model->getAttribute('authority')),
             sourceSystem: (string) $model->getAttribute('source_system'),
             title: (string) $model->getAttribute('title'),
@@ -83,7 +81,6 @@ class CalendarEventModelMapper
             'sector_name' => $event->sectorName,
             'leader_email' => $event->leaderEmail,
             'organization_resolution_status' => $event->organizationResolutionStatus,
-            'event_type' => $event->eventType->value,
             'authority' => $event->authority->value,
             'source_system' => $event->sourceSystem,
             'title' => $event->title,

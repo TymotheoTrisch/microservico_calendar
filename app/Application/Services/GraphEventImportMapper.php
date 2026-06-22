@@ -5,7 +5,7 @@ namespace App\Application\Services;
 use App\Domain\CalendarAccount\Entities\CalendarAccount;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
-use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
+use App\Domain\CalendarEvent\Enums\EventAuthority;
 use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use DateInterval;
@@ -15,8 +15,6 @@ use Illuminate\Support\Str;
 class GraphEventImportMapper
 {
     public function __construct(
-        private readonly EventAuthorityPolicy $eventAuthorityPolicy,
-        private readonly ExternalGraphEventClassifier $externalGraphEventClassifier,
         private readonly GraphEventDateResolver $dateResolver,
     ) {
     }
@@ -26,12 +24,6 @@ class GraphEventImportMapper
         GraphEventResponse $graphEvent,
         ?CalendarEvent $existingEvent,
     ): GraphEventImportMapping {
-        $eventType = $existingEvent?->eventType
-            ?? $this->externalGraphEventClassifier->classify(
-                subject: $graphEvent->subject ?? '',
-                isAllDay: $graphEvent->isAllDay,
-                categories: $graphEvent->categories,
-            );
         $now = new DateTimeImmutable();
         $startsAt = $this->dateResolver->toDateTime($graphEvent->startsAt, $now, $graphEvent->timezone);
         $endsAt = $this->dateResolver->toDateTime($graphEvent->endsAt, $startsAt->add(new DateInterval('PT1H')), $graphEvent->timezone);
@@ -48,11 +40,7 @@ class GraphEventImportMapper
             sectorName: $account->sectorName,
             leaderEmail: $account->leaderEmail,
             organizationResolutionStatus: $account->organizationResolutionStatus->value,
-            eventType: $eventType,
-            authority: $this->eventAuthorityPolicy->resolve(
-                $eventType,
-                $existingEvent?->sourceSystem ?? 'microsoft_graph',
-            ),
+            authority: $existingEvent?->authority ?? EventAuthority::EXTERNAL_SOURCE,
             sourceSystem: $existingEvent?->sourceSystem ?? 'microsoft_graph',
             title: $graphEvent->subject !== null && $graphEvent->subject !== '' ? $graphEvent->subject : 'External event',
             description: $graphEvent->body,

@@ -23,7 +23,6 @@ class CanonicalCalendarEventMapper
             sectorName: $event->sectorName,
             leaderEmail: $event->leaderEmail,
             organizationResolutionStatus: $event->organizationResolutionStatus,
-            eventType: $event->eventType->value,
             authority: $event->authority->value,
             sourceSystem: $event->sourceSystem,
             title: $event->title,

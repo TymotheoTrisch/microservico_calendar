@@ -9,7 +9,6 @@ use App\Integrations\MicrosoftGraph\DTOs\GraphDeleteEventRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
 use App\Integrations\MicrosoftGraph\DTOs\GraphUpdateEventRequest;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
-use App\Integrations\MicrosoftGraph\Support\MicrosoftGraphCategoryCatalog;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use App\Support\Utils\WindowsTimeZoneMapper;
 use DateInterval;
@@ -33,7 +32,6 @@ use Microsoft\Graph\Generated\Models\Sensitivity;
 class MicrosoftGraphEventMapper
 {
     public function __construct(
-        private readonly MicrosoftGraphCategoryCatalog $categoryCatalog,
         private readonly WindowsTimeZoneMapper $timeZoneMapper,
     ) {
     }
@@ -428,7 +426,7 @@ class MicrosoftGraphEventMapper
      */
     private function resolveCategories(CalendarEvent $event): ?array
     {
-        return $this->categoryCatalog->categoriesForEvent($event->eventType, $event->sourceSystem);
+        return CalendarEventGraphMetadata::list($event->metadata, 'categories');
     }
 
     /**

@@ -38,7 +38,6 @@ class EloquentCalendarEventReadModelRepository implements CalendarEventReadModel
         $model->leader_email = $event->leaderEmail ?? $account?->leaderEmail;
         $model->organization_resolution_status = $event->organizationResolutionStatus
             ?? $account?->organizationResolutionStatus->value;
-        $model->event_type = $event->eventType->value;
         $model->authority = $event->authority->value;
         $model->source_system = $event->sourceSystem;
         $model->title = $event->title;
@@ -114,10 +113,6 @@ class EloquentCalendarEventReadModelRepository implements CalendarEventReadModel
             $query->whereIn('source_system', $filters->allowedSourceSystems);
         }
 
-        if ($filters->eventType !== null) {
-            $query->where('event_type', $filters->eventType->value);
-        }
-
         if ($filters->status !== null) {
             $query->where('status', $filters->status->value);
         }
@@ -183,7 +178,6 @@ class EloquentCalendarEventReadModelRepository implements CalendarEventReadModel
                 sectorName: $model->getAttribute('sector_name'),
                 leaderEmail: $model->getAttribute('leader_email'),
                 organizationResolutionStatus: $model->getAttribute('organization_resolution_status'),
-                eventType: (string) $model->getAttribute('event_type'),
                 authority: (string) $model->getAttribute('authority'),
                 sourceSystem: (string) $model->getAttribute('source_system'),
                 title: (string) $model->getAttribute('title'),

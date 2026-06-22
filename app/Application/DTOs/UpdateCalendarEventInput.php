@@ -2,7 +2,6 @@
 
 namespace App\Application\DTOs;
 
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 
 final readonly class UpdateCalendarEventInput
@@ -16,7 +15,6 @@ final readonly class UpdateCalendarEventInput
      * @param  array<int, string>  $providedFields
      */
     public function __construct(
-        public ?EventType $eventType,
         public ?string $title,
         public ?string $description,
         public ?DateTimeImmutable $startsAt,

@@ -6,7 +6,6 @@ use App\Http\Requests\Events\Concerns\ValidatesCalendarEventInput;
 use App\Http\Requests\Events\Concerns\ValidatesEventRecurrence;
 use App\Application\DTOs\OrganizationContextInput;
 use App\Application\DTOs\UpdateCalendarEventInput;
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -28,7 +27,7 @@ class UpdateCalendarEventRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'event_type' => ['sometimes', 'string', Rule::in(array_column(EventType::cases(), 'value'))],
+            'event_type' => ['prohibited'],
             'title' => ['sometimes', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string'],
             'description_format' => ['sometimes', 'string', Rule::in(['text', 'html'])],
@@ -82,9 +81,6 @@ class UpdateCalendarEventRequest extends FormRequest
         $validated = $this->validated();
 
         return new UpdateCalendarEventInput(
-            eventType: array_key_exists('event_type', $validated)
-                ? EventType::from($validated['event_type'])
-                : null,
             title: $validated['title'] ?? null,
             description: $validated['description'] ?? null,
             startsAt: array_key_exists('starts_at', $validated)

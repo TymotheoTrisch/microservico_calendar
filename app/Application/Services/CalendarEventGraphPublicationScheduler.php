@@ -7,17 +7,10 @@ use App\Application\Contracts\EventLinkRepositoryInterface;
 use App\Application\Contracts\SyncJobRepositoryInterface;
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
-use App\Domain\CalendarEvent\Enums\EventType;
 use App\Domain\Shared\Entities\SyncJob;
-use App\Jobs\DispatchCreateBlackoutPeriodGraphEventJob;
 use App\Jobs\DispatchCreateCalendarGlobalGraphEventJob;
-use App\Jobs\DispatchCreateHomeOfficeGraphEventJob;
-use App\Jobs\DispatchDeleteBlackoutPeriodGraphEventJob;
 use App\Jobs\DispatchDeleteCalendarGlobalGraphEventJob;
-use App\Jobs\DispatchDeleteHomeOfficeGraphEventJob;
-use App\Jobs\DispatchUpdateBlackoutPeriodGraphEventJob;
 use App\Jobs\DispatchUpdateCalendarGlobalGraphEventJob;
-use App\Jobs\DispatchUpdateHomeOfficeGraphEventJob;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use Illuminate\Validation\ValidationException;
 
@@ -25,8 +18,6 @@ class CalendarEventGraphPublicationScheduler
 {
     private const PROFILE_NONE = 'none';
     private const PROFILE_GRAPH_EVENT = 'calendar_event';
-    private const PROFILE_PRESENCE = 'presence';
-    private const PROFILE_BLACKOUT = 'blackout_period';
 
     public function __construct(
         private readonly CalendarAccountRepositoryInterface $calendarAccountRepository,
@@ -40,8 +31,6 @@ class CalendarEventGraphPublicationScheduler
     {
         return match ($this->publicationProfile($event)) {
             self::PROFILE_GRAPH_EVENT => $this->scheduleGraphEventCreate($event),
-            self::PROFILE_PRESENCE => $this->schedulePresenceCreate($event),
-            self::PROFILE_BLACKOUT => $this->scheduleBlackoutCreate($event),
             default => null,
         };
     }
@@ -71,8 +60,6 @@ class CalendarEventGraphPublicationScheduler
 
         return match ($updatedProfile) {
             self::PROFILE_GRAPH_EVENT => $this->scheduleGraphEventUpdate($updatedEvent),
-            self::PROFILE_PRESENCE => $this->schedulePresenceUpdate($updatedEvent),
-            self::PROFILE_BLACKOUT => $this->scheduleBlackoutUpdate($updatedEvent),
             default => null,
         };
     }
@@ -144,8 +131,6 @@ class CalendarEventGraphPublicationScheduler
     {
         return match ($profile) {
             self::PROFILE_GRAPH_EVENT => $this->scheduleGraphEventDelete($event),
-            self::PROFILE_PRESENCE => $this->schedulePresenceDelete($event),
-            self::PROFILE_BLACKOUT => $this->scheduleBlackoutDelete($event),
             default => null,
         };
     }
@@ -159,14 +144,6 @@ class CalendarEventGraphPublicationScheduler
         $metadataProfile = CalendarEventGraphMetadata::string($event->metadata, 'graph_publication_profile');
         if ($metadataProfile !== null) {
             return $this->normalizePublicationProfile($metadataProfile);
-        }
-
-        if ($event->eventType === EventType::BLACKOUT_PERIOD) {
-            return self::PROFILE_BLACKOUT;
-        }
-
-        if (in_array($event->eventType, [EventType::HOME_OFFICE, EventType::HOLIDAY], true)) {
-            return self::PROFILE_PRESENCE;
         }
 
         if ($event->calendarAccountId !== null) {
@@ -184,9 +161,7 @@ class CalendarEventGraphPublicationScheduler
     private function normalizePublicationProfile(string $profile): string
     {
         return match ($profile) {
-            self::PROFILE_GRAPH_EVENT, 'graph_event' => self::PROFILE_GRAPH_EVENT,
-            self::PROFILE_PRESENCE => self::PROFILE_PRESENCE,
-            self::PROFILE_BLACKOUT, 'blackout' => self::PROFILE_BLACKOUT,
+            self::PROFILE_GRAPH_EVENT, 'graph_event', 'default' => self::PROFILE_GRAPH_EVENT,
             default => self::PROFILE_NONE,
         };
     }
@@ -223,66 +198,6 @@ class CalendarEventGraphPublicationScheduler
         return $syncJob;
     }
 
-    private function schedulePresenceCreate(CalendarEvent $event): SyncJob
-    {
-        $this->assertCalendarAccount($event, 'presence events');
-
-        $syncJob = $this->createPending($event, 'graph_home_office_create', 'create');
-        DispatchCreateHomeOfficeGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
-
-        return $syncJob;
-    }
-
-    private function schedulePresenceUpdate(CalendarEvent $event): SyncJob
-    {
-        $this->assertCalendarAccount($event, 'presence events');
-
-        $syncJob = $this->createPending($event, 'graph_home_office_update', 'update');
-        DispatchUpdateHomeOfficeGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
-
-        return $syncJob;
-    }
-
-    private function schedulePresenceDelete(CalendarEvent $event): SyncJob
-    {
-        $syncJob = $this->createPending($event, 'graph_home_office_delete', 'delete');
-        DispatchDeleteHomeOfficeGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
-
-        return $syncJob;
-    }
-
-    private function scheduleBlackoutCreate(CalendarEvent $event): ?SyncJob
-    {
-        if (! $this->isPublishingEnabled($event)) {
-            return null;
-        }
-
-        $syncJob = $this->createPending($event, 'graph_blackout_period_create', 'create');
-        DispatchCreateBlackoutPeriodGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
-
-        return $syncJob;
-    }
-
-    private function scheduleBlackoutUpdate(CalendarEvent $event): ?SyncJob
-    {
-        if (! $this->isPublishingEnabled($event)) {
-            return null;
-        }
-
-        $syncJob = $this->createPending($event, 'graph_blackout_period_update', 'update');
-        DispatchUpdateBlackoutPeriodGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
-
-        return $syncJob;
-    }
-
-    private function scheduleBlackoutDelete(CalendarEvent $event): SyncJob
-    {
-        $syncJob = $this->createPending($event, 'graph_blackout_period_delete', 'delete');
-        DispatchDeleteBlackoutPeriodGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
-
-        return $syncJob;
-    }
-
     private function createPending(CalendarEvent $event, string $jobType, string $operation): SyncJob
     {
         return $this->syncJobWriteRepository->createPending(
@@ -296,21 +211,6 @@ class CalendarEventGraphPublicationScheduler
             ],
             calendarAccountId: $event->calendarAccountId,
         );
-    }
-
-    private function isPublishingEnabled(CalendarEvent $event): bool
-    {
-        $this->assertCalendarAccount($event, 'blackout_period events');
-
-        $account = $this->calendarAccountRepository->findById((string) $event->calendarAccountId);
-
-        if ($account === null) {
-            throw ValidationException::withMessages([
-                'calendar_account_id' => ['The provided calendar_account_id does not exist.'],
-            ]);
-        }
-
-        return $account->syncEnabled;
     }
 
     private function assertCalendarAccount(CalendarEvent $event, string $label): void

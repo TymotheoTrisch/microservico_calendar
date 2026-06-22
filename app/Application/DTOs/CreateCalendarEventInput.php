@@ -2,7 +2,6 @@
 
 namespace App\Application\DTOs;
 
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 
 final readonly class CreateCalendarEventInput
@@ -18,7 +17,6 @@ final readonly class CreateCalendarEventInput
         public ?string $calendarAccountId,
         public ?string $ownerEmail,
         public ?OrganizationContextInput $organization,
-        public EventType $eventType,
         public string $title,
         public ?string $description,
         public DateTimeImmutable $startsAt,

@@ -15,7 +15,7 @@ use App\Application\Services\ConsumerAuthorizationService;
 use App\Application\Services\EventPublicationResolver;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
-use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
+use App\Domain\CalendarEvent\Enums\EventAuthority;
 use App\Support\Exceptions\CalendarEventIdempotencyConflictException;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use DateTimeImmutable;
@@ -28,7 +28,6 @@ class CreateCalendarEventHandler
 {
     public function __construct(
         private readonly CalendarEventRepositoryInterface $repository,
-        private readonly EventAuthorityPolicy $eventAuthorityPolicy,
         private readonly CanonicalCalendarEventMapper $mapper,
         private readonly CalendarAccountReferenceResolver $calendarAccountReferenceResolver,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
@@ -108,8 +107,7 @@ class CreateCalendarEventHandler
             sectorName: $calendarAccount?->sectorName,
             leaderEmail: $calendarAccount?->leaderEmail,
             organizationResolutionStatus: $calendarAccount?->organizationResolutionStatus->value,
-            eventType: $input->eventType,
-            authority: $this->eventAuthorityPolicy->resolve($input->eventType, $sourceSystem),
+            authority: EventAuthority::EXTERNAL_SOURCE,
             sourceSystem: $sourceSystem,
             title: $input->title,
             description: $input->description,
@@ -165,7 +163,6 @@ class CreateCalendarEventHandler
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
             metadata: [
-                'event_type' => $createdEvent->eventType->value,
                 ...$this->operationalAuditMetadata('events.create', $createdEvent->calendarAccountId, $createdEvent->ownerEmail),
             ],
         );

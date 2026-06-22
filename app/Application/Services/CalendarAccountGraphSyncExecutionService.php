@@ -8,8 +8,6 @@ use App\Application\Contracts\EventLinkRepositoryInterface;
 use App\Application\Contracts\GraphEventProviderInterface;
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
-use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
-use App\Domain\CalendarEvent\Enums\EventType;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeltaEventsRequest;
@@ -32,7 +30,6 @@ class CalendarAccountGraphSyncExecutionService
         private readonly SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         private readonly SyncCheckpointLifecycleService $syncCheckpointLifecycleService,
         private readonly GraphEventProviderInterface $graphEventProvider,
-        private readonly GraphEventCategoryService $graphEventCategoryService,
         private readonly MicrosoftGraphEventMapper $microsoftGraphEventMapper,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
         private readonly EntraOrganizationResolverService $entraOrganizationResolverService,
@@ -383,10 +380,7 @@ class CalendarAccountGraphSyncExecutionService
                 throw $exception;
             }
 
-            $processedCount = $progress->processedCount + $this->reconcileLocalOnlyHolidayEvents(
-                account: $account,
-                sourceSystem: $sourceSystem,
-            );
+            $processedCount = $progress->processedCount;
 
             $checkpoint = $this->syncCheckpointLifecycleService->advance(
                 provider: 'microsoft_graph',
@@ -490,68 +484,6 @@ class CalendarAccountGraphSyncExecutionService
         );
     }
 
-    private function reconcileLocalOnlyHolidayEvents(
-        \App\Domain\CalendarAccount\Entities\CalendarAccount $account,
-        string $sourceSystem,
-    ): int
-    {
-        $calendarAccountId = $account->id;
-        $filters = new \App\Application\DTOs\CalendarEventQueryFilters(
-            calendarAccountId: $calendarAccountId,
-            eventType: EventType::HOLIDAY,
-            status: CalendarEventStatus::ACTIVE,
-        );
-
-        $events = $this->calendarEventRepository->search($filters);
-        $processed = 0;
-
-        foreach ($events as $event) {
-            if ($event->sourceSystem === 'microsoft_graph') {
-                continue;
-            }
-
-            $link = $this->eventLinkRepository->findByEventAndProvider($event->id, 'microsoft_graph');
-
-            if ($link !== null && in_array($link->linkStatus, ['linked', 'updated'], true)) {
-                continue;
-            }
-
-            $this->graphEventCategoryService->ensureCategoryExistsForEventType(
-                account: $account,
-                eventType: $event->eventType,
-                sourceSystem: $sourceSystem,
-            );
-            $response = $this->graphEventProvider->createAllDayEvent(
-                $this->microsoftGraphEventMapper->toCreateRequest($event, $account),
-            );
-
-            $this->eventLinkRepository->upsert(
-                calendarEventId: $event->id,
-                provider: 'microsoft_graph',
-                providerEventId: $response->providerEventId,
-                linkStatus: 'linked',
-                lastSyncedAt: now()->toAtomString(),
-            );
-
-            $eventWithReference = $this->withProviderExternalReference($event, $response->providerEventId);
-            $savedEvent = $this->calendarEventRepository->update($eventWithReference);
-            $this->calendarEventReadModelProjector->project($savedEvent);
-
-            $this->auditWriter->write(
-                sourceSystem: $sourceSystem,
-                operationType: 'holiday_reconcile_publish_to_graph',
-                entityType: 'calendar_event',
-                entityId: $event->id,
-                status: 'completed',
-                metadata: ['provider_event_id' => $response->providerEventId],
-            );
-
-            $processed++;
-        }
-
-        return $processed;
-    }
-
     private function withProviderExternalReference(CalendarEvent $event, string $providerEventId): CalendarEvent
     {
         return new CalendarEvent(
@@ -564,7 +496,6 @@ class CalendarAccountGraphSyncExecutionService
             sectorName: $event->sectorName,
             leaderEmail: $event->leaderEmail,
             organizationResolutionStatus: $event->organizationResolutionStatus,
-            eventType: $event->eventType,
             authority: $event->authority,
             sourceSystem: $event->sourceSystem,
             title: $event->title,

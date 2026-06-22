@@ -269,7 +269,6 @@ class EventPublicationResolver
             sectorName: $event->sectorName,
             leaderEmail: $event->leaderEmail,
             organizationResolutionStatus: $event->organizationResolutionStatus,
-            eventType: $event->eventType,
             authority: $event->authority,
             sourceSystem: $event->sourceSystem,
             title: $event->title,
