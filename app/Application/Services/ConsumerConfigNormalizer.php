@@ -96,9 +96,7 @@ class ConsumerConfigNormalizer
             $normalized[trim($capability)] = $enabled === true;
         }
 
-        if (! array_key_exists('organization_override', $normalized)) {
-            $normalized['organization_override'] = in_array($sourceSystem, ['home_office', 'calendar_global'], true);
-        }
+        $normalized['organization_override'] ??= false;
 
         return $normalized;
     }

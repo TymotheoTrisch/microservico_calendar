@@ -34,19 +34,6 @@ class AuthTokenGrantTest extends TestCase
             ->assertJsonPath('data.consumer.consumer_id', 'home_office');
     }
 
-    public function test_service_login_remains_alias_for_trusted_application(): void
-    {
-        $credential = $this->persistConsumerWithCredential('calendar_global');
-
-        $this->postJson('/api/auth/service-login', [
-            'credential_id' => $credential['credential_id'],
-            'client_secret' => $credential['secret'],
-            'source_system' => 'calendar_global',
-        ])
-            ->assertOk()
-            ->assertJsonPath('data.consumer.consumer_id', 'calendar_global');
-    }
-
     public function test_auth_token_rejects_unknown_grant_type(): void
     {
         $credential = $this->persistConsumerWithCredential('home_office');
@@ -328,6 +315,31 @@ class AuthTokenGrantTest extends TestCase
             ->assertJsonMissing(['events.create']);
     }
 
+    public function test_auth_me_for_trusted_application_user_exposes_user_identity(): void
+    {
+        $credential = $this->persistConsumerWithCredential('calendar_global');
+        $claims = $this->claims(email: 'leader@example.test', name: 'Lider Operacional');
+        $accountId = $this->persistCalendarAccount($claims);
+        $this->fakeUserValidator(['valid-user-token' => $claims]);
+        $token = (string) $this->postJson('/api/auth/token', $this->trustedApplicationUserPayload($credential, 'valid-user-token', 'calendar_global'))
+            ->assertOk()
+            ->json('data.token');
+
+        $this->withToken($token)
+            ->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.auth_mode', 'trusted_application_user')
+            ->assertJsonPath('data.subject_type', 'calendar_account')
+            ->assertJsonPath('data.source_system', 'calendar_global')
+            ->assertJsonPath('data.calendar_account_id', $accountId)
+            ->assertJsonPath('data.owner_email', 'leader@example.test')
+            ->assertJsonPath('data.display_name', 'Lider Operacional Conta')
+            ->assertJsonPath('data.user.calendar_account_id', $accountId)
+            ->assertJsonPath('data.user.email', 'leader@example.test')
+            ->assertJsonPath('data.user.display_name', 'Lider Operacional Conta')
+            ->assertJsonPath('data.user.name', 'Lider Operacional');
+    }
+
     public function test_trusted_application_user_refresh_fails_when_profile_is_removed(): void
     {
         $credential = $this->persistConsumerWithCredential('home_office');
@@ -536,6 +548,7 @@ class AuthTokenGrantTest extends TestCase
             'id' => $accountId,
             'source_system' => 'microsoft_graph',
             'owner_email' => $claims->email,
+            'display_name' => $claims->name.' Conta',
             'provider' => 'microsoft_graph',
             'provider_account_id' => 'provider-'.$accountId,
             'provider_calendar_id' => 'calendar-'.$accountId,

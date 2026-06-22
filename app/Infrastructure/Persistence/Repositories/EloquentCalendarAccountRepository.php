@@ -48,6 +48,20 @@ class EloquentCalendarAccountRepository implements CalendarAccountRepositoryInte
         return $model !== null ? $this->mapper->toDomain($model) : null;
     }
 
+    public function existsByTeamCode(string $teamCode): bool
+    {
+        return CalendarAccountModel::query()
+            ->where('team_code', $this->normalizeOrganizationCode($teamCode))
+            ->exists();
+    }
+
+    public function existsBySectorCode(string $sectorCode): bool
+    {
+        return CalendarAccountModel::query()
+            ->where('sector_code', $this->normalizeOrganizationCode($sectorCode))
+            ->exists();
+    }
+
     public function create(CalendarAccount $calendarAccount): CalendarAccount
     {
         $model = new CalendarAccountModel();
@@ -94,16 +108,6 @@ class EloquentCalendarAccountRepository implements CalendarAccountRepositoryInte
     {
         return CalendarAccountModel::query()
             ->where('sync_enabled', true)
-            ->orderBy('owner_email')
-            ->get()
-            ->map(fn (CalendarAccountModel $model): CalendarAccount => $this->mapper->toDomain($model))
-            ->all();
-    }
-
-    public function findActiveBySourceSystem(string $sourceSystem): array
-    {
-        return CalendarAccountModel::query()
-            ->where('source_system', $sourceSystem)
             ->orderBy('owner_email')
             ->get()
             ->map(fn (CalendarAccountModel $model): CalendarAccount => $this->mapper->toDomain($model))

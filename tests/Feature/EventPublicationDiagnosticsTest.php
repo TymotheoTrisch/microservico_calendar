@@ -170,6 +170,8 @@ class EventPublicationDiagnosticsTest extends TestCase
     private function createCalendarGlobalEvent(): array
     {
         Queue::fake();
+        $this->createCalendarAccount('diagnostics.owner@example.test');
+
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
             ->postJson('/api/events', [
@@ -190,6 +192,43 @@ class EventPublicationDiagnosticsTest extends TestCase
             'id' => $response->json('data.id'),
             'calendar_account_id' => $response->json('data.calendar_account_id'),
         ];
+    }
+
+    private function createCalendarAccount(string $ownerEmail): void
+    {
+        $ownerEmail = mb_strtolower($ownerEmail);
+
+        if (DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->exists()) {
+            return;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => 'provider-'.$accountId,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => 'team-diagnostics',
+            'team_name' => 'Team Diagnostics',
+            'sector_code' => 'sector-diagnostics',
+            'sector_name' => 'Sector Diagnostics',
+            'leader_email' => null,
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'payload_override',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'global_read_write')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
     }
 
     private function linkEventToGraph(string $eventId, string $providerEventId, string $linkStatus): void

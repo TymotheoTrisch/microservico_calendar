@@ -1,54 +1,68 @@
-import type { FormEvent, ReactNode } from 'react';
-import { Search } from 'lucide-react';
-import type { AdminEventListFilters } from '../../types/admin';
-import { Button } from '../../shared/components/ui/Button';
-import { Card } from '../../shared/components/ui/Card';
+import { useState, type ReactNode } from 'react';
+import type { AdminEventListFilters, AdminOrganization } from '../../types/admin';
+import { DataListFilterDialog } from '../../shared/components/DataListFilterDialog';
+import { DataListToolbar } from '../../shared/components/DataListToolbar';
+import { sourceSystemSelectOptions, useSourceSystemOptions } from '../../shared/hooks/useSourceSystemOptions';
+import { organizationSelectOptions, type OrganizationSelectOption } from '../../shared/utils/organizationOptions';
 
 type EventFiltersProps = {
   filters: AdminEventListFilters;
+  organization?: AdminOrganization;
   onChange: (filters: AdminEventListFilters) => void;
 };
 
-export function EventFilters({ filters, onChange }: EventFiltersProps) {
+export function EventFilters({ filters, organization, onChange }: EventFiltersProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   function update<K extends keyof AdminEventListFilters>(key: K, value: AdminEventListFilters[K]) {
     onChange({ ...filters, [key]: value, page: 1 });
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    onChange({ ...filters, page: 1 });
+  function clear() {
+    onChange({ page: 1, per_page: filters.per_page ?? 25 });
   }
 
-  function clear() {
-    onChange({ page: 1, per_page: filters.per_page ?? 25, sort: 'starts_at', direction: 'desc' });
-  }
+  const teams = organizationSelectOptions(organization?.teams, 'team_code', 'team_name');
+  const sectors = organizationSelectOptions(organization?.sectors, 'sector_code', 'sector_name');
+  const availableSourceOptions = useSourceSystemOptions();
+  const sourceOptions = sourceSystemSelectOptions(availableSourceOptions, filters.source_system);
+  const activeFiltersCount = [
+    filters.owner_email,
+    filters.source_system,
+    filters.status,
+    filters.publication_state,
+    filters.operation_state,
+    filters.team_code,
+    filters.sector_code,
+    filters.starts_at_from,
+    filters.starts_at_to,
+    filters.include_deleted === true ? 'include_deleted' : '',
+  ].filter(Boolean).length;
 
   return (
-    <Card>
-      <form className="space-y-4" onSubmit={handleSubmit}>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <Field label="Busca">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
-              <input className="admin-input pl-9" value={filters.search ?? ''} onChange={(event) => update('search', event.target.value)} />
-            </div>
-          </Field>
+    <>
+      <DataListToolbar
+        search={filters.search ?? ''}
+        activeFiltersCount={activeFiltersCount}
+        onSearchChange={(search) => update('search', search)}
+        onClearSearch={() => update('search', undefined)}
+        onOpenFilters={() => setFiltersOpen(true)}
+      />
+      {filtersOpen ? (
+        <DataListFilterDialog title="Filtros de eventos" onClose={() => setFiltersOpen(false)} onClear={clear}>
           <Field label="Email responsável">
             <input className="admin-input" type="email" value={filters.owner_email ?? ''} onChange={(event) => update('owner_email', event.target.value)} />
           </Field>
           <Field label="Sistema de origem">
             <select className="admin-input" value={filters.source_system ?? ''} onChange={(event) => update('source_system', event.target.value)}>
               <option value="">Todos</option>
-              <option value="calendar_global">calendar_global</option>
-              <option value="home_office">home_office</option>
-              <option value="microsoft_graph">microsoft_graph</option>
+              {sourceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </Field>
           <Field label="Status">
             <select className="admin-input" value={filters.status ?? ''} onChange={(event) => update('status', event.target.value)}>
               <option value="">Todos</option>
-              <option value="active">active</option>
-              <option value="cancelled">cancelled</option>
+              <option value="active">Ativo</option>
+              <option value="cancelled">Cancelado</option>
             </select>
           </Field>
           <Field label="Publicação">
@@ -64,7 +78,7 @@ export function EventFilters({ filters, onChange }: EventFiltersProps) {
               <option value="not_applicable">Não aplicável</option>
             </select>
           </Field>
-          <Field label="Operação">
+          <Field label="Operação Graph">
             <select className="admin-input" value={filters.operation_state ?? ''} onChange={(event) => update('operation_state', event.target.value)}>
               <option value="">Todas</option>
               <option value="pending">Pendente</option>
@@ -73,11 +87,27 @@ export function EventFilters({ filters, onChange }: EventFiltersProps) {
               <option value="retrying">Tentando novamente</option>
             </select>
           </Field>
-          <Field label="Código da equipe">
-            <input className="admin-input" value={filters.team_code ?? ''} onChange={(event) => update('team_code', event.target.value)} />
+          <Field label="Equipe">
+            <select className="admin-input" value={filters.team_code ?? ''} onChange={(event) => update('team_code', event.target.value)}>
+              <option value="">Todas</option>
+              {selectedFallback(filters.team_code, teams)}
+              {teams.map((team) => (
+                <option key={team.code} value={team.code}>
+                  {team.name}
+                </option>
+              ))}
+            </select>
           </Field>
-          <Field label="Código do setor">
-            <input className="admin-input" value={filters.sector_code ?? ''} onChange={(event) => update('sector_code', event.target.value)} />
+          <Field label="Setor">
+            <select className="admin-input" value={filters.sector_code ?? ''} onChange={(event) => update('sector_code', event.target.value)}>
+              <option value="">Todos</option>
+              {selectedFallback(filters.sector_code, sectors)}
+              {sectors.map((sector) => (
+                <option key={sector.code} value={sector.code}>
+                  {sector.name}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="Inicia de">
             <input className="admin-input" type="datetime-local" value={filters.starts_at_from ?? ''} onChange={(event) => update('starts_at_from', event.target.value)} />
@@ -85,25 +115,7 @@ export function EventFilters({ filters, onChange }: EventFiltersProps) {
           <Field label="Inicia até">
             <input className="admin-input" type="datetime-local" value={filters.starts_at_to ?? ''} onChange={(event) => update('starts_at_to', event.target.value)} />
           </Field>
-          <Field label="Ordenar por">
-            <select className="admin-input" value={filters.sort ?? 'starts_at'} onChange={(event) => update('sort', event.target.value as AdminEventListFilters['sort'])}>
-              <option value="starts_at">Início</option>
-              <option value="updated_at">Atualização</option>
-              <option value="created_at">Criação</option>
-              <option value="owner_email">Email responsável</option>
-              <option value="title">Título</option>
-            </select>
-          </Field>
-          <Field label="Direção">
-            <select className="admin-input" value={filters.direction ?? 'desc'} onChange={(event) => update('direction', event.target.value as AdminEventListFilters['direction'])}>
-              <option value="desc">Decrescente</option>
-              <option value="asc">Crescente</option>
-            </select>
-          </Field>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-sm text-ink">
+          <label className="flex items-end gap-2 pb-2 text-sm text-ink">
             <input
               type="checkbox"
               checked={filters.include_deleted === true}
@@ -111,16 +123,18 @@ export function EventFilters({ filters, onChange }: EventFiltersProps) {
             />
             Incluir excluídos
           </label>
-          <div className="flex gap-2">
-            <Button type="button" variant="secondary" onClick={clear}>
-              Limpar
-            </Button>
-            <Button type="submit">Aplicar</Button>
-          </div>
-        </div>
-      </form>
-    </Card>
+        </DataListFilterDialog>
+      ) : null}
+    </>
   );
+}
+
+function selectedFallback(value: string | undefined, options: OrganizationSelectOption[]): ReactNode {
+  if (!value || options.some((option) => option.code === value)) {
+    return null;
+  }
+
+  return <option value={value}>Selecionado</option>;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

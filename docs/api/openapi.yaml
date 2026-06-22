@@ -4,7 +4,7 @@ info:
   version: 1.1.0
   description: >
     Especificacao OpenAPI canonica do microservico de integracao de calendarios.
-    Documenta o modelo owner_email first, bootstrap automatico de calendar_accounts
+    Documenta o modelo owner_email first, cadastro explicito de calendar_accounts
     e autenticacao operacional por token opaco emitido pelo proprio microservico.
     Apos autenticar a sessao local, aplica autorizacao por recurso persistida em banco
     por owner, equipe, setor, origem e operacao. INTERNAL_AUTH_CONSUMERS_JSON e bootstrap/fallback.
@@ -80,96 +80,6 @@ paths:
                     details:
                       - dependency: redis
                         status: down
-  /api/auth/service-login:
-    post:
-      tags: [Auth]
-      summary: Login operacional de integracao confiavel legado
-      deprecated: true
-      description: >
-        Autentica uma integracao local por credential_id e client_secret e emite
-        token opaco do microservico. As rotas operacionais migradas
-        `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`
-        e `GET /api/sync-status`, as escritas principais, acoes Graph,
-        `GET /api/events/{eventId}/telemetry` e `/api/sync*` ja aceitam token
-        local. Compatibilidade para POST /api/auth/token com grant_type=trusted_application.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [credential_id, client_secret, source_system]
-              properties:
-                credential_id:
-                  type: string
-                  example: home_office-xxxxxxxxxxxxxxxx
-                client_secret:
-                  type: string
-                  format: password
-                  example: __SECRET_EXIBIDO_APENAS_NA_CRIACAO__
-                source_system:
-                  type: string
-                  enum: [home_office, calendar_global]
-                  example: home_office
-      responses:
-        '200':
-          description: Sessao operacional criada
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ServiceLoginResponse'
-              examples:
-                homeOffice:
-                  value:
-                    success: true
-                    data:
-                      token: __TOKEN_OPACO_DO_MICROSSERVICO__
-                      token_type: Bearer
-                      expires_at: '2026-06-05T01:00:00Z'
-                      refresh_expires_at: '2026-06-05T01:15:00Z'
-                      auth_mode: trusted_application
-                      session:
-                        id: 8d8bc4b9-4f77-47b0-b625-179d68ff3e5f
-                        expires_at: '2026-06-05T01:00:00Z'
-                        refresh_expires_at: '2026-06-05T01:15:00Z'
-                      consumer:
-                        consumer_id: home_office
-                        display_name: Home Office
-                        source_system: home_office
-                      permissions: [events.create, events.read, events.update, events.delete]
-                      scopes: [events.read, events.write]
-                      operations: [events.create, events.read, events.update, events.delete]
-        '401':
-          description: Credencial ausente, invalida, revogada ou expirada
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiErrorResponse'
-              examples:
-                invalidCredential:
-                  value:
-                    success: false
-                    message: Credenciais de integracao invalidas.
-                    error_code: SERVICE_CREDENTIAL_INVALID
-                    request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
-                    details: []
-        '403':
-          description: Consumer desabilitado ou source_system nao permitido
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiErrorResponse'
-              examples:
-                sourceDenied:
-                  value:
-                    success: false
-                    message: O source_system informado nao e permitido para esta integracao.
-                    error_code: SERVICE_SOURCE_NOT_ALLOWED
-                    request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
-                    details: []
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
   /api/auth/token:
     post:
       tags: [Auth]
@@ -179,8 +89,7 @@ paths:
         `trusted_application` valida somente a integracao local.
         `trusted_application_user` valida tambem a identidade Microsoft/Entra
         do lider/usuario e emite token local com permissoes do perfil de
-        calendario. `/api/auth/service-login` permanece alias legado/deprecated
-        de `trusted_application`.
+        calendario.
       security: []
       requestBody:
         required: true
@@ -202,7 +111,11 @@ paths:
                   example: __SECRET_EXIBIDO_APENAS_NA_CRIACAO__
                 source_system:
                   type: string
-                  enum: [home_office, calendar_global]
+                  pattern: '^[a-z0-9][a-z0-9_.-]*$'
+                  description: >
+                    Contexto/origem da integracao autenticada. Deve corresponder ao
+                    source_system cadastrado para o consumer, mas nao define permissao
+                    nem comportamento de evento.
                 user_assertion:
                   type: object
                   description: Obrigatorio para trusted_application_user.
@@ -225,7 +138,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ServiceLoginResponse'
+                $ref: '#/components/schemas/OperationalAuthTokenResponse'
         '401':
           description: Credencial ou prova de usuario invalida
           content:
@@ -477,160 +390,6 @@ paths:
           description: Senha atual invalida, senha fraca ou senha nova igual a atual
         '403':
           description: Outras rotas administrativas retornam PASSWORD_CHANGE_REQUIRED ate a troca ser concluida
-  /api/admin/security/users:
-    get:
-      tags: [Admin]
-      summary: Lista usuarios administrativos
-      description: Requer `admin.security.read`.
-      security:
-        - adminSessionAuth: []
-      responses:
-        '200':
-          description: Lista local de usuarios admin
-        '403':
-          description: Permissao administrativa ausente
-    post:
-      tags: [Admin]
-      summary: Cria usuario administrativo local
-      description: Requer `admin.users.manage`. Nao retorna password_hash.
-      security:
-        - adminSessionAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [email, name]
-              properties:
-                email:
-                  type: string
-                  format: email
-                name:
-                  type: string
-                password:
-                  type: string
-                  format: password
-                status:
-                  type: string
-                  enum: [active, disabled]
-                roles:
-                  type: array
-                  items:
-                    type: string
-                must_change_password:
-                  type: boolean
-      responses:
-        '201':
-          description: Usuario criado
-        '422':
-          description: Entrada invalida
-  /api/admin/security/users/{id}:
-    get:
-      tags: [Admin]
-      summary: Detalha usuario administrativo
-      description: Requer `admin.security.read`.
-      security:
-        - adminSessionAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Usuario administrativo
-        '404':
-          description: Usuario nao encontrado
-    patch:
-      tags: [Admin]
-      summary: Atualiza usuario administrativo
-      description: Requer `admin.users.manage`. Bloqueia remocao do ultimo platform_admin ativo.
-      security:
-        - adminSessionAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name:
-                  type: string
-                status:
-                  type: string
-                  enum: [active, disabled]
-                roles:
-                  type: array
-                  items:
-                    type: string
-                must_change_password:
-                  type: boolean
-      responses:
-        '200':
-          description: Usuario atualizado
-        '422':
-          description: Atualizacao bloqueada ou invalida
-  /api/admin/security/users/{id}/reset-password:
-    post:
-      tags: [Admin]
-      summary: Reseta senha local do usuario administrativo
-      description: Requer `admin.users.manage`.
-      security:
-        - adminSessionAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Senha redefinida
-  /api/admin/security/users/{id}/disable:
-    post:
-      tags: [Admin]
-      summary: Desabilita usuario administrativo
-      description: Requer `admin.users.manage`. Bloqueia desabilitar o ultimo platform_admin ativo.
-      security:
-        - adminSessionAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Usuario desabilitado
-  /api/admin/security/users/{id}/enable:
-    post:
-      tags: [Admin]
-      summary: Habilita usuario administrativo
-      description: Requer `admin.users.manage`.
-      security:
-        - adminSessionAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Usuario habilitado
   /api/admin/security/sessions:
     get:
       tags: [Admin]
@@ -638,9 +397,33 @@ paths:
       description: Requer `admin.security.read`. Nao retorna hash nem token bruto.
       security:
         - adminSessionAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - name: search
+          in: query
+          schema:
+            type: string
+            maxLength: 120
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, current, revoked, expired]
       responses:
         '200':
-          description: Lista local de sessoes admin
+          description: Lista local paginada de sessoes admin
         '403':
           description: Permissao administrativa ausente
   /api/admin/security/sessions/{id}/revoke:
@@ -656,7 +439,6 @@ paths:
           required: true
           schema:
             type: string
-            format: uuid
       responses:
         '200':
           description: Sessao revogada ou ja invalida
@@ -685,7 +467,6 @@ paths:
           required: true
           schema:
             type: string
-            format: uuid
       responses:
         '200':
           description: Role administrativa
@@ -712,7 +493,7 @@ paths:
     get:
       tags: [Admin]
       summary: Lista perfis de acesso a contas/calendarios
-      description: Requer `admin.security.read`. Perfis sao atribuidos a `calendar_accounts` e controlam escopo de dados por propria conta Outlook, equipe, setor ou acesso total; `platform_admin` continua global por role tecnica local/bootstrap.
+      description: Requer `admin.security.read`. Perfis sao atribuidos a `calendar_accounts` e controlam escopo de dados por propria conta Outlook, equipe, setor ou acesso total; `platform_admin` continua global por role tecnica local/bootstrap. A resposta inclui `enabled`, `disabled_at` e `accounts_count`.
       security:
         - adminSessionAuth: []
       responses:
@@ -720,12 +501,144 @@ paths:
           description: Perfis de acesso administrativos
         '403':
           description: Permissao administrativa ausente
+    post:
+      tags: [Admin]
+      summary: Cria um perfil de calendario
+      description: Requer `admin.calendar_access.manage`. O `code` deve ser unico e ao menos um escopo de leitura ou escrita deve estar habilitado.
+      security:
+        - adminSessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - code
+                - name
+                - can_read_own
+                - can_write_own
+                - can_read_team
+                - can_write_team
+                - can_read_sector
+                - can_write_sector
+                - can_read_all
+                - can_write_all
+              properties:
+                code:
+                  type: string
+                  maxLength: 120
+                  pattern: '^[a-z0-9_]+$'
+                name:
+                  type: string
+                  maxLength: 120
+                description:
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                enabled:
+                  type: boolean
+                  default: true
+                can_read_own:
+                  type: boolean
+                can_write_own:
+                  type: boolean
+                can_read_team:
+                  type: boolean
+                can_write_team:
+                  type: boolean
+                can_read_sector:
+                  type: boolean
+                can_write_sector:
+                  type: boolean
+                can_read_all:
+                  type: boolean
+                can_write_all:
+                  type: boolean
+      responses:
+        '201':
+          description: Perfil de calendario criado
+        '403':
+          description: Permissao administrativa ausente
+        '422':
+          description: Payload invalido ou perfil sem escopo
+  /api/admin/security/calendar-access-profiles/{id}:
+    patch:
+      tags: [Admin]
+      summary: Atualiza um perfil de calendario
+      description: Requer `admin.calendar_access.manage`. O `code` do perfil e editavel e deve permanecer unico. `enabled=false` desativa o perfil apenas quando `accounts_count=0`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - code
+                - name
+                - can_read_own
+                - can_write_own
+                - can_read_team
+                - can_write_team
+                - can_read_sector
+                - can_write_sector
+                - can_read_all
+                - can_write_all
+              properties:
+                code:
+                  type: string
+                  maxLength: 120
+                  pattern: '^[a-z0-9_]+$'
+                name:
+                  type: string
+                  maxLength: 120
+                description:
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                enabled:
+                  type: boolean
+                can_read_own:
+                  type: boolean
+                can_write_own:
+                  type: boolean
+                can_read_team:
+                  type: boolean
+                can_write_team:
+                  type: boolean
+                can_read_sector:
+                  type: boolean
+                can_write_sector:
+                  type: boolean
+                can_read_all:
+                  type: boolean
+                can_write_all:
+                  type: boolean
+      responses:
+        '200':
+          description: Perfil de calendario atualizado
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Perfil de calendario nao encontrado
+        '422':
+          description: Payload invalido ou perfil sem escopo
   /api/admin/calendar-accounts:
     get:
       tags: [Admin]
       summary: Lista contas Outlook gerenciadas
       description: >
-        Requer `admin.graph.read`. `calendar_accounts` sao as contas Outlook reais.
+        Requer `admin.graph.read`. `calendar_accounts` sao as contas Outlook reais,
+        gerais da plataforma e compartilhadas entre integracoes.
         A governanca funcional do painel fica em `calendar_accounts.panel_access_enabled`,
         `calendar_accounts.panel_access_status` e `calendar_accounts.calendar_access_profile_id`.
         `admin_users` ficam restritos a acesso local/bootstrap tecnico.
@@ -733,10 +646,6 @@ paths:
         - adminSessionAuth: []
       parameters:
         - name: owner_email
-          in: query
-          schema:
-            type: string
-        - name: source_system
           in: query
           schema:
             type: string
@@ -756,6 +665,12 @@ paths:
           in: query
           schema:
             type: string
+        - name: status
+          in: query
+          description: Filtra cadastro ativo ou inativo para sincronizacao operacional.
+          schema:
+            type: string
+            enum: [active, inactive]
         - name: include_deleted
           in: query
           schema:
@@ -884,46 +799,166 @@ paths:
                         type: object
         '403':
           description: Permissao administrativa ausente
-  /api/admin/calendar-accounts/{id}/panel-access:
-    patch:
+    post:
       tags: [Admin]
-      summary: Ajusta acesso ao painel da Conta Outlook
+      summary: Cadastra Conta Outlook pelo painel
       description: >
-        Requer `admin.calendar_access.manage`. Grava a governanca funcional diretamente em
-        `calendar_accounts`; nao cria `admin_user` para cada Outlook.
+        Requer `admin.calendar_access.manage`. Cria o cadastro local da Conta Outlook,
+        associa um perfil de calendario e solicita uma sincronizacao completa inicial.
+        A conta e geral da plataforma; o painel nao diferencia Calendar Global e Home Office no cadastro.
       security:
         - adminSessionAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [panel_access_enabled, panel_access_status]
+              required: [owner_email, sync_enabled, panel_access_enabled, calendar_access_profile]
               properties:
+                owner_email:
+                  type: string
+                  format: email
+                sync_enabled:
+                  type: boolean
                 panel_access_enabled:
                   type: boolean
+                calendar_access_profile:
+                  type: string
+                panel_access_notes:
+                  type: string
+                  nullable: true
+      responses:
+        '201':
+          description: Conta Outlook cadastrada e sync completo inicial solicitado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      account:
+                        type: object
+                      initial_sync:
+                        type: object
+                        properties:
+                          sync_job_id:
+                            type: string
+                            nullable: true
+                          operation:
+                            type: string
+                          status:
+                            type: string
+        '403':
+          description: Permissao administrativa ausente
+        '409':
+          description: Conta Outlook ja cadastrada
+        '422':
+          description: Payload invalido ou perfil de calendario inexistente
+  /api/admin/calendar-accounts/options:
+    get:
+      tags: [Admin]
+      summary: Lista opcoes leves de Contas Outlook
+      description: >
+        Requer `admin.graph.read`. Retorna somente campos leves para seletores/autocomplete
+        do painel, sem carregar jobs, checkpoints ou governanca completa.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Opcoes de contas Outlook
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            owner_email:
+                              type: string
+                            display_name:
+                              type: string
+                              nullable: true
+                            provider:
+                              type: string
+                            sync_enabled:
+                              type: boolean
+                  meta:
+                    type: object
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/calendar-accounts/{id}:
+    patch:
+      tags: [Admin]
+      summary: Ajusta cadastro e governanca da Conta Outlook
+      description: >
+        Requer `admin.calendar_access.manage`. Atualiza a Conta Outlook sem executar sync:
+        participacao em sincronizacao operacional, permissao de login no painel, perfil de calendario
+        e nota de acesso. Use as rotas `/sync-*` apenas para criar jobs de sincronizacao.
+        `panel_access_enabled` e a fonte editavel do acesso ao painel; o status interno
+        `panel_access_status` e derivado automaticamente como `active` ou `disabled`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID interno da Conta Outlook, `owner_email`, `provider_calendar_id` ou `provider_account_id`.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sync_enabled, panel_access_enabled, calendar_access_profile]
+              properties:
+                sync_enabled:
+                  type: boolean
+                  description: Controla se a conta participa das rotinas operacionais de sincronizacao.
+                panel_access_enabled:
+                  type: boolean
+                  description: Controla se esta Conta Outlook pode entrar no painel via Entra ID.
                 panel_access_status:
                   type: string
                   enum: [active, disabled]
+                  deprecated: true
+                  description: Campo de compatibilidade. Se enviado, nao decide o acesso; o backend salva o status derivado de `panel_access_enabled`.
                 calendar_access_profile:
                   type: string
-                  nullable: true
-                  description: Aceita somente perfis de calendario; roles tecnicas como platform_admin sao rejeitadas.
-                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, calendar_global_access]
+                  description: Obrigatorio. Aceita somente perfis de calendario; roles tecnicas como platform_admin sao rejeitadas.
+                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, own_write_team_read, global_read_write]
                 panel_access_notes:
                   type: string
                   nullable: true
       responses:
         '200':
-          description: Acesso ao painel atualizado na Conta Outlook. Resposta inclui mensagem "Apenas esta conta foi atualizada." e total de sessoes revogadas.
+          description: Cadastro da Conta Outlook atualizado sem executar sync
         '403':
           description: Permissao administrativa ausente
         '404':
@@ -1014,6 +1049,293 @@ paths:
           description: Permissao administrativa ausente
         '422':
           description: Entrada invalida
+  /api/admin/security/operational-token-test:
+    post:
+      tags: [Admin]
+      summary: Emite token operacional de teste pelo backend admin
+      description: >
+        Requer `admin.tokens.manage`. Ferramenta controlada do painel para validar
+        `trusted_application_user` sem chamar `/api/auth/token` diretamente do browser.
+        O backend usa a credencial local e a assercao Entra recebidas, emite o token
+        opaco operacional e retorna o segredo apenas como token de saida da ferramenta.
+        A rota tambem depende de `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED` e fica
+        desabilitada por padrao em producao.
+      security:
+        - adminSessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential_id, client_secret, source_system, user_assertion]
+              properties:
+                credential_id:
+                  type: string
+                client_secret:
+                  type: string
+                  format: password
+                source_system:
+                  type: string
+                assertion_username:
+                  type: string
+                  nullable: true
+                user_assertion:
+                  type: object
+                  required: [provider, token_type, token]
+                  properties:
+                    provider:
+                      type: string
+                      enum: [microsoft_entra]
+                    token_type:
+                      type: string
+                      enum: [id_token, access_token]
+                    token:
+                      type: string
+                      format: password
+      responses:
+        '200':
+          description: Token operacional emitido e validado para uso manual
+        '401':
+          description: Credencial ou assercao invalida
+        '403':
+          description: Permissao administrativa ausente, ferramenta desabilitada ou conta sem autorizacao operacional
+        '429':
+          description: Rate limit especifico da ferramenta excedido
+        '422':
+          description: Payload invalido
+  /api/admin/consumers:
+    get:
+      tags: [Admin]
+      summary: Lista consumers operacionais
+      description: Requer `admin.consumers.manage`. Retorna consumers persistidos com scopes, operations e grants em paginação administrativa.
+      security:
+        - adminSessionAuth: []
+      responses:
+        '200':
+          description: Lista paginada de consumers
+        '403':
+          description: Permissao administrativa ausente
+    post:
+      tags: [Admin]
+      summary: Cria consumer operacional
+      description: >
+        Requer `admin.consumers.manage`. Cria uma integracao confiavel persistida
+        com `consumer_id`, `source_system`, scopes, operations e grants. Novos
+        source systems podem usar as rotas operacionais sem alteracao de codigo
+        quando autenticados por credencial local e autorizados por scopes,
+        operations e grants.
+      security:
+        - adminSessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consumer_id, display_name, source_system, enabled, allow_all_accounts, scopes, operations, grants]
+              properties:
+                consumer_id:
+                  type: string
+                display_name:
+                  type: string
+                entra_app_id:
+                  type: string
+                  nullable: true
+                source_system:
+                  type: string
+                enabled:
+                  type: boolean
+                allow_all_accounts:
+                  type: boolean
+                description:
+                  type: string
+                  nullable: true
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                operations:
+                  type: array
+                  items:
+                    type: string
+                grants:
+                  type: array
+                  items:
+                    type: object
+                    required: [grant_type, grant_value]
+                    properties:
+                      grant_type:
+                        type: string
+                      grant_value:
+                        type: string
+      responses:
+        '201':
+          description: Consumer criado
+        '403':
+          description: Permissao administrativa ausente
+        '422':
+          description: Entrada invalida
+  /api/admin/consumers/{id}:
+    patch:
+      tags: [Admin]
+      summary: Atualiza cadastro de consumer operacional
+      description: >
+        Requer `admin.consumers.manage`. Atualiza dados mutaveis do consumer, status,
+        origem, scopes, operations e grants. `consumer_id` permanece imutavel para preservar
+        credenciais, sessoes e auditoria existentes.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name, entra_app_id, source_system, enabled, allow_all_accounts, scopes, operations, grants]
+              properties:
+                display_name:
+                  type: string
+                entra_app_id:
+                  type: string
+                source_system:
+                  type: string
+                enabled:
+                  type: boolean
+                allow_all_accounts:
+                  type: boolean
+                description:
+                  type: string
+                  nullable: true
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                operations:
+                  type: array
+                  items:
+                    type: string
+                grants:
+                  type: array
+                  items:
+                    type: object
+                    required: [grant_type, grant_value]
+                    properties:
+                      grant_type:
+                        type: string
+                      grant_value:
+                        type: string
+      responses:
+        '200':
+          description: Consumer atualizado
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Consumer nao encontrado
+        '422':
+          description: Entrada invalida
+  /api/admin/consumers/{id}/credentials:
+    get:
+      tags: [Admin]
+      summary: Lista credenciais locais do consumer
+      description: Requer `admin.consumers.manage`. Nunca retorna `client_secret` nem `secret_hash`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Lista de credenciais sem segredo em claro
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Consumer nao encontrado
+    post:
+      tags: [Admin]
+      summary: Cria credencial local para consumer
+      description: >
+        Requer `admin.consumers.manage`. Retorna `client_secret` somente uma vez
+        na resposta de criacao; o banco persiste apenas hash e hint.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  nullable: true
+                expires_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+      responses:
+        '201':
+          description: Credencial criada com segredo exibido uma unica vez
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Consumer nao encontrado
+        '422':
+          description: Entrada invalida
+  /api/admin/consumers/{id}/credentials/{credentialId}/revoke:
+    post:
+      tags: [Admin]
+      summary: Revoga credencial local do consumer
+      description: Requer `admin.consumers.manage`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: credentialId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Credencial revogada
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Consumer ou credencial nao encontrado
   /api/admin/events/{eventId}/reprocess:
     post:
       tags: [Admin]
@@ -1081,6 +1403,94 @@ paths:
           description: Permissao administrativa ausente
         '404':
           description: Evento nao encontrado
+  /api/admin/jobs:
+    get:
+      tags: [Admin]
+      summary: Lista jobs operacionais
+      description: >
+        Requer `admin.jobs.read`. Retorna jobs paginados e `summary` calculado sobre
+        todos os registros que correspondem aos filtros atuais, nao apenas a pagina.
+        Jobs falhos marcados como vistos continuam no historico, mas saem de
+        `summary.failed` e `summary.reprocessable`.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: acknowledgement_status
+          in: query
+          description: Aplicavel quando `status=failed`; filtra jobs falhos vistos ou nao vistos.
+          schema:
+            type: string
+            enum: [acknowledged, unacknowledged]
+        - name: job_type
+          in: query
+          schema:
+            type: string
+        - name: source_system
+          in: query
+          schema:
+            type: string
+        - name: provider
+          in: query
+          schema:
+            type: string
+        - name: calendar_account_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Jobs paginados com resumo dos filtros
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SyncJobSummary'
+                      pagination:
+                        type: object
+                        additionalProperties: true
+                      summary:
+                        type: object
+                        properties:
+                          total:
+                            type: integer
+                          pending:
+                            type: integer
+                          failed:
+                            type: integer
+                            description: Jobs falhos ainda nao marcados como vistos.
+                          acknowledged_failed:
+                            type: integer
+                          reprocessable:
+                            type: integer
+        '403':
+          description: Permissao administrativa ausente
   /api/admin/jobs/{syncJobId}:
     get:
       tags: [Admin]
@@ -1102,6 +1512,32 @@ paths:
           description: Permissao administrativa ausente
         '404':
           description: Job nao encontrado
+  /api/admin/jobs/{syncJobId}/acknowledge:
+    post:
+      tags: [Admin]
+      summary: Marca job falho como visto
+      description: >
+        Requer `admin.jobs.read`. Registra auditoria `admin_sync_job_acknowledged`
+        e persiste um marcador administrativo em `sync_jobs.payload`, sem alterar
+        o status tecnico nem remover o job do historico.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: syncJobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Job marcado como visto
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Job nao encontrado
+        '422':
+          description: Job nao pode ser marcado como visto
   /api/admin/reconciliation/summary:
     get:
       tags: [Admin]
@@ -1184,6 +1620,11 @@ paths:
             enum: [info, warning, error, critical]
         - name: owner_email
           in: query
+          schema:
+            type: string
+        - name: source_system
+          in: query
+          description: Filtra pela origem do evento ou da conta associada ao finding.
           schema:
             type: string
         - name: calendar_account_id
@@ -1329,6 +1770,120 @@ paths:
           description: Permissao administrativa ausente
         '404':
           description: Finding nao encontrado
+  /api/admin/audit-logs:
+    get:
+      tags: [Admin]
+      summary: Lista logs de auditoria
+      description: >
+        Requer `admin.audit.read`. Retorna uma listagem paginada leve, sem
+        `metadata`, para reduzir trafego e custo de serializacao. Use
+        `/api/admin/audit-logs/{auditLogId}` para carregar metadados
+        sanitizados no detalhe.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: source_system
+          in: query
+          schema:
+            type: string
+        - name: operation_type
+          in: query
+          schema:
+            type: string
+        - name: entity_type
+          in: query
+          schema:
+            type: string
+        - name: entity_id
+          in: query
+          schema:
+            type: string
+        - name: provider
+          in: query
+          schema:
+            type: string
+        - name: duration_status
+          in: query
+          schema:
+            type: string
+            enum: [measured, not_measured]
+        - name: request_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: correlation_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: per_page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Logs de auditoria paginados sem metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AdminAuditLogSummary'
+                      pagination:
+                        type: object
+                        additionalProperties: true
+        '403':
+          description: Permissao administrativa ausente
+  /api/admin/audit-logs/{auditLogId}:
+    get:
+      tags: [Admin]
+      summary: Detalhe de log de auditoria
+      description: Requer `admin.audit.read`. Retorna o registro sanitizado com `metadata` completo para o modal de detalhes.
+      security:
+        - adminSessionAuth: []
+      parameters:
+        - name: auditLogId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Log de auditoria com metadata sanitizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminAuditLogDetail'
+        '403':
+          description: Permissao administrativa ausente
+        '404':
+          description: Log de auditoria nao encontrado
   /api/admin/calendar-accounts/{id}/sync-full:
     post:
       tags: [Admin]
@@ -1396,8 +1951,10 @@ paths:
   /api/admin/calendar-accounts/{id}/recover:
     post:
       tags: [Admin]
-      summary: Executa recuperacao operacional de conta
-      description: Requer `admin.sync.execute`. Limpa rate limit local e marca jobs ativos stale como falhos conforme regra existente.
+      summary: Destrava estado operacional de sync da conta
+      description: >
+        Requer `admin.sync.execute`. Limpa rate limit local e marca jobs ativos travados como falhos conforme regra existente.
+        Nao altera cadastro da Conta Outlook, nao reativa `sync_enabled`, nao muda perfil e nao concede login no painel.
       security:
         - adminSessionAuth: []
       parameters:
@@ -1414,24 +1971,26 @@ paths:
       tags: [Events]
       summary: Listar eventos canonicos
       description: >
-        Requer scope `events.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `events.read` e grants de leitura sobre os recursos alvo.
         Alem dos filtros informados pelo caller, a API aplica automaticamente os grants do consumer
         autenticado (`allowed_owner_emails`, `allowed_team_codes`, `allowed_sector_codes`,
         `allowed_event_sources`). Esses filtros sao sempre restritivos; omitir query string nao amplia
-        o escopo do consumer.
-        `owner_email` e a referencia externa principal para filtro local. Em GET, quando um email
-        valido e informado e a conta ainda nao existe, a API nao faz bootstrap de `calendar_account`,
-        nao chama Microsoft Graph/Entra ID e retorna lista vazia. `team_code` e `sector_code`
-        filtram diretamente o snapshot local
-        persistido, sem depender de lookup online no Graph. Para Calendar Global, o snapshot e
-        resolvido no bootstrap e nos syncs full/incremental/range a partir dos grupos Entra ID
+        o escopo do consumer. O `source_system` contratual vem somente do header
+        `X-Source-System`; a origem tecnica do evento pode ser `microsoft_graph` quando o evento foi
+        sincronizado do provider.
+        `owner_email` e a referencia externa principal para filtro local. Em GET, quando
+        `calendar_account_id`, `owner_email`, `team_code` ou `sector_code` informado nao existe em
+        uma conta ativa no banco local, a API nao faz bootstrap de `calendar_account`, nao chama
+        Microsoft Graph/Entra ID e retorna 404. Quando os filtros existem, mas nao ha eventos
+        correspondentes, retorna sucesso com lista vazia. `team_code` e `sector_code` filtram
+        diretamente o snapshot local persistido, sem depender de lookup online no Graph. Para Calendar Global, o snapshot e
+        resolvido no cadastro explicito e nos syncs full/incremental/range a partir dos grupos Entra ID
         do usuario, classificados por regra configuravel. `team_code` e `sector_code` usam IDs
         estaveis dos grupos Microsoft Entra ID, salvos em lowercase; consultas aceitam
         maiusculas/minusculas porque a entrada e normalizada. Os nomes amigaveis ficam em
         `team_name` e `sector_name`. Quando combinados, os filtros usam AND.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
-        - $ref: '#/components/parameters/SourceSystemQuery'
         - $ref: '#/components/parameters/EventTypeQuery'
         - $ref: '#/components/parameters/EventStatusQuery'
         - $ref: '#/components/parameters/CalendarAccountIdQuery'
@@ -1557,6 +2116,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          description: Conta, equipe ou setor informado nao existe no banco local
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '429':
@@ -1565,17 +2130,19 @@ paths:
       tags: [Events]
       summary: Criar evento canonico
       description: >
-        Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `events.write`, operacao `events.create` e grant de criacao
+        sobre o calendario alvo.
         Em modo local, `trusted_application_user` e o fluxo principal para escrita:
         o ator precisa ter permissao do perfil da `calendar_account` para criar no
-        calendario alvo. `source_system` e `X-Source-System` sao contexto/auditoria
-        e nao ampliam permissao.
+        calendario alvo. `X-Source-System` e contexto/auditoria
+        e nao amplia permissao.
         `owner_email` e a entrada principal. `calendar_account_id` continua suportado como fallback
-        interno/admin. Quando um email valido e informado e a conta nao existe, a API cria
-        automaticamente a `calendar_account` com UUID tecnico interno. Consumidores com
+        interno/admin. Quando um email valido e informado e a conta nao existe, a API retorna erro
+        de validacao; cadastre a conta antes com `POST /api/calendar-accounts`. Consumidores com
         `capabilities.organization_override=true` podem enviar `organization` para sobrepor
-        o snapshot organizacional com contexto confiavel. Para Calendar Global, envie
-        `X-Source-System: calendar_global` e use `event_type=personal_event`.
+        o snapshot organizacional com contexto confiavel. O comportamento do evento vem
+        do payload (`event_type`, `show_as`, `is_all_day`, participantes, recorrencia e
+        metadata/configuracao de publicacao), nao do nome do consumer.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
       requestBody:
@@ -1719,7 +2286,7 @@ paths:
       tags: [Events]
       summary: Ler evento canonico por id
       description: >
-        Requer scope `events.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `events.read`. Qualquer consumer operacional habilitado pode usar quando possuir scopes, operacoes e grants compativeis.
         Retorna o evento canonico completo, incluindo `publication` e os campos avancados herdados do Graph.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
@@ -1839,15 +2406,15 @@ paths:
       tags: [Events]
       summary: Atualizar evento canonico
       description: >
-        Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `events.write`, operacao `events.update` e grant de atualizacao
+        sobre o calendario alvo.
         Em modo local, `trusted_application_user` precisa ter permissao de escrita sobre
         o calendario alvo do evento. A igualdade entre `source_system` do ator e do evento
         nao e a fronteira primaria de autorizacao; `source_system` permanece como contexto
         funcional e de auditoria.
-        Para eventos `source_system=calendar_global`, o PATCH exige `event_link` Microsoft
-        Graph ativo antes de persistir a alteracao local. Se o vinculo estiver ausente ou
-        deletado, consulte `publication_diagnostics` e repare/publique o evento antes de
-        tentar novamente.
+        Eventos que ja possuem `event_link` Microsoft Graph precisam de link ativo antes
+        de persistir alteracao local. Eventos ainda sem link podem ser atualizados
+        localmente e publicados posteriormente conforme o perfil de publicacao.
         `organization` e aceito para consumidores com `capabilities.organization_override=true`
         e atualiza o snapshot organizacional persistido da conta vinculada.
       parameters:
@@ -1924,14 +2491,15 @@ paths:
       tags: [Events]
       summary: Remover evento canonico
       description: >
-        Requer scope `events.write`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `events.write`, operacao `events.delete` e grant de remocao
+        sobre o calendario alvo.
         Em modo local, `trusted_application_user` precisa ter permissao de delete sobre
         o calendario alvo do evento. A igualdade entre `source_system` do ator e do evento
         nao e a fronteira primaria de autorizacao; `source_system` permanece como contexto
         funcional e de auditoria.
         Para eventos sem publicacao Graph pendente/aplicavel, executa soft delete local.
-        Para `source_system=calendar_global` com `event_link` Microsoft Graph ativo,
-        a API agenda `graph_calendar_global_delete` e retorna `202` sem ocultar o
+        Para evento com `event_link` Microsoft Graph ativo, a API agenda delete Graph
+        e retorna `202` sem ocultar o
         evento localmente; o soft delete local so ocorre depois que o worker confirma
         a exclusao no Microsoft Graph. Enquanto isso, acompanhe `publication_diagnostics`
         no detalhe/listagem do evento. Esta operacao representa remocao/exclusao, nao
@@ -1939,8 +2507,8 @@ paths:
         participantes exigem confirmacao explicita com `force_delete=true`; use
         `POST /api/events/{eventId}/cancel` para cancelar a reuniao com semantica
         Outlook e notificar participantes via Microsoft Graph. `force_delete=true`
-        nao ignora a seguranca de `event_link`: eventos Calendar Global com historico
-        de Graph e link ausente/inconsistente sao bloqueados para reconciliacao manual.
+        nao ignora a seguranca de `event_link`: eventos com link Graph inconsistente
+        sao bloqueados para reconciliacao manual.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/EventIdPath'
@@ -1949,7 +2517,7 @@ paths:
           required: false
           description: >
             Confirmacao explicita para exclusao direta de evento
-            `source_system=calendar_global` organizado pela conta dona e com participantes.
+            organizado pela conta dona e com participantes.
             Quando omitido ou `false`, a API rejeita esse caso e orienta usar `/cancel`
             para cancelamento Outlook ou reenviar o DELETE com `force_delete=true`.
           schema:
@@ -1957,7 +2525,7 @@ paths:
             default: false
       responses:
         '202':
-          description: Exclusao Graph agendada para evento Calendar Global com link ativo
+          description: Exclusao Graph agendada para evento com link ativo
           content:
             application/json:
               schema:
@@ -1985,17 +2553,17 @@ paths:
   /api/events/{eventId}/telemetry:
     get:
       tags: [Events]
-      summary: Telemetria operacional local de evento Calendar Global
+      summary: Telemetria operacional local de evento
       description: >
         Requer scope `sync.read` e operacao `telemetry.read`.
-        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Qualquer consumer ativo com scopes, operations e grants necessarios pode usar a rota.
         Com token local `trusted_application_user`, a permissao vem do perfil/grant
         de leitura sobre a conta vinculada ao evento; evento fora do escopo retorna
         404. Token local tecnico `trusted_application` exige grant explicito
         `sync.read` + `telemetry.read`. Endpoint voltado a observabilidade. A leitura e 100% local: nao cria
         `calendar_account`, nao consulta Microsoft Graph/Entra ID e tambem funciona
-        para evento Calendar Global soft-deletado. Eventos inexistentes, inacessiveis
-        ou de outro `source_system` retornam 404 para evitar vazamento indevido.
+        para evento soft-deletado. Eventos inexistentes ou inacessiveis retornam
+        404 para evitar vazamento indevido.
         Payloads, mensagens de erro e metadados sao sanitizados antes da resposta.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
@@ -2116,13 +2684,13 @@ paths:
       summary: Responder convite de evento no Graph
       description: >
         Requer scope `events.respond` e operacao `events.respond`.
-        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Qualquer consumer ativo com scopes, operations e grants necessarios pode usar a rota.
         Com token local `trusted_application_user`, a permissao vem do perfil/grant
         sobre a conta vinculada ao evento; token local tecnico `trusted_application`
-        fica bloqueado por padrao para esta acao. O job Graph usa a origem funcional
-        do evento (`calendar_global`) e o `source_system` do chamador fica em auditoria.
+        exige scopes, operations e grants explicitos. O job Graph preserva a origem funcional
+        do evento e o `source_system` do chamador fica em auditoria.
         Use esta rota para `accept`, `decline` ou `tentative` em convites do Microsoft Graph.
-        O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
+        O evento deve ter `event_link` Microsoft Graph ativo.
         `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
         A conta dona do evento deve ser participante: `organizer.email` bloqueia
         `/respond`, `attendees[].email` permite continuar, e mailbox sem relacao
@@ -2191,13 +2759,13 @@ paths:
       summary: Cancelar evento no Graph
       description: >
         Requer scope `events.cancel` e operacao `events.cancel`.
-        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Qualquer consumer ativo com scopes, operations e grants necessarios pode usar a rota.
         Com token local `trusted_application_user`, a permissao vem do perfil/grant
         sobre a conta vinculada ao evento; token local tecnico `trusted_application`
-        fica bloqueado por padrao para esta acao. O job Graph usa a origem funcional
-        do evento (`calendar_global`) e o `source_system` do chamador fica em auditoria.
+        exige scopes, operations e grants explicitos. O job Graph preserva a origem funcional
+        do evento e o `source_system` do chamador fica em auditoria.
         Use quando a conta dona do evento for a organizadora efetiva da reuniao.
-        O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
+        O evento deve ter `event_link` Microsoft Graph ativo.
         `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
@@ -2244,16 +2812,16 @@ paths:
       summary: Encaminhar convite de evento no Graph
       description: >
         Requer scope `events.forward` e operacao `events.forward`.
-        Consumidores permitidos em modo dual: `calendar_global` e `home_office`.
+        Qualquer consumer ativo com scopes, operations e grants necessarios pode usar a rota.
         Com token local `trusted_application_user`, a permissao vem do perfil/grant
         sobre a conta vinculada ao evento; token local tecnico `trusted_application`
-        fica bloqueado por padrao para esta acao. O job Graph usa a origem funcional
-        do evento (`calendar_global`) e o `source_system` do chamador fica em auditoria.
+        exige scopes, operations e grants explicitos. O job Graph preserva a origem funcional
+        do evento e o `source_system` do chamador fica em auditoria.
         Encaminha o convite de um evento existente para destinatarios no Microsoft Graph/Outlook.
         Esta operacao nao adiciona participantes ao evento canonico: nao altera `attendees`
         localmente e nao reprojeta o read model como mudanca de participantes. Para adicionar
         participantes, use `PATCH /api/events/{eventId}` alterando `attendees`.
-        O evento deve ter `source_system=calendar_global` e `event_link` Microsoft Graph ativo.
+        O evento deve ter `event_link` Microsoft Graph ativo.
         `owner_email` e opcional; quando informado, deve bater com a conta dona do evento.
         A mailbox dona precisa ser participante do evento, como organizer ou attendee. Eventos
         sem organizer e sem attendees sao rejeitados por falta de contexto de participacao.
@@ -2308,16 +2876,20 @@ paths:
       tags: [Calendar View]
       summary: Ler visao consolidada local
       description: >
-        Requer scope `events.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `events.read`. Qualquer consumer operacional habilitado pode usar quando possuir scopes, operacoes e grants compativeis.
         Alem dos filtros informados pelo caller, a API aplica automaticamente os grants do consumer
         autenticado (`allowed_owner_emails`, `allowed_team_codes`, `allowed_sector_codes`,
         `allowed_event_sources`). Consumidor sem grant e sem `allow_all_accounts` recebe janela vazia.
-        Leitura 100% local do read model. Em GET, `owner_email` filtra apenas contas ja existentes;
-        se a conta nao existir, a rota nao faz bootstrap, nao chama Microsoft Graph/Entra ID e retorna
-        lista vazia. Filtros organizacionais funcionam com `team_code`, `sector_code` ou ambos,
-        sem exigir email.
+        O `source_system` contratual vem somente do header `X-Source-System`; nao envie esse valor
+        como filtro de query.
+        Leitura 100% local do read model. Em GET, `calendar_account_id`, `owner_email`, `team_code`
+        e `sector_code` filtram apenas contas ativas ja existentes. Se a conta, equipe ou setor
+        informado nao existir no banco local, a rota nao faz bootstrap, nao chama Microsoft
+        Graph/Entra ID e retorna 404. Quando os filtros existem, mas nao ha eventos no periodo,
+        retorna sucesso com lista vazia. Filtros organizacionais funcionam com `team_code`,
+        `sector_code` ou ambos, sem exigir email.
         Para Calendar Global, esses codes sao IDs de grupos Entra ID resolvidos por snapshot
-        local durante bootstrap/sync. A combinacao usa AND.
+        local durante cadastro explicito/sync. A combinacao usa AND.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/StartsAtRequiredQuery'
@@ -2345,6 +2917,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          description: Conta, equipe ou setor informado nao existe no banco local
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '429':
@@ -2354,14 +2932,17 @@ paths:
       tags: [Sync]
       summary: Ler status operacional de sync
       description: >
-        Requer scope `sync.read`. Consumidores permitidos: `home_office`, `calendar_global`.
+        Requer scope `sync.read`. Qualquer consumer operacional habilitado pode usar quando possuir scopes, operacoes e grants compativeis.
         Retorna informacao local agregada de jobs, checkpoints e itens reprocessaveis.
         A resposta e restrita aos grants do consumer autenticado por owner, equipe ou setor.
         `team_code` e `sector_code` enviados pelo caller sao intersectados com esses grants.
+        Se `owner_email`, `team_code` ou `sector_code` informado nao existir em uma conta ativa
+        no banco local, retorna 404 sem consultar Microsoft Graph/Entra ID.
         Para Calendar Global, esses codes sao IDs estaveis dos grupos Microsoft Entra ID
-        resolvidos dinamicamente pelos grupos do usuario durante bootstrap/sync.
+        resolvidos dinamicamente pelos grupos do usuario durante cadastro explicito/sync.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
+        - $ref: '#/components/parameters/OwnerEmailQuery'
         - $ref: '#/components/parameters/TeamCodeQuery'
         - $ref: '#/components/parameters/SectorCodeQuery'
       responses:
@@ -2375,6 +2956,126 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/ForbiddenScope'
+        '404':
+          description: Conta, equipe ou setor informado nao existe no banco local
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/calendar-accounts:
+    post:
+      tags: [Sync]
+      summary: Cadastrar Conta Outlook e solicitar sync inicial
+      description: >
+        Requer scope `sync.admin`.
+        Cria explicitamente uma Conta Outlook geral da plataforma para uso por sistemas externos,
+        grava a governanca inicial e enfileira um full sync inicial. Esta rota e a unica
+        entrada operacional para cadastro novo. Se a conta ja existir, retorna conflito e nao
+        altera o cadastro existente. O header `X-Source-System` identifica o ator/origem da
+        requisicao para auditoria e autorizacao; ele nao classifica a conta criada.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [owner_email, sync_enabled, panel_access_enabled, calendar_access_profile]
+              properties:
+                owner_email:
+                  type: string
+                  format: email
+                sync_enabled:
+                  type: boolean
+                  description: Define se a conta participara das rotinas operacionais futuras de sincronizacao.
+                panel_access_enabled:
+                  type: boolean
+                  description: Define se esta Conta Outlook podera entrar no painel admin via Entra ID.
+                calendar_access_profile:
+                  type: string
+                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, own_write_team_read, global_read_write]
+                panel_access_notes:
+                  type: string
+                  nullable: true
+            examples:
+              create:
+                value:
+                  owner_email: employee@example.com
+                  sync_enabled: true
+                  panel_access_enabled: true
+                  calendar_access_profile: global_read_write
+                  panel_access_notes: Cadastro criado por sistema externo.
+      responses:
+        '201':
+          description: Conta cadastrada e full sync inicial enfileirado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '409':
+          description: Conta Outlook ja cadastrada
+        '422':
+          description: Payload invalido ou perfil de calendario inexistente
+        '429':
+          $ref: '#/components/responses/InternalRateLimited'
+  /api/calendar-accounts/{id}:
+    patch:
+      tags: [Sync]
+      summary: Atualizar cadastro operacional de Conta Outlook
+      description: >
+        Requer scope `sync.admin`. Atualiza o cadastro/governanca de uma Conta Outlook
+        ja existente para uso por sistemas externos. O path aceita UUID interno,
+        `owner_email` URL-encoded, `provider_calendar_id` ou `provider_account_id`.
+        Esta rota nao executa sync; para sincronizar, use as rotas `/api/sync/accounts/*`.
+      parameters:
+        - $ref: '#/components/parameters/SourceSystemHeader'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: UUID interno, owner_email URL-encoded, provider_calendar_id ou provider_account_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sync_enabled, panel_access_enabled, calendar_access_profile]
+              properties:
+                sync_enabled:
+                  type: boolean
+                  description: Define se a conta participara das rotinas operacionais futuras de sincronizacao.
+                panel_access_enabled:
+                  type: boolean
+                  description: Define se esta Conta Outlook podera entrar no painel admin via Entra ID.
+                calendar_access_profile:
+                  type: string
+                  enum: [own_read_only, own_read_write, own_write_team_sector_read, own_write_team_sector_write, own_write_team_read, global_read_write]
+                panel_access_notes:
+                  type: string
+                  nullable: true
+            examples:
+              update:
+                value:
+                  sync_enabled: true
+                  panel_access_enabled: true
+                  calendar_access_profile: global_read_write
+                  panel_access_notes: Cadastro atualizado por sistema externo.
+      responses:
+        '200':
+          description: Cadastro atualizado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenSyncAdmin'
+        '404':
+          description: Conta Outlook nao encontrada
+        '422':
+          description: Payload invalido ou perfil de calendario inexistente
         '429':
           $ref: '#/components/responses/InternalRateLimited'
   /api/sync/accounts/{calendarAccountId}/full:
@@ -2383,12 +3084,14 @@ paths:
       summary: Solicitar full sync por conta
       description: >
         Requer scope `sync.admin` e operacao `sync.full`.
-        Consumidores permitidos: `calendar_global` e `home_office`.
+        Qualquer consumer operacional habilitado pode usar quando possuir `sync.admin`, a operacao solicitada e grants compativeis.
         Com token local `trusted_application_user`, o ator precisa ter escrita
         sobre a conta alvo. Token local tecnico `trusted_application` fica
         bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
-        O path aceita UUID interno ou `owner_email` URL-encoded. Quando um email valido e informado
-        e a conta nao existe, a API faz bootstrap automatico antes de enfileirar o job.
+        O path aceita UUID interno ou `owner_email` URL-encoded de conta ja cadastrada.
+        Esta rota nao cria cadastro e nao altera governanca. Para cadastrar conta nova, use
+        `POST /api/calendar-accounts`. Para alterar cadastro/permissoes pela API externa, use
+        `PATCH /api/calendar-accounts/{id}`.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/CalendarAccountReferencePath'
@@ -2421,11 +3124,12 @@ paths:
       summary: Arquivar conta de calendario
       description: >
         Requer scope `sync.admin` e operacao `sync.account.archive`.
-        Consumidores permitidos: `calendar_global` e `home_office`.
+        Qualquer consumer operacional habilitado pode usar quando possuir `sync.admin`, a operacao solicitada e grants compativeis.
         Com token local `trusted_application_user`, o ator precisa ter escrita
         sobre a conta alvo. Token local tecnico `trusted_application` fica
         bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
-        O path aceita UUID interno ou `owner_email` URL-encoded.
+        O path aceita UUID interno ou `owner_email` URL-encoded de conta ja cadastrada.
+        Esta rota nao cria cadastro e nao altera perfil.
         A operacao desativa `sync_enabled` e aplica soft delete na conta para interromper
         syncs incrementais futuros sem remover o historico operacional.
       parameters:
@@ -2463,11 +3167,14 @@ paths:
       summary: Solicitar incremental sync por conta
       description: >
         Requer scope `sync.admin` e operacao `sync.incremental`.
-        Consumidores permitidos: `calendar_global` e `home_office`.
+        Qualquer consumer operacional habilitado pode usar quando possuir `sync.admin`, a operacao solicitada e grants compativeis.
         Com token local `trusted_application_user`, o ator precisa ter escrita
         sobre a conta alvo. Token local tecnico `trusted_application` fica
         bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
-        O path aceita UUID interno ou `owner_email` URL-encoded.
+        O path aceita UUID interno ou `owner_email` URL-encoded de conta ja cadastrada.
+        Esta rota nao cria cadastro e nao altera governanca. Para cadastrar conta nova, use
+        `POST /api/calendar-accounts`. Para alterar cadastro/permissoes pela API externa, use
+        `PATCH /api/calendar-accounts/{id}`.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/CalendarAccountReferencePath'
@@ -2500,11 +3207,12 @@ paths:
       summary: Solicitar sync por intervalo
       description: >
         Requer scope `sync.admin` e operacao `sync.range`.
-        Consumidores permitidos: `calendar_global` e `home_office`.
+        Qualquer consumer operacional habilitado pode usar quando possuir `sync.admin`, a operacao solicitada e grants compativeis.
         Com token local `trusted_application_user`, o ator precisa ter escrita
         sobre a conta alvo. Token local tecnico `trusted_application` fica
         bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
-        O path aceita UUID interno ou `owner_email` URL-encoded.
+        O path aceita UUID interno ou `owner_email` URL-encoded de conta ja cadastrada.
+        Esta rota nao cria cadastro e nao altera governanca.
         Esta operacao enfileira um job explicito para buscar o calendarView do Microsoft Graph
         no intervalo informado antes de o cliente consultar `GET /api/calendar-view`.
         Tambem atualiza o snapshot organizacional da conta Calendar Global a partir dos grupos
@@ -2548,7 +3256,7 @@ paths:
         '404':
           $ref: '#/components/responses/CalendarAccountNotFound'
         '422':
-          $ref: '#/components/responses/ValidationFailed'
+          description: Intervalo invalido
         '429':
           $ref: '#/components/responses/InternalRateLimited'
   /api/sync/accounts/{calendarAccountId}/recover:
@@ -2557,7 +3265,7 @@ paths:
       summary: Recuperar estado operacional de sync da conta
       description: >
         Requer scope `sync.admin` e operacao `sync.recover`.
-        Consumidores permitidos: `calendar_global` e `home_office`.
+        Qualquer consumer operacional habilitado pode usar quando possuir `sync.admin`, a operacao solicitada e grants compativeis.
         Com token local `trusted_application_user`, o ator precisa ter escrita
         sobre a conta alvo. Token local tecnico `trusted_application` fica
         bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
@@ -2630,7 +3338,7 @@ paths:
       summary: Solicitar reprocessamento de sync job
       description: >
         Requer scope `sync.admin` e operacao `sync.job.reprocess`.
-        Consumidores permitidos: `calendar_global` e `home_office`.
+        Qualquer consumer operacional habilitado pode usar quando possuir `sync.admin`, a operacao solicitada e grants compativeis.
         Com token local `trusted_application_user`, o ator precisa ter escrita
         sobre a conta vinculada ao job. Token local tecnico `trusted_application`
         fica bloqueado para sync administrativo por padrao. JWT Entra M2M de consumidor nao e aceito nesta rota.
@@ -2714,13 +3422,6 @@ components:
         type: string
         format: uuid
       description: UUID interno da calendar_account.
-    SourceSystemQuery:
-      name: source_system
-      in: query
-      required: false
-      schema:
-        type: string
-        maxLength: 100
     EventTypeQuery:
       name: event_type
       in: query
@@ -2786,7 +3487,7 @@ components:
         type: string
         maxLength: 80
         example: 2a5177bd-5739-4702-8e48-7a6d2455c08b
-      description: ID estavel do grupo Microsoft Entra ID da equipe no snapshot local. Para Calendar Global, o valor e resolvido dinamicamente pelos grupos do usuario durante bootstrap/sync. O valor e salvo em lowercase; a API normaliza maiusculas/minusculas na consulta.
+      description: ID estavel do grupo Microsoft Entra ID da equipe no snapshot local. Para Calendar Global, o valor e resolvido dinamicamente pelos grupos do usuario durante cadastro explicito/sync. O valor e salvo em lowercase; a API normaliza maiusculas/minusculas na consulta.
     SectorCodeQuery:
       name: sector_code
       in: query
@@ -2795,7 +3496,7 @@ components:
         type: string
         maxLength: 80
         example: 6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa
-      description: ID estavel do grupo Microsoft Entra ID do setor no snapshot local. Para Calendar Global, o valor e resolvido dinamicamente pelos grupos do usuario durante bootstrap/sync. O valor e salvo em lowercase; a API normaliza maiusculas/minusculas na consulta.
+      description: ID estavel do grupo Microsoft Entra ID do setor no snapshot local. Para Calendar Global, o valor e resolvido dinamicamente pelos grupos do usuario durante cadastro explicito/sync. O valor e salvo em lowercase; a API normaliza maiusculas/minusculas na consulta.
   responses:
     Unauthorized:
       description: Token ausente ou invalido
@@ -2933,7 +3634,7 @@ components:
                 request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
                 details: []
   schemas:
-    ServiceLoginResponse:
+    OperationalAuthTokenResponse:
       type: object
       required: [success, data]
       properties:
@@ -2985,12 +3686,12 @@ components:
               properties:
                 consumer_id:
                   type: string
-                  enum: [home_office, calendar_global]
+                  example: home_office
                 display_name:
                   type: string
                 source_system:
                   type: string
-                  enum: [home_office, calendar_global]
+                  example: home_office
             application:
               type: object
               nullable: true
@@ -2998,12 +3699,12 @@ components:
               properties:
                 consumer_id:
                   type: string
-                  enum: [home_office, calendar_global]
+                  example: home_office
                 display_name:
                   type: string
                 source_system:
                   type: string
-                  enum: [home_office, calendar_global]
+                  example: home_office
             user:
               type: object
               nullable: true
@@ -3052,9 +3753,23 @@ components:
             subject_type:
               type: string
               enum: [trusted_service, calendar_account]
+            calendar_account_id:
+              type: string
+              format: uuid
+              nullable: true
+              description: Presente quando o sujeito autenticado e uma calendar_account.
+            owner_email:
+              type: string
+              format: email
+              nullable: true
+              description: Presente quando a sessao operacional representa uma calendar_account humana.
+            display_name:
+              type: string
+              nullable: true
+              description: Nome local da calendar_account autenticada, quando cadastrado.
             source_system:
               type: string
-              enum: [home_office, calendar_global]
+              example: home_office
             consumer:
               type: object
               properties:
@@ -3064,6 +3779,34 @@ components:
                   type: string
                 enabled:
                   type: boolean
+            user:
+              type: object
+              nullable: true
+              description: Presente no grant trusted_application_user.
+              properties:
+                calendar_account_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                email:
+                  type: string
+                  format: email
+                  nullable: true
+                display_name:
+                  type: string
+                  nullable: true
+                name:
+                  type: string
+                  nullable: true
+                entra_object_id:
+                  type: string
+                  nullable: true
+                entra_tenant_id:
+                  type: string
+                  nullable: true
+                calendar_access_profile:
+                  type: string
+                  nullable: true
             permissions:
               type: array
               items:
@@ -3134,7 +3877,7 @@ components:
               enum: [trusted_application, trusted_application_user]
             source_system:
               type: string
-              enum: [home_office, calendar_global]
+              example: home_office
     AdminCalendarAccountAccess:
       type: object
       properties:
@@ -3149,7 +3892,7 @@ components:
           properties:
             code:
               type: string
-              enum: [own_read_write, own_read_only, own_write_team_sector_read, own_write_team_sector_write, calendar_global_access]
+              enum: [own_read_write, own_read_only, own_write_team_sector_read, own_write_team_sector_write, own_write_team_read, global_read_write]
             name:
               type: string
             description:
@@ -3195,7 +3938,7 @@ components:
           type: string
           format: email
           nullable: true
-          description: Para home_office, blackout_period e eventos source_system=calendar_global, informe owner_email ou calendar_account_id.
+          description: Informe owner_email ou calendar_account_id quando o evento deve ser associado a uma conta/calendario, especialmente para publicacao Graph.
         event_type:
           $ref: '#/components/schemas/EventType'
           description: Tipo de evento do dominio. Nao use o nome do consumidor aqui.
@@ -3958,7 +4701,7 @@ components:
           format: uuid
         source_system:
           type: string
-          enum: [calendar_global]
+          example: calendar_global
         event_type:
           $ref: '#/components/schemas/EventType'
         status:
@@ -4165,6 +4908,25 @@ components:
           type: boolean
         has_failed_operation:
           type: boolean
+        has_residual_failure:
+          type: boolean
+          description: True when an older related error remains in telemetry but a later successful job means it is not an active failure.
+        failure_source:
+          type: string
+          nullable: true
+          enum: [publication_diagnostics, sync_job, integration_error, null]
+        failure_state:
+          type: string
+          nullable: true
+          enum: [active, residual, none, null]
+        failure_code:
+          type: string
+          nullable: true
+        account_sync_failed:
+          type: boolean
+        account_sync_error_code:
+          type: string
+          nullable: true
         last_success_at:
           type: string
           format: date-time
@@ -4373,6 +5135,57 @@ components:
           enum: [true]
         data:
           $ref: '#/components/schemas/ArchivedCalendarAccount'
+    AdminAuditLogSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+          format: uuid
+          nullable: true
+        correlation_id:
+          type: string
+          format: uuid
+          nullable: true
+        source_system:
+          type: string
+          nullable: true
+        operation_type:
+          type: string
+        entity_type:
+          type: string
+          nullable: true
+        entity_id:
+          type: string
+          nullable: true
+        provider:
+          type: string
+          nullable: true
+        status:
+          type: string
+        duration_ms:
+          type: integer
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+    AdminAuditLogDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminAuditLogSummary'
+        - type: object
+          properties:
+            metadata:
+              type: object
+              additionalProperties: true
     SyncJobSummary:
       type: object
       nullable: true
@@ -4415,6 +5228,11 @@ components:
         error_message:
           type: string
           nullable: true
+        acknowledged_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Momento em que um administrador marcou um job falho como visto.
         created_at:
           type: string
           format: date-time
@@ -4511,7 +5329,9 @@ components:
             metadata:
               type: object
               nullable: true
+              deprecated: true
               additionalProperties: true
+              description: Nao retornado nas listagens administrativas; use endpoints de detalhe/telemetria para diagnostico tecnico.
         last_job_status:
           type: string
           nullable: true

@@ -1,4 +1,4 @@
-import { PublicClientApplication, type PopupRequest, type RedirectRequest } from '@azure/msal-browser';
+import { InteractionRequiredAuthError, PublicClientApplication, type RedirectRequest, type SilentRequest } from '@azure/msal-browser';
 
 const tenantId = import.meta.env.VITE_ADMIN_ENTRA_TENANT_ID ?? '';
 const clientId = import.meta.env.VITE_ADMIN_ENTRA_CLIENT_ID ?? '';
@@ -41,22 +41,51 @@ export async function acquireOperationalUserIdToken(): Promise<{ idToken: string
   const client = getAdminMsalClient();
   await client.initialize();
 
-  const request: PopupRequest = {
+  const activeAccount = client.getActiveAccount() ?? client.getAllAccounts()[0] ?? null;
+
+  if (!activeAccount) {
+    throw new Error('Nao existe sessao Microsoft ativa no painel. Entre novamente com Microsoft no admin antes de testar o token operacional.');
+  }
+
+  client.setActiveAccount(activeAccount);
+
+  const request: SilentRequest = {
+    account: activeAccount,
     scopes: ['openid', 'profile', 'email'],
-    prompt: 'select_account',
   };
-  const response = await client.loginPopup(request);
+  let response;
+
+  try {
+    response = await client.acquireTokenSilent(request);
+  } catch (error) {
+    if (error instanceof InteractionRequiredAuthError) {
+      throw new Error('A sessao Microsoft atual nao permite renovacao silenciosa. Saia do painel e entre novamente com Microsoft antes de testar o token operacional.');
+    }
+
+    throw error;
+  }
 
   if (!response.idToken) {
     throw new Error('Microsoft Entra ID nao retornou um id_token para o teste operacional.');
   }
 
-  client.setActiveAccount(response.account);
+  client.setActiveAccount(response.account ?? activeAccount);
 
   return {
     idToken: response.idToken,
-    username: response.account.username,
+    username: (response.account ?? activeAccount).username,
   };
+}
+
+export async function clearAdminMicrosoftSession(): Promise<void> {
+  if (!clientId || !authority) {
+    return;
+  }
+
+  const client = getAdminMsalClient();
+  await client.initialize();
+  await client.clearCache();
+  client.setActiveAccount(null);
 }
 
 function isWebCryptoAvailable(): boolean {

@@ -7,6 +7,7 @@ use App\Application\Admin\DTOs\AdminActor;
 use App\Application\Admin\Exceptions\AdminPanelAccessDeniedException;
 use App\Http\Controllers\Controller;
 use App\Support\Http\AdminApiResponse;
+use App\Support\Http\AdminSessionCookie;
 use App\Infrastructure\Security\EntraJwtValidationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,7 +47,7 @@ final class AdminAuthController extends Controller
             );
         }
 
-        return AdminApiResponse::data($request, $session);
+        return $this->sessionResponse($request, $session);
     }
 
     public function me(Request $request): JsonResponse
@@ -60,15 +61,13 @@ final class AdminAuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $authorization = trim((string) $request->headers->get('Authorization', ''));
-        $revoked = str_starts_with($authorization, 'Bearer ')
-            ? $this->tokens->revoke(trim(substr($authorization, 7)), $request)
-            : false;
+        $token = AdminSessionCookie::tokenFrom($request);
+        $revoked = $token !== null ? $this->tokens->revoke($token, $request) : false;
 
         return AdminApiResponse::data($request, [
             'revoked' => $revoked,
             'message' => $revoked ? 'Sessao administrativa revogada.' : 'Sessao administrativa ja estava invalida.',
-        ]);
+        ])->withCookie(AdminSessionCookie::forget());
     }
 
     public function changePassword(Request $request): JsonResponse
@@ -106,9 +105,9 @@ final class AdminAuthController extends Controller
 
     public function refresh(Request $request): JsonResponse
     {
-        $authorization = trim((string) $request->headers->get('Authorization', ''));
+        $token = AdminSessionCookie::tokenFrom($request);
 
-        if (! str_starts_with($authorization, 'Bearer ')) {
+        if ($token === null) {
             return AdminApiResponse::error(
                 request: $request,
                 code: 'admin.auth_required',
@@ -117,7 +116,7 @@ final class AdminAuthController extends Controller
             );
         }
 
-        $session = $this->tokens->refresh(trim(substr($authorization, 7)), $request);
+        $session = $this->tokens->refresh($token, $request);
 
         if ($session === null) {
             return AdminApiResponse::error(
@@ -128,7 +127,7 @@ final class AdminAuthController extends Controller
             );
         }
 
-        return AdminApiResponse::data($request, $session);
+        return $this->sessionResponse($request, $session);
     }
 
     public function entraLogin(Request $request): JsonResponse
@@ -172,6 +171,22 @@ final class AdminAuthController extends Controller
             );
         }
 
-        return AdminApiResponse::data($request, $session);
+        return $this->sessionResponse($request, $session);
+    }
+
+    /**
+     * @param  array<string, mixed>  $session
+     */
+    private function sessionResponse(Request $request, array $session): JsonResponse
+    {
+        $token = (string) ($session['token'] ?? '');
+
+        if (! (bool) config('admin.auth.expose_token_in_response', false)) {
+            unset($session['token']);
+        }
+
+        $response = AdminApiResponse::data($request, $session);
+
+        return $token !== '' ? $response->withCookie(AdminSessionCookie::make($token)) : $response;
     }
 }

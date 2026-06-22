@@ -305,8 +305,8 @@ class MicrosoftGraphEventMapper
             subject: $event->getSubject(),
             body: $event->getBody()?->getContent(),
             descriptionFormat: $this->normalizeDescriptionFormat($event->getBody()?->getContentType()?->value()),
-            startsAt: $start?->getDateTime(),
-            endsAt: $end?->getDateTime(),
+            startsAt: $this->normalizeGraphDateTimeValue($start?->getDateTime(), $start?->getTimeZone(), $timezoneInfo['timezone']),
+            endsAt: $this->normalizeGraphDateTimeValue($end?->getDateTime(), $end?->getTimeZone(), $timezoneInfo['timezone']),
             timezone: $timezoneInfo['timezone'],
             isAllDay: (bool) ($event->getIsAllDay() ?? false),
             isDeleted: $isDeleted,
@@ -368,8 +368,8 @@ class MicrosoftGraphEventMapper
             subject: $this->normalizeOptionalString($payload['subject'] ?? null),
             body: $this->normalizeOptionalString($body['content'] ?? null),
             descriptionFormat: $this->normalizeDescriptionFormat($body['contentType'] ?? null),
-            startsAt: $this->normalizeOptionalString($start['dateTime'] ?? null),
-            endsAt: $this->normalizeOptionalString($end['dateTime'] ?? null),
+            startsAt: $this->normalizeGraphDateTimeValue($start['dateTime'] ?? null, $start['timeZone'] ?? null, $timezoneInfo['timezone']),
+            endsAt: $this->normalizeGraphDateTimeValue($end['dateTime'] ?? null, $end['timeZone'] ?? null, $timezoneInfo['timezone']),
             timezone: $timezoneInfo['timezone'],
             isAllDay: (bool) ($payload['isAllDay'] ?? false),
             isDeleted: array_key_exists('@removed', $payload),
@@ -415,17 +415,11 @@ class MicrosoftGraphEventMapper
 
     private function shouldPublishAsAllDay(CalendarEvent $event): bool
     {
-        return $event->sourceSystem === 'calendar_global'
-            ? $event->isAllDay
-            : true;
+        return $event->isAllDay;
     }
 
     private function resolveShowAs(CalendarEvent $event): string
     {
-        if ($event->eventType === \App\Domain\CalendarEvent\Enums\EventType::HOME_OFFICE) {
-            return 'free';
-        }
-
         return CalendarEventGraphMetadata::string($event->metadata, 'show_as', 'busy') ?? 'busy';
     }
 
@@ -1094,6 +1088,34 @@ class MicrosoftGraphEventMapper
     private function resolveTimeZone(string $timeZone): DateTimeZone
     {
         return $this->timeZoneMapper->resolve($timeZone);
+    }
+
+    private function normalizeGraphDateTimeValue(mixed $dateTime, mixed $graphTimezone, ?string $eventTimezone): ?string
+    {
+        $value = $this->normalizeOptionalString($dateTime);
+
+        if ($value === null || $this->hasExplicitOffset($value)) {
+            return $value;
+        }
+
+        $sourceTimezone = $this->normalizeOptionalString($graphTimezone);
+
+        if ($sourceTimezone === null || mb_strtoupper($sourceTimezone) !== 'UTC') {
+            return $value;
+        }
+
+        try {
+            return (new DateTimeImmutable($value, new DateTimeZone('UTC')))
+                ->setTimezone($this->resolveTimeZone($eventTimezone ?? 'UTC'))
+                ->format(DATE_ATOM);
+        } catch (\Throwable) {
+            return $value;
+        }
+    }
+
+    private function hasExplicitOffset(string $value): bool
+    {
+        return preg_match('/(?:Z|[+-]\d{2}:?\d{2})$/', trim($value)) === 1;
     }
 
     private function normalizeOptionalString(mixed $value): ?string

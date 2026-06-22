@@ -20,6 +20,7 @@ final class ListAdminReconciliationFindingsRequest extends FormRequest
         return [
             'status' => ['sometimes', Rule::in(['open', 'running_action', 'resolved', 'ignored', 'failed_repair', 'reopened'])],
             'severity' => ['sometimes', Rule::in(['info', 'warning', 'error', 'critical'])],
+            'source_system' => ['sometimes', 'string', 'max:100'],
             'owner_email' => ['sometimes', 'string', 'max:190'],
             'search' => ['sometimes', 'string', 'max:190'],
             'calendar_account_id' => ['sometimes', 'uuid'],

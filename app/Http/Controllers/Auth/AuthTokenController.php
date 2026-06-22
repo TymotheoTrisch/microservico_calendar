@@ -18,7 +18,7 @@ class AuthTokenController extends Controller
             'grant_type' => ['required', 'string', Rule::in(['trusted_application', 'trusted_application_user'])],
             'credential_id' => ['required', 'string', 'max:160'],
             'client_secret' => ['required', 'string'],
-            'source_system' => ['required', 'string', Rule::in(['home_office', 'calendar_global'])],
+            'source_system' => ['required', 'string', 'max:100', 'regex:/^[a-z0-9][a-z0-9_.-]*$/'],
             'user_assertion' => ['required_if:grant_type,trusted_application_user', 'array'],
             'user_assertion.provider' => ['required_if:grant_type,trusted_application_user', 'string', Rule::in(['microsoft_entra'])],
             'user_assertion.token_type' => ['required_if:grant_type,trusted_application_user', 'string', Rule::in(['id_token', 'access_token'])],

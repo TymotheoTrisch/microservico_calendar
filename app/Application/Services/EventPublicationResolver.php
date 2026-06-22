@@ -97,8 +97,7 @@ class EventPublicationResolver
 
         $eventIdsWithoutLinks = array_values(array_filter(
             $eventIds,
-            fn (string $eventId): bool => ! array_key_exists($eventId, $publicationByEventId)
-                && ($sourceSystemByEventId[$eventId] ?? 'calendar_global') === 'calendar_global',
+            fn (string $eventId): bool => ! array_key_exists($eventId, $publicationByEventId),
         ));
 
         if ($eventIdsWithoutLinks !== []) {

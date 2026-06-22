@@ -53,7 +53,7 @@ export type AdminEventListFilters = {
   include_deleted?: boolean;
   page?: number;
   per_page?: number;
-  sort?: 'starts_at' | 'updated_at' | 'created_at' | 'owner_email' | 'title';
+  sort?: 'title' | 'owner_email' | 'starts_at' | 'source_system' | 'status' | 'event_type' | 'publication_state' | 'team_name';
   direction?: 'asc' | 'desc';
 };
 
@@ -107,6 +107,12 @@ export type AdminEventDetail = {
     has_active_graph_link: boolean;
     has_pending_operation: boolean;
     has_failed_operation: boolean;
+    has_residual_failure?: boolean;
+    failure_source?: string | null;
+    failure_state?: string | null;
+    failure_code?: string | null;
+    account_sync_failed?: boolean;
+    account_sync_error_code?: string | null;
     recommended_action: string;
   };
 };
@@ -144,7 +150,9 @@ export type AdminListFilters = {
   organization_resolution_status?: string;
   calendar_account_id?: string;
   consumer_id?: string;
+  access_mode?: 'all_accounts' | 'grants';
   status?: string;
+  acknowledgement_status?: 'acknowledged' | 'unacknowledged';
   email?: string;
   role?: string;
   job_type?: string;
@@ -158,6 +166,7 @@ export type AdminListFilters = {
   calendar_event_id?: string;
   request_id?: string;
   correlation_id?: string;
+  duration_status?: 'measured' | 'not_measured';
   retryable?: boolean;
   include_deleted?: boolean;
   only_auto_repairable?: boolean;
@@ -172,39 +181,65 @@ export type AdminCollectionPage<T = Record<string, unknown>> = {
     total: number;
     last_page: number;
   };
+  summary?: Record<string, unknown>;
 };
 
 export type AdminSyncStatus = Record<string, unknown>;
-export type AdminConsumer = Record<string, unknown>;
-export type AdminOrganization = Record<string, unknown>;
-export type AdminEntraConfiguration = Record<string, unknown>;
-export type AdminJwtInspection = Record<string, unknown>;
-
-export type AdminSecurityUser = {
-  id: string;
-  email: string;
-  name: string;
-  status: 'active' | 'disabled' | string;
-  roles: string[];
-  permissions: string[];
-  entra_object_id: string | null;
-  entra_tenant_id: string | null;
-  has_local_password: boolean;
-  must_change_password: boolean;
-  last_login_at: string | null;
-  password_changed_at: string | null;
-  failed_login_attempts: number;
-  locked_until: string | null;
-  disabled_at: string | null;
-  created_at: string | null;
-  updated_at: string | null;
+export type AdminConsumerGrant = {
+  grant_type: string;
+  grant_value: string;
 };
+export type AdminConsumer = Record<string, unknown> & {
+  id: string;
+  consumer_id: string;
+  display_name: string;
+  entra_app_id: string;
+  source_system: string;
+  enabled: boolean;
+  allow_all_accounts: boolean;
+  description?: string | null;
+  disabled_at?: string | null;
+  scopes: string[];
+  operations: string[];
+  grants: AdminConsumerGrant[];
+};
+export type AdminConsumerCredential = {
+  id: string;
+  credential_id: string;
+  status: string;
+  secret_hint: string | null;
+  expires_at: string | null;
+  last_used_at: string | null;
+  rotated_at: string | null;
+  revoked_at: string | null;
+  created_by: string | null;
+  created_at: string | null;
+};
+export type AdminOrganization = Record<string, unknown>;
+export type AdminEntraConfiguration = {
+  tenant_configured: boolean;
+  jwt_audience_configured: boolean;
+  jwks_cache_seconds: number;
+  graph_client_configured: boolean;
+  organization_resolution: {
+    enabled?: boolean;
+    team_prefixes: string[];
+    sector_prefixes: string[];
+    rules?: Array<Record<string, string>>;
+    cache_seconds: number;
+  };
+  secrets_visible: boolean;
+};
+export type AdminJwtInspection = Record<string, unknown>;
 
 export type AdminCalendarAccessProfile = {
   id?: string;
   code: string;
   name: string;
   description?: string;
+  enabled?: boolean;
+  disabled_at?: string | null;
+  accounts_count?: number;
   can_read_own?: boolean;
   can_write_own?: boolean;
   can_read_team?: boolean;
@@ -227,6 +262,8 @@ export type AdminSecuritySession = {
   id: string;
   user_id: string;
   user_email: string | null;
+  calendar_account_id?: string | null;
+  auth_mode?: string | null;
   is_current: boolean;
   issued_at: string | null;
   expires_at: string | null;

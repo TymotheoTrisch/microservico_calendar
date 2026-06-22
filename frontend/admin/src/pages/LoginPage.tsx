@@ -162,7 +162,7 @@ export function LoginPage() {
 
           {!entraConfigured ? (
             <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Login Microsoft requer HTTPS ou localhost. Use o acesso bootstrap neste endereco por IP.
+              Login Microsoft requer HTTPS ou localhost. Neste endereco, use apenas a conta bootstrap emergencial.
             </p>
           ) : null}
 
@@ -176,7 +176,7 @@ export function LoginPage() {
 
         {bootstrapEnabled ? (
         <form className="mt-6 space-y-4 border-t border-border pt-5" onSubmit={handleSubmit}>
-          <p className="text-sm font-medium text-slate-700">Acesso bootstrap emergencial</p>
+          <p className="text-sm font-medium text-slate-700">Conta bootstrap emergencial</p>
           <label className="block">
             <span className="text-sm font-medium text-ink">Email</span>
             <input
@@ -201,7 +201,7 @@ export function LoginPage() {
           </label>
 
           <Button className="w-full" type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Entrando...' : 'Entrar com usuario local'}
+            {isSubmitting ? 'Entrando...' : 'Entrar com bootstrap'}
           </Button>
         </form>
         ) : null}

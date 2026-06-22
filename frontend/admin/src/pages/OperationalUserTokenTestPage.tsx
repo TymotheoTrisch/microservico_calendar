@@ -42,22 +42,38 @@ export function OperationalUserTokenTestPage() {
     }
   }
 
-  async function copyToken() {
-    if (!result) return;
-    await navigator.clipboard.writeText(result.token);
-    setCopied(true);
+  async function copyToken(): Promise<boolean> {
+    if (!result) return false;
+    setError(null);
+
+    try {
+      await copyText(result.token);
+      setCopied(true);
+
+      return true;
+    } catch {
+      setCopied(false);
+      setError('Nao foi possivel copiar o token automaticamente. Verifique a permissao de clipboard do navegador.');
+
+      return false;
+    }
   }
 
   async function copyAndOpenSwagger() {
-    const swaggerWindow = window.open('about:blank', '_blank');
+    const targetUrl = swaggerUrl();
+    const copyPromise = copyToken();
+    const swaggerWindow = window.open(targetUrl, '_blank');
+
     if (swaggerWindow) {
       swaggerWindow.opener = null;
     }
-    await copyToken();
-    if (swaggerWindow) {
-      swaggerWindow.location.href = swaggerUrl();
-    } else {
-      window.open(swaggerUrl(), '_blank', 'noopener,noreferrer');
+
+    const tokenCopied = await copyPromise;
+
+    if (!swaggerWindow) {
+      setError('O navegador bloqueou a abertura do Swagger. Permita pop-ups para este painel e tente novamente.');
+    } else if (!tokenCopied) {
+      setError('O Swagger foi aberto, mas nao foi possivel copiar o token. Use o botao Copiar token antes de autorizar.');
     }
   }
 
@@ -111,6 +127,15 @@ export function OperationalUserTokenTestPage() {
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               {isSubmitting ? 'Autenticando e validando...' : 'Entrar com Microsoft e emitir token'}
             </Button>
+            <div className="rounded-md border border-border bg-muted/40 px-3 py-3 text-sm text-slate-700">
+              <p className="font-semibold text-ink">O que usar no sistema externo</p>
+              <p className="mt-2">
+                O login Microsoft do painel serve apenas para provar a identidade humana. O token que funciona nas APIs operacionais e em outro sistema e o token opaco emitido pelo backend da plataforma.
+              </p>
+              <p className="mt-2">
+                Nao use o token do Entra capturado no login do painel em <code>Authorize</code> do Swagger ou em chamadas operacionais. Ele nao substitui o token local emitido pelo microservico.
+              </p>
+            </div>
           </form>
         </Card>
 
@@ -121,6 +146,15 @@ export function OperationalUserTokenTestPage() {
               <div className="flex items-center gap-2 text-emerald-700">
                 <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
                 <p className="font-semibold">Sessão validada em /api/auth/me</p>
+              </div>
+              <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm text-emerald-900">
+                <p className="font-semibold">Token pronto para uso externo</p>
+                <p className="mt-2">
+                  O valor copiado em <strong>Copiar token</strong> e o bearer operacional correto para Swagger, Postman ou outro sistema integrado.
+                </p>
+                <p className="mt-2">
+                  Use com <code>Authorization: Bearer &lt;token&gt;</code> e envie <code>X-Source-System</code> com o mesmo consumer selecionado neste teste.
+                </p>
               </div>
               <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                 <Info label="Usuário Entra" value={result.assertionUsername} />
@@ -151,6 +185,12 @@ export function OperationalUserTokenTestPage() {
               <p className="mt-2 text-sm text-slate-600">
                 A tela obtém um id_token humano no Entra, chama o exchange real e valida o token opaco retornado. Nenhum token ou secret é persistido no painel.
               </p>
+              <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-600">
+                <li>Entre com Microsoft nesta tela para provar a identidade do usuario.</li>
+                <li>O painel chama uma rota admin protegida, e o backend emite o token operacional com a credencial local da integracao.</li>
+                <li>Copie o token opaco retornado e use esse valor no Swagger ou no sistema consumidor.</li>
+                <li>Nao reutilize o token do Entra do login do painel como bearer operacional.</li>
+              </ol>
             </Card>
           )}
         </div>
@@ -166,4 +206,34 @@ function Info({ label, value }: { label: string; value: string }) {
       <dd className="mt-1 break-words font-medium text-ink">{value}</dd>
     </div>
   );
+}
+
+async function copyText(value: string): Promise<void> {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+
+      return;
+    } catch {
+      // HTTP/IP environments can expose the API but reject clipboard writes.
+    }
+  }
+
+  const textArea = document.createElement('textarea');
+  textArea.value = value;
+  textArea.setAttribute('readonly', '');
+  textArea.style.position = 'fixed';
+  textArea.style.opacity = '0';
+  document.body.appendChild(textArea);
+  textArea.focus();
+  textArea.select();
+  textArea.setSelectionRange(0, value.length);
+
+  try {
+    if (!document.execCommand('copy')) {
+      throw new Error('Clipboard copy command was rejected.');
+    }
+  } finally {
+    document.body.removeChild(textArea);
+  }
 }

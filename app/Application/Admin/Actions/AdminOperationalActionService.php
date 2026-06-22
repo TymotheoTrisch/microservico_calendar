@@ -48,7 +48,7 @@ final class AdminOperationalActionService
 
         $accepted = $this->syncAdministration->requestReprocess(
             syncJobId: (string) $job->getAttribute('id'),
-            sourceSystem: (string) ($job->getAttribute('source_system') ?: $event->getAttribute('source_system') ?: 'calendar_global'),
+            sourceSystem: (string) ($job->getAttribute('source_system') ?: $event->getAttribute('source_system') ?: 'admin_panel'),
         );
 
         $this->auditTrail->record(
@@ -89,7 +89,7 @@ final class AdminOperationalActionService
         $calendarAccountId = (string) $event->getAttribute('calendar_account_id');
         $syncJob = $this->syncJobWriteRepository->createPending(
             jobType: 'admin_event_rehydrate',
-            sourceSystem: (string) ($event->getAttribute('source_system') ?: 'calendar_global'),
+            sourceSystem: (string) ($event->getAttribute('source_system') ?: 'admin_panel'),
             provider: 'microsoft_graph',
             payload: [
                 'event_id' => $eventId,

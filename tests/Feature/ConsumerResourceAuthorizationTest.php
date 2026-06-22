@@ -42,6 +42,7 @@ class ConsumerResourceAuthorizationTest extends TestCase
     public function test_consumer_authorized_by_owner_creates_event_for_that_owner(): void
     {
         Queue::fake();
+        $this->createCalendarAccount('allowed.owner@example.test', 'calendar_global');
 
         $this
             ->withHeaders($this->partnerHeaders())
@@ -57,13 +58,14 @@ class ConsumerResourceAuthorizationTest extends TestCase
     public function test_consumer_not_authorized_by_owner_cannot_create_event_and_does_not_bootstrap_account(): void
     {
         Queue::fake();
+        $this->createCalendarAccount('blocked.owner@example.test', 'calendar_global');
 
         $this
             ->withHeaders($this->partnerHeaders())
             ->postJson('/api/events', $this->eventPayload('blocked.owner@example.test'))
             ->assertForbidden();
 
-        $this->assertDatabaseMissing('calendar_accounts', [
+        $this->assertDatabaseHas('calendar_accounts', [
             'owner_email' => 'blocked.owner@example.test',
         ]);
         $this->assertDatabaseCount('calendar_events', 0);
@@ -107,6 +109,7 @@ class ConsumerResourceAuthorizationTest extends TestCase
     public function test_consumer_cannot_access_event_from_disallowed_source(): void
     {
         Queue::fake();
+        $this->createCalendarAccount('allowed.owner@example.test', 'home_office');
         $event = $this
             ->withHeaders($this->homeOfficeHeaders())
             ->postJson('/api/events', [
@@ -448,6 +451,9 @@ class ConsumerResourceAuthorizationTest extends TestCase
             'is_all_day' => false,
             'external_reference' => 'resource-auth-'.(string) Str::uuid(),
             'idempotency_key' => 'resource-auth-'.(string) Str::uuid(),
+            'metadata' => [
+                'graph_publication_profile' => 'none',
+            ],
         ];
     }
 
@@ -456,6 +462,7 @@ class ConsumerResourceAuthorizationTest extends TestCase
      */
     private function createEventWithOrganization(string $ownerEmail, ?string $teamCode, ?string $sectorCode): array
     {
+        $this->createCalendarAccount($ownerEmail, 'calendar_global', $teamCode, $sectorCode);
         $payload = $this->eventPayload($ownerEmail);
         $payload['organization'] = [
             'team_code' => $teamCode,
@@ -474,6 +481,47 @@ class ConsumerResourceAuthorizationTest extends TestCase
             'id' => $response->json('data.id'),
             'calendar_account_id' => $response->json('data.calendar_account_id'),
         ];
+    }
+
+    private function createCalendarAccount(
+        string $ownerEmail,
+        string $sourceSystem,
+        ?string $teamCode = null,
+        ?string $sectorCode = null,
+    ): void {
+        $ownerEmail = mb_strtolower($ownerEmail);
+
+        if (DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->exists()) {
+            return;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => $sourceSystem,
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => $ownerEmail,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => $teamCode,
+            'team_name' => $teamCode !== null ? 'Team '.$teamCode : null,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode !== null ? 'Sector '.$sectorCode : null,
+            'leader_email' => null,
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'payload_override',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'global_read_write')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
     }
 
     /**

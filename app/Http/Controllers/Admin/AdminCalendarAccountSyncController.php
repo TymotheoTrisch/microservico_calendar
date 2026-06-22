@@ -29,7 +29,7 @@ final class AdminCalendarAccountSyncController extends Controller
             operation: 'sync_full',
             callback: fn (CalendarAccountModel $account): SyncOperationAccepted => $this->sync->requestFullSync(
                 (string) $account->getAttribute('id'),
-                $this->sourceSystem($account),
+                $this->sourceSystem(),
             ),
         );
     }
@@ -42,7 +42,7 @@ final class AdminCalendarAccountSyncController extends Controller
             operation: 'sync_incremental',
             callback: fn (CalendarAccountModel $account): SyncOperationAccepted => $this->sync->requestIncrementalSync(
                 (string) $account->getAttribute('id'),
-                $this->sourceSystem($account),
+                $this->sourceSystem(),
             ),
         );
     }
@@ -60,7 +60,7 @@ final class AdminCalendarAccountSyncController extends Controller
             operation: 'sync_range',
             callback: fn (CalendarAccountModel $account): SyncOperationAccepted => $this->sync->requestRangeSync(
                 (string) $account->getAttribute('id'),
-                $this->sourceSystem($account),
+                $this->sourceSystem(),
                 (string) $validated['starts_at'],
                 (string) $validated['ends_at'],
             ),
@@ -77,7 +77,7 @@ final class AdminCalendarAccountSyncController extends Controller
             $account = $this->actions->accountById($id);
             $result = $this->sync->recoverAccountSync(
                 calendarAccountReference: (string) $account->getAttribute('id'),
-                sourceSystem: $this->sourceSystem($account),
+                sourceSystem: $this->sourceSystem(),
                 clearRateLimit: true,
                 failActiveJobs: true,
                 force: false,
@@ -135,7 +135,7 @@ final class AdminCalendarAccountSyncController extends Controller
                 metadata: array_merge([
                     'owner_email' => $account->getAttribute('owner_email'),
                     'sync_job_id' => $accepted->syncJobId,
-                    'source_system' => $this->sourceSystem($account),
+                    'source_system' => $this->sourceSystem(),
                 ], $extraMetadata),
             );
 
@@ -158,8 +158,8 @@ final class AdminCalendarAccountSyncController extends Controller
         }
     }
 
-    private function sourceSystem(CalendarAccountModel $account): string
+    private function sourceSystem(): string
     {
-        return (string) ($account->getAttribute('source_system') ?: 'calendar_global');
+        return 'admin_panel';
     }
 }

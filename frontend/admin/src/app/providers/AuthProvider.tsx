@@ -1,34 +1,81 @@
 import { type PropsWithChildren, useCallback, useEffect, useMemo, useState } from 'react';
 import { adminApi } from '../../api/adminApi';
-import { getStoredSession, storeSession, clearSession } from '../../auth/authStorage';
+import { subscribeToSessionChanges } from '../../auth/authStorage';
+import { clearAdminSession, getAdminSession, refreshAdminSession, saveAdminSession } from '../../auth/adminSessionManager';
+import { clearAdminMicrosoftSession } from '../../auth/msalClient';
 import { AuthContext } from './authContext';
 import type { AdminChangePasswordInput, AdminLoginInput, AuthContextValue, AuthSession } from '../../types/auth';
 
 export function AuthProvider({ children }: PropsWithChildren) {
-  const [session, setSession] = useState<AuthSession | null>(() => getStoredSession());
+  const [session, setSession] = useState<AuthSession | null>(() => getAdminSession());
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => subscribeToSessionChanges(() => setSession(getAdminSession())), []);
+
+  useEffect(() => {
+    let mounted = true;
+
+    refreshAdminSession(() => adminApi.refresh())
+      .then((nextSession) => {
+        if (!mounted) {
+          return;
+        }
+
+        setSession(nextSession);
+      })
+      .catch(() => {
+        if (!mounted) {
+          return;
+        }
+
+        clearAdminSession();
+        setSession(null);
+      })
+      .finally(() => {
+        if (mounted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const login = useCallback(async (input: AdminLoginInput) => {
     const nextSession = await adminApi.login(input);
-    storeSession(nextSession);
+    saveAdminSession(nextSession);
     setSession(nextSession);
+    setIsLoading(false);
   }, []);
 
   const loginWithEntra = useCallback(async (accessToken: string) => {
     const nextSession = await adminApi.entraLogin(accessToken);
-    storeSession(nextSession);
+    saveAdminSession(nextSession);
     setSession(nextSession);
+    setIsLoading(false);
   }, []);
 
   const refresh = useCallback(async (): Promise<boolean> => {
     try {
-      const nextSession = await adminApi.refresh();
-      storeSession(nextSession);
+      const nextSession = await refreshAdminSession(() => adminApi.refresh());
+
+      if (!nextSession) {
+        clearAdminSession();
+        setSession(null);
+        setIsLoading(false);
+
+        return false;
+      }
+
       setSession(nextSession);
+      setIsLoading(false);
 
       return true;
     } catch {
-      clearSession();
+      clearAdminSession();
       setSession(null);
+      setIsLoading(false);
 
       return false;
     }
@@ -36,14 +83,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const logout = useCallback(async () => {
     try {
-      if (session?.token) {
+      if (session) {
         await adminApi.logout();
       }
     } finally {
-      clearSession();
+      await clearAdminMicrosoftSession().catch(() => undefined);
+      clearAdminSession();
       setSession(null);
+      window.location.assign('/login');
     }
-  }, [session?.token]);
+  }, [session]);
 
   const changePassword = useCallback(async (input: AdminChangePasswordInput) => {
     const user = await adminApi.changePassword(input);
@@ -54,7 +103,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
 
       const nextSession = { ...current, user };
-      storeSession(nextSession);
+      saveAdminSession(nextSession);
 
       return nextSession;
     });
@@ -78,14 +127,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
     () => ({
       session,
       user: session?.user ?? null,
-      isAuthenticated: Boolean(session?.token),
+      isAuthenticated: Boolean(session?.user),
+      isLoading,
       login,
       loginWithEntra,
       refresh,
       changePassword,
       logout,
     }),
-    [changePassword, login, loginWithEntra, logout, refresh, session],
+    [changePassword, isLoading, login, loginWithEntra, logout, refresh, session],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

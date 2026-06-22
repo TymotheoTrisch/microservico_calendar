@@ -17,7 +17,6 @@ export type AdminPermission =
   | 'admin.sync.execute'
   | 'admin.tokens.manage'
   | 'admin.consumers.manage'
-  | 'admin.users.manage'
   | 'admin.roles.manage'
   | 'admin.calendar_access.manage'
   | 'admin.sessions.manage'
@@ -38,7 +37,7 @@ export type AdminLoginInput = {
 };
 
 export type AuthSession = {
-  token: string;
+  token?: string | null;
   expiresAt: string;
   user: AdminUser;
 };
@@ -47,6 +46,7 @@ export type AuthContextValue = {
   session: AuthSession | null;
   user: AdminUser | null;
   isAuthenticated: boolean;
+  isLoading: boolean;
   login: (input: AdminLoginInput) => Promise<void>;
   loginWithEntra: (accessToken: string) => Promise<void>;
   refresh: () => Promise<boolean>;

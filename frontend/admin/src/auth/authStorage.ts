@@ -1,26 +1,37 @@
 import type { AuthSession } from '../types/auth';
 
-const storageKey = 'calendar_admin_session';
+const legacyStorageKey = 'calendar_admin_session';
+const sessionChangedEvent = 'calendar_admin_session_changed';
+let currentSession: AuthSession | null = null;
 
 export function getStoredSession(): AuthSession | null {
-  const raw = window.localStorage.getItem(storageKey);
+  clearLegacyStoredSession();
 
-  if (!raw) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(raw) as AuthSession;
-  } catch {
-    clearSession();
-    return null;
-  }
+  return currentSession;
 }
 
 export function storeSession(session: AuthSession): void {
-  window.localStorage.setItem(storageKey, JSON.stringify(session));
+  currentSession = session;
+  notifySessionChanged();
 }
 
 export function clearSession(): void {
-  window.localStorage.removeItem(storageKey);
+  currentSession = null;
+  notifySessionChanged();
+}
+
+export function subscribeToSessionChanges(listener: () => void): () => void {
+  window.addEventListener(sessionChangedEvent, listener);
+
+  return () => {
+    window.removeEventListener(sessionChangedEvent, listener);
+  };
+}
+
+function notifySessionChanged(): void {
+  window.dispatchEvent(new Event(sessionChangedEvent));
+}
+
+function clearLegacyStoredSession(): void {
+  window.localStorage.removeItem(legacyStorageKey);
 }

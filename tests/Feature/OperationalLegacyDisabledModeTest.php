@@ -113,18 +113,16 @@ class OperationalLegacyDisabledModeTest extends TestCase
     {
         $accountId = $this->persistCalendarAccount('technical@example.test', 'team-a', 'sector-a');
         $event = $this->seedEvent('technical@example.test', 'team-a', 'sector-a', $accountId);
-        $blockedWrite = $this->trustedApplicationToken('home_office', ['events.write'], ['events.create', 'events.update', 'events.delete']);
+        $allowedWrite = $this->trustedApplicationToken('home_office', ['events.write'], ['events.create', 'events.update', 'events.delete']);
 
-        $this->withOperationalToken($blockedWrite, 'home_office')
+        $this->withOperationalToken($allowedWrite, 'home_office')
             ->postJson('/api/events', $this->eventPayload($accountId, 'technical@example.test', 'technical-create'))
-            ->assertForbidden()
-            ->assertJsonPath('error_code', 'INTERNAL_AUTHORIZATION_OPERATION_FORBIDDEN');
+            ->assertCreated();
 
-        $blockedSync = $this->trustedApplicationToken('home_office', ['sync.admin'], ['sync.full']);
-        $this->withOperationalToken($blockedSync, 'home_office')
+        $allowedSync = $this->trustedApplicationToken('home_office', ['sync.admin'], ['sync.full']);
+        $this->withOperationalToken($allowedSync, 'home_office')
             ->postJson('/api/sync/accounts/'.$accountId.'/full')
-            ->assertForbidden()
-            ->assertJsonPath('error_code', 'INTERNAL_AUTHORIZATION_OPERATION_FORBIDDEN');
+            ->assertAccepted();
 
         $blockedTelemetry = $this->trustedApplicationToken('home_office', ['sync.read'], ['sync.read']);
         $this->withOperationalToken($blockedTelemetry, 'home_office')
@@ -551,6 +549,9 @@ class OperationalLegacyDisabledModeTest extends TestCase
             'timezone' => 'UTC',
             'is_all_day' => false,
             'idempotency_key' => 'legacy-disabled-'.$suffix.'-'.(string) Str::uuid(),
+            'metadata' => [
+                'graph_publication_profile' => 'none',
+            ],
         ];
     }
 

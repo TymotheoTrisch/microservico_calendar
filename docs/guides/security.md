@@ -10,7 +10,7 @@ Permissoes de lideres/operadores devem ser equivalentes entre Home Office e Cale
 
 Fundacao implementada e validada: credenciais locais ficam em `api_consumer_credentials` com `secret_hash`; sessoes ficam em `auth_sessions` com `token_hash`. `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`, `GET /api/sync-status`, escritas principais (`POST/PATCH/DELETE /api/events`), acoes Graph (`respond`, `cancel`, `forward`), telemetry operacional e rotas administrativas `/api/sync*` aceitam token local. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
 
-`POST /api/auth/token` e a rota alvo de emissao de token operacional. O grant `trusted_application` autentica `credential_id + client_secret + source_system`, emite token opaco e registra auditoria segura. `POST /api/auth/service-login` permanece como alias legado/deprecated desse grant. O service nao retorna `secret_hash`, `token_hash`, secret bruto, nem token em auditoria. Falhas de credencial usam mensagem generica para nao revelar se o `credential_id` existe.
+`POST /api/auth/token` e a rota alvo de emissao de token operacional. O grant `trusted_application` autentica `credential_id + client_secret + source_system`, emite token opaco e registra auditoria segura. O alias legado de login tecnico foi removido. O service nao retorna `secret_hash`, `token_hash`, secret bruto, nem token em auditoria. Falhas de credencial usam mensagem generica para nao revelar se o `credential_id` existe.
 
 O grant `trusted_application_user` valida tambem a identidade Microsoft/Entra do lider/usuario no microservico, resolve `calendar_accounts` por `entra_object_id + entra_tenant_id` ou `owner_email` normalizado e deriva permissoes de `calendar_access_profile_id`. O microservico nao deve confiar em `actor_email`, `leader_email`, `X-Source-System` ou payload como prova de identidade.
 
@@ -55,7 +55,7 @@ Controles:
 - `admin.permission` aplica permissao explicita por rota;
 - `POST /api/admin/auth/refresh` renova sessao valida ou dentro da janela `ADMIN_SESSION_REFRESH_GRACE_MINUTES`;
 - `POST /api/admin/auth/change-password` conclui o lifecycle de `must_change_password`, com senha atual obrigatoria, politica minima forte, limpeza da flag, auditoria e revogacao das outras sessoes do usuario;
-- `/api/admin/security/users`, `/api/admin/security/roles` e `/api/admin/security/sessions` governam usuarios locais, roles e revogacao de sessoes;
+- `/api/admin/security/roles` e `/api/admin/security/sessions` governam roles e revogacao de sessoes;
 - `/api/admin/security/calendar-access-profiles` lista perfis atribuiveis a `calendar_accounts` para limitar dados Outlook por propria conta, equipe, setor ou acesso total;
 - `POST /api/admin/security/jwt/inspect` diagnostica JWT Entra/Graph ou token de sessao admin sem persistir nem retornar o token bruto;
 - o sistema bloqueia a remocao/desabilitacao do ultimo `platform_admin` ativo;
@@ -77,8 +77,9 @@ Governanca por conta/calendario:
 - `own_read_only` permite ler somente a propria `calendar_accounts.id` autenticada.
 - `own_read_write` permite acoes operacionais somente sobre a propria conta.
 - Perfis de equipe/setor usam `team_code` e `sector_code` resolvidos na Conta Outlook autenticada; sem snapshot resolvido, o escopo nao e ampliado.
-- `calendar_global_access` concede leitura/escrita global de calendario sem transformar a pessoa em `platform_admin`.
-- `admin.users.manage` nao autoriza alterar roles nem escopo de calendario. Roles tecnicas exigem `admin.roles.manage`; acesso ao painel e perfil em `calendar_accounts` exigem `admin.calendar_access.manage`.
+- `own_write_team_read` concede leitura da equipe com escrita restrita a propria conta, sem transformar a pessoa em `platform_admin`.
+- `global_read_write` concede leitura e escrita sobre todas as Contas Outlook como perfil funcional de calendario. Use somente para operadores que devem atuar fora de propria/equipe/setor; ele nao concede roles tecnicas locais.
+- Roles tecnicas exigem `admin.roles.manage`; acesso ao painel e perfil em `calendar_accounts` exigem `admin.calendar_access.manage`.
 - A tela de Contas Outlook separa login da conta (`panel_access_enabled` e `panel_access_status`) do perfil de calendario (`calendar_access_profile_id`). Roles tecnicas ficam na tela de acesso local/bootstrap e em roles do painel.
 - Alterar `panel_access_enabled`, `panel_access_status` ou `calendar_access_profile_id` revoga sessoes ativas daquela Conta Outlook; bootstrap local `platform_admin` permanece capaz de reabilitar acesso.
 - O backend aplica o escopo em endpoints de eventos, telemetry, contas, sync actions e reconciliation. Filtros enviados pelo frontend nao ampliam acesso.
@@ -98,7 +99,7 @@ Os consumidores sao persistidos no banco nas tabelas `api_consumers`, `api_consu
 
 No estado atual legado, o JWT identifica o App Registration chamador por `entra_app_id`. No modelo alvo, `api_consumers` deve representar a integracao confiavel local e uma tabela complementar de credenciais deve guardar `credential_id` e `client_secret_hash`.
 
-`INTERNAL_AUTH_CONSUMERS_JSON` deve permanecer apenas como bootstrap/fallback transicional enquanto a gestao local de credenciais nao estiver implementada.
+`INTERNAL_AUTH_CONSUMERS_JSON` deve permanecer apenas como bootstrap/fallback transicional. A gestao operacional principal pode ser feita pelo painel administrativo em **Consumers e grants**, incluindo criacao de novos consumers/source systems, scopes, operations, grants e credenciais locais. O `client_secret` de uma credencial local e exibido apenas na criacao; depois ficam disponiveis somente `credential_id`, status, hint e metadados seguros.
 
 Estrutura minima:
 
@@ -132,6 +133,8 @@ docker compose exec -T app php artisan consumers:show calendar_global
 ```
 
 Em runtime, se existir consumer persistido para o `entra_app_id`, o banco tem precedencia sobre o JSON. Alteracoes aplicadas pelo comando com `--apply` gravam auditoria em `audit_logs`.
+
+Novos consumers persistidos podem acessar rotas operacionais protegidas sem mudanca de codigo quando estiverem ativos, autenticados por token opaco local e possuirem os scopes, operations e grants exigidos pela rota. `source_system` continua sendo contexto/contrato e auditoria; a fronteira primaria de permissao permanece em scopes, operations e grants.
 
 Cada chamada protegida tambem gera auditoria corporativa de autorizacao com `consumer_id`, `entra_app_id`, metodo, rota, operacao, recurso alvo, resultado permitido/negado, motivo da negativa quando existir, `request_id` e timestamp. O token JWT completo, `Authorization`, `client_secret` e headers sensiveis continuam mascarados.
 

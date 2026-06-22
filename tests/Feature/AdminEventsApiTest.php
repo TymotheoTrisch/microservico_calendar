@@ -175,6 +175,21 @@ class AdminEventsApiTest extends TestCase
         $this->assertNotContains($orphan, $ids);
     }
 
+    public function test_list_filters_by_pending_publication_state(): void
+    {
+        $pending = $this->createEvent(ownerEmail: 'pending.publication@example.test');
+        $clean = $this->createEvent(ownerEmail: 'clean.publication@example.test');
+        $this->createSyncJob($pending, status: 'pending');
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?publication_state=pending')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($pending, $ids);
+        $this->assertNotContains($clean, $ids);
+    }
+
     public function test_list_filters_by_operation_state(): void
     {
         $failed = $this->createEvent(ownerEmail: 'failed.operation@example.test');
@@ -187,6 +202,21 @@ class AdminEventsApiTest extends TestCase
 
         $ids = array_column($response->json('data.items'), 'id');
         $this->assertContains($failed, $ids);
+        $this->assertNotContains($clean, $ids);
+    }
+
+    public function test_list_filters_by_pending_operation_state(): void
+    {
+        $pending = $this->createEvent(ownerEmail: 'pending.operation@example.test');
+        $clean = $this->createEvent(ownerEmail: 'clean.operation@example.test');
+        $this->createSyncJob($pending, status: 'pending');
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?operation_state=pending')
+            ->assertOk();
+
+        $ids = array_column($response->json('data.items'), 'id');
+        $this->assertContains($pending, $ids);
         $this->assertNotContains($clean, $ids);
     }
 
@@ -231,6 +261,43 @@ class AdminEventsApiTest extends TestCase
             ->assertJsonPath('data.publication.status', 'linked')
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.summary.has_active_graph_link', true);
+    }
+
+    public function test_detail_treats_integration_error_before_completed_job_as_residual_failure(): void
+    {
+        $event = $this->createEvent(ownerEmail: 'detail.residual@example.test');
+        $this->linkEvent($event);
+        $this->createIntegrationError($event, now()->subHour());
+        $this->createSyncJob($event, status: 'completed');
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events/'.$event)
+            ->assertOk()
+            ->assertJsonPath('data.summary.has_failed_operation', false)
+            ->assertJsonPath('data.summary.has_residual_failure', true)
+            ->assertJsonPath('data.summary.failure_source', 'integration_error')
+            ->assertJsonPath('data.summary.failure_state', 'residual')
+            ->assertJsonPath('data.summary.failure_code', 'GRAPH_PERMANENT_ERROR')
+            ->assertJsonPath('data.summary.recommended_action', 'none');
+    }
+
+    public function test_detail_does_not_treat_account_integration_error_as_event_failure(): void
+    {
+        $event = $this->createEvent(ownerEmail: 'detail.account-error@example.test');
+        $this->linkEvent($event);
+        $accountId = DB::table('calendar_events')->where('id', $event)->value('calendar_account_id');
+
+        $this->createAccountIntegrationError((string) $accountId, now()->subMonth());
+        $this->createSyncJob($event, status: 'completed');
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events/'.$event)
+            ->assertOk()
+            ->assertJsonPath('data.latest_integration_error', null)
+            ->assertJsonPath('data.summary.has_failed_operation', false)
+            ->assertJsonPath('data.summary.has_residual_failure', false)
+            ->assertJsonPath('data.summary.failure_source', null)
+            ->assertJsonPath('data.summary.recommended_action', 'none');
     }
 
     public function test_admin_telemetry_requires_events_inspect(): void
@@ -286,18 +353,95 @@ class AdminEventsApiTest extends TestCase
         $this->assertNotSame($second, $response->json('data.items.0.id'));
     }
 
+    public function test_events_list_accepts_all_visible_column_sort_keys(): void
+    {
+        $first = $this->createEvent(
+            ownerEmail: 'sort.columns.a@example.test',
+            title: 'A visible sort',
+            sourceSystem: 'calendar_global',
+            eventType: 'personal_event',
+            status: 'active',
+            teamCode: 'team-a',
+            sectorCode: 'sector-a',
+        );
+        $second = $this->createEvent(
+            ownerEmail: 'sort.columns.b@example.test',
+            title: 'B visible sort',
+            sourceSystem: 'home_office',
+            eventType: 'home_office',
+            status: 'cancelled',
+            teamCode: 'team-b',
+            sectorCode: 'sector-b',
+        );
+        $this->linkEvent($first);
+        $this->createSyncJob($second, status: 'pending');
+
+        foreach (['title', 'owner_email', 'starts_at', 'source_system', 'status', 'event_type', 'publication_state', 'team_name'] as $sort) {
+            $this->withHeaders($this->adminHeaders())
+                ->getJson('/api/admin/events?sort='.$sort.'&direction=asc&page=1&per_page=1')
+                ->assertOk()
+                ->assertJsonPath('data.pagination.total', 2);
+        }
+    }
+
+    public function test_events_list_sorts_organization_with_missing_teams_at_direction_boundary(): void
+    {
+        $teamA = $this->createEvent(ownerEmail: 'sort.team.a@example.test', teamCode: 'a-team', sectorCode: 'sector-a');
+        $teamC = $this->createEvent(ownerEmail: 'sort.team.c@example.test', teamCode: 'c-team', sectorCode: 'sector-c');
+        $withoutTeam = $this->createEvent(ownerEmail: 'sort.team.empty@example.test', teamCode: null, sectorCode: null);
+
+        $ascending = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?sort=team_name&direction=asc&page=1&per_page=1')
+            ->assertOk();
+
+        $descending = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/events?sort=team_name&direction=desc&page=1&per_page=1')
+            ->assertOk();
+
+        $this->assertSame($teamA, $ascending->json('data.items.0.id'));
+        $this->assertNotSame($teamC, $ascending->json('data.items.0.id'));
+        $this->assertSame($withoutTeam, $descending->json('data.items.0.id'));
+    }
+
+    public function test_events_list_uses_bounded_query_count_for_paginated_result(): void
+    {
+        $headers = $this->adminHeaders();
+
+        for ($index = 0; $index < 40; $index++) {
+            $this->createEvent(
+                ownerEmail: sprintf('budget.%02d@example.test', $index),
+                title: sprintf('Budget event %02d', $index),
+                startsAt: sprintf('2026-04-%02dT10:00:00+00:00', ($index % 20) + 1),
+            );
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->withHeaders($headers)
+            ->getJson('/api/admin/events?page=1&per_page=10')
+            ->assertOk()
+            ->assertJsonPath('data.pagination.total', 40);
+
+        $queryCount = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->assertLessThanOrEqual(18, $queryCount, 'Admin events list query count should stay bounded by page size.');
+    }
+
     /**
      * @return array<string, string>
      */
     private function adminHeaders(string $email = 'admin@local', string $password = 'secret-admin-password'): array
     {
-        $token = $this->postJson('/api/admin/auth/login', [
+        $token = (string) $this->postJson('/api/admin/auth/login', [
             'email' => $email,
             'password' => $password,
         ])->json('data.token');
 
+        $this->withAdminSession($token);
+
         return [
-            'Authorization' => 'Bearer '.$token,
             'Accept' => 'application/json',
         ];
     }
@@ -402,7 +546,7 @@ class AdminEventsApiTest extends TestCase
         ]);
     }
 
-    private function createSyncJob(string $eventId, string $status, string $errorCode, string $errorMessage): string
+    private function createSyncJob(string $eventId, string $status, ?string $errorCode = null, ?string $errorMessage = null): string
     {
         $jobId = (string) Str::uuid();
 
@@ -428,6 +572,48 @@ class AdminEventsApiTest extends TestCase
         ]);
 
         return $jobId;
+    }
+
+    private function createIntegrationError(string $eventId, mixed $occurredAt = null): void
+    {
+        $occurredAt ??= now();
+
+        DB::table('integration_errors')->insert([
+            'id' => (string) Str::uuid(),
+            'provider' => 'microsoft_graph',
+            'operation_type' => 'graph_calendar_global_update',
+            'entity_type' => 'calendar_event',
+            'entity_id' => $eventId,
+            'source_system' => 'calendar_global',
+            'error_code' => 'GRAPH_PERMANENT_ERROR',
+            'error_message' => 'Graph failed Authorization: Bearer secret-token',
+            'payload' => json_encode(['event_id' => $eventId, 'token' => 'secret-token'], JSON_THROW_ON_ERROR),
+            'retryable' => false,
+            'occurred_at' => $occurredAt,
+            'created_at' => $occurredAt,
+            'updated_at' => $occurredAt,
+        ]);
+    }
+
+    private function createAccountIntegrationError(string $accountId, mixed $occurredAt = null): void
+    {
+        $occurredAt ??= now();
+
+        DB::table('integration_errors')->insert([
+            'id' => (string) Str::uuid(),
+            'provider' => 'microsoft_graph',
+            'operation_type' => 'sync_incremental_account',
+            'entity_type' => 'calendar_account',
+            'entity_id' => $accountId,
+            'source_system' => 'calendar_global',
+            'error_code' => 'GRAPH_PERMANENT_ERROR',
+            'error_message' => 'Account sync failed Authorization: Bearer secret-token',
+            'payload' => json_encode(['calendar_account_id' => $accountId, 'token' => 'secret-token'], JSON_THROW_ON_ERROR),
+            'retryable' => false,
+            'occurred_at' => $occurredAt,
+            'created_at' => $occurredAt,
+            'updated_at' => $occurredAt,
+        ]);
     }
 
     /**
@@ -463,12 +649,13 @@ class AdminEventsApiTest extends TestCase
         });
         $this->app->forgetInstance(AdminAuthTokenService::class);
 
-        $token = $this->postJson('/api/admin/auth/entra-login', [
+        $token = (string) $this->postJson('/api/admin/auth/entra-login', [
             'access_token' => $email,
         ])->json('data.token');
 
+        $this->withAdminSession($token);
+
         return [
-            'Authorization' => 'Bearer '.$token,
             'Accept' => 'application/json',
         ];
     }

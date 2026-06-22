@@ -230,6 +230,7 @@ class EventTelemetryTest extends TestCase
     private function createCalendarGlobalEvent(string $key): array
     {
         Queue::fake();
+        $this->createCalendarAccount('telemetry.owner@example.test', 'calendar_global');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -259,6 +260,7 @@ class EventTelemetryTest extends TestCase
     private function createHomeOfficeEvent(): array
     {
         Queue::fake();
+        $this->createCalendarAccount('home.telemetry@example.test', 'home_office');
 
         $response = $this
             ->withHeaders($this->homeOfficeHeaders())
@@ -277,6 +279,43 @@ class EventTelemetryTest extends TestCase
         $response->assertCreated();
 
         return ['id' => $response->json('data.id')];
+    }
+
+    private function createCalendarAccount(string $ownerEmail, string $sourceSystem): void
+    {
+        $ownerEmail = mb_strtolower($ownerEmail);
+
+        if (DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->exists()) {
+            return;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => $sourceSystem,
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => 'provider-'.$accountId,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => 'team-telemetry',
+            'team_name' => 'Team Telemetry',
+            'sector_code' => 'sector-telemetry',
+            'sector_name' => 'Sector Telemetry',
+            'leader_email' => null,
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'payload_override',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'global_read_write')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
     }
 
     /**

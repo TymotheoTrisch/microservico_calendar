@@ -26,17 +26,16 @@ class CalendarEventMutationGuard
         // Authorization is resource based; source_system remains functional/audit context.
     }
 
-    public function assertCalendarGlobalPatchHasActiveGraphLink(CalendarEvent $event): void
+    public function assertGraphLinkedPatchHasActiveGraphLink(CalendarEvent $event): void
     {
-        if ($event->sourceSystem !== 'calendar_global') {
+        $link = $this->eventLinkRepository->findByEventAndProvider($event->id, self::GRAPH_PROVIDER);
+
+        if ($link === null) {
             return;
         }
 
-        $link = $this->eventLinkRepository->findByEventAndProvider($event->id, self::GRAPH_PROVIDER);
-
         if (
-            $link !== null
-            && trim($link->providerEventId) !== ''
+            trim($link->providerEventId) !== ''
             && in_array($link->linkStatus, self::ACTIVE_GRAPH_LINK_STATUSES, true)
         ) {
             return;
@@ -44,7 +43,7 @@ class CalendarEventMutationGuard
 
         throw ValidationException::withMessages([
             'event_id' => [
-                'Calendar Global events require an active Microsoft Graph event_link before PATCH. Check publication_diagnostics and repair or publish the event before updating it.',
+                'Graph-backed events require an active Microsoft Graph event_link before PATCH. Check publication_diagnostics and repair or publish the event before updating it.',
             ],
         ]);
     }

@@ -25,6 +25,7 @@ class ConsumerRegistryGovernanceTest extends TestCase
     public function test_database_consumer_takes_precedence_over_config(): void
     {
         $this->persistConsumer(scopes: ['events.read'], allowAllAccounts: true);
+        $this->createCalendarAccount('db-precedence@example.test', 'team-a', null);
 
         $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -337,6 +338,8 @@ class ConsumerRegistryGovernanceTest extends TestCase
      */
     private function createEvent(string $ownerEmail, ?string $teamCode, ?string $sectorCode): array
     {
+        $this->createCalendarAccount($ownerEmail, $teamCode, $sectorCode);
+
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
             ->postJson('/api/events', $this->eventPayload($ownerEmail) + [
@@ -354,6 +357,43 @@ class ConsumerRegistryGovernanceTest extends TestCase
             'id' => $response->json('data.id'),
             'calendar_account_id' => $response->json('data.calendar_account_id'),
         ];
+    }
+
+    private function createCalendarAccount(string $ownerEmail, ?string $teamCode, ?string $sectorCode): void
+    {
+        $ownerEmail = mb_strtolower($ownerEmail);
+
+        if (DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->exists()) {
+            return;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => $ownerEmail,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => $teamCode,
+            'team_name' => $teamCode,
+            'sector_code' => $sectorCode,
+            'sector_name' => $sectorCode,
+            'leader_email' => null,
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'payload_override',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'global_read_write')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
     }
 
     /**

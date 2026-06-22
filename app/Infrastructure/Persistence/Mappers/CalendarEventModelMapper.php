@@ -31,8 +31,8 @@ class CalendarEventModelMapper
             sourceSystem: (string) $model->getAttribute('source_system'),
             title: (string) $model->getAttribute('title'),
             description: $model->getAttribute('description'),
-            startsAt: DateTimeImmutable::createFromInterface($model->getAttribute('starts_at')),
-            endsAt: DateTimeImmutable::createFromInterface($model->getAttribute('ends_at')),
+            startsAt: $this->dateTimeFromStorage($model, 'starts_at'),
+            endsAt: $this->dateTimeFromStorage($model, 'ends_at'),
             timezone: (string) $model->getAttribute('timezone'),
             isAllDay: (bool) $model->getAttribute('is_all_day'),
             status: CalendarEventStatus::from((string) $model->getAttribute('status')),
@@ -60,10 +60,10 @@ class CalendarEventModelMapper
             ),
             location: $model->getAttribute('location'),
             attendees: $model->getAttribute('attendees'),
-            createdAt: DateTimeImmutable::createFromInterface($model->getAttribute('created_at')),
-            updatedAt: DateTimeImmutable::createFromInterface($model->getAttribute('updated_at')),
+            createdAt: $this->dateTimeFromStorage($model, 'created_at'),
+            updatedAt: $this->dateTimeFromStorage($model, 'updated_at'),
             deletedAt: $model->getAttribute('deleted_at') !== null
-                ? DateTimeImmutable::createFromInterface($model->getAttribute('deleted_at'))
+                ? $this->dateTimeFromStorage($model, 'deleted_at')
                 : null,
         );
     }
@@ -124,8 +124,26 @@ class CalendarEventModelMapper
     private function formatForPersistence(DateTimeImmutable $value): string
     {
         return $value
-            ->setTimezone(new DateTimeZone('UTC'))
-            ->format(DateTimeInterface::ATOM);
+            ->setTimezone($this->persistenceTimeZone())
+            ->format('Y-m-d H:i:s');
+    }
+
+    private function dateTimeFromStorage(CalendarEventModel $model, string $attribute): DateTimeImmutable
+    {
+        $raw = $model->getRawOriginal($attribute);
+        $timezone = $this->persistenceTimeZone();
+
+        if (is_string($raw) && trim($raw) !== '') {
+            return new DateTimeImmutable($raw, $timezone);
+        }
+
+        return DateTimeImmutable::createFromInterface($model->getAttribute($attribute))
+            ->setTimezone($timezone);
+    }
+
+    private function persistenceTimeZone(): DateTimeZone
+    {
+        return new DateTimeZone((string) config('database.connections.pgsql.timezone', config('app.timezone', 'UTC')));
     }
 
     private function normalizeOrganizationCode(?string $value): ?string

@@ -1,13 +1,14 @@
-import axios, { AxiosError } from 'axios';
+import { httpClient } from './httpClient';
+import { toAdminApiException } from './apiErrors';
 import { z } from 'zod';
-
-const baseURL = import.meta.env.VITE_OPERATIONAL_API_BASE_URL ?? '/api';
 
 const operationalTokenResponseSchema = z.object({
   data: z.object({
     token: z.string(),
     expires_at: z.string(),
     auth_mode: z.literal('trusted_application_user'),
+    assertion_username: z.string().nullable().optional(),
+    validated: z.boolean(),
     consumer: z.object({
       consumer_id: z.string(),
       source_system: z.string(),
@@ -20,17 +21,6 @@ const operationalTokenResponseSchema = z.object({
     }),
     scopes: z.array(z.string()),
     operations: z.array(z.string()),
-  }),
-});
-
-const operationalMeResponseSchema = z.object({
-  data: z.object({
-    auth_mode: z.string(),
-    subject_type: z.string(),
-    source_system: z.string(),
-    consumer: z.object({
-      consumer_id: z.string(),
-    }),
   }),
 });
 
@@ -48,8 +38,7 @@ type ExchangeInput = {
 
 export async function exchangeOperationalUserToken(input: ExchangeInput): Promise<OperationalUserTokenResult> {
   try {
-    const response = await axios.post(`${baseURL}/auth/token`, {
-      grant_type: 'trusted_application_user',
+    const response = await httpClient.post('/security/operational-token-test', {
       credential_id: input.credentialId,
       client_secret: input.clientSecret,
       source_system: input.sourceSystem,
@@ -61,49 +50,26 @@ export async function exchangeOperationalUserToken(input: ExchangeInput): Promis
       context: {
         purpose: 'admin_operational_token_test',
       },
-    }, {
-      headers: { Accept: 'application/json' },
-      timeout: 15000,
+      assertion_username: input.assertionUsername,
     });
     const token = operationalTokenResponseSchema.parse(response.data).data;
 
-    const meResponse = await axios.get(`${baseURL}/auth/me`, {
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token.token}`,
-        'X-Source-System': input.sourceSystem,
-      },
-      timeout: 10000,
-    });
-    const me = operationalMeResponseSchema.parse(meResponse.data).data;
-
-    if (
-      me.auth_mode !== 'trusted_application_user'
-      || me.subject_type !== 'calendar_account'
-      || me.consumer.consumer_id !== token.consumer.consumer_id
-      || me.source_system !== input.sourceSystem
-    ) {
+    if (!token.validated || token.consumer.source_system !== input.sourceSystem) {
       throw new Error('O token emitido nao passou na validacao operacional da sessao.');
     }
 
-    return { ...token, assertionUsername: input.assertionUsername };
+    return { ...token, assertionUsername: token.assertion_username ?? input.assertionUsername };
   } catch (error) {
-    if (error instanceof AxiosError && error.response?.data) {
-      const payload = error.response.data as Record<string, unknown>;
-      const message = typeof payload.message === 'string' ? payload.message : 'Falha ao emitir token operacional.';
-      const code = typeof payload.error_code === 'string' ? payload.error_code : null;
-      const requestId = typeof payload.request_id === 'string' ? payload.request_id : null;
-      throw new Error([message, code, requestId ? `request_id ${requestId}` : null].filter(Boolean).join(' / '));
-    }
-
-    throw error;
+    throw toAdminApiException(error);
   }
 }
 
 export function swaggerUrl(): string {
-  if (import.meta.env.VITE_SWAGGER_URL) {
-    return import.meta.env.VITE_SWAGGER_URL;
+  const configuredUrl = import.meta.env.VITE_SWAGGER_URL?.trim();
+
+  if (configuredUrl) {
+    return new URL(configuredUrl, window.location.origin).toString();
   }
 
-  return new URL('/swagger', window.location.origin).toString();
+  return new URL('/swagger/', window.location.origin).toString();
 }

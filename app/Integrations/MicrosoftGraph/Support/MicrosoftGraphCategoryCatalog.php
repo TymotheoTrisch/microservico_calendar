@@ -43,18 +43,6 @@ class MicrosoftGraphCategoryCatalog
      */
     public function definitionForEvent(EventType $eventType, string $sourceSystem): ?array
     {
-        if ($sourceSystem === 'calendar_global') {
-            $configured = config('services.microsoft_graph.categories', []);
-
-            return $this->normalizeDefinition(
-                $configured['calendar_global'] ?? [
-                    'display_name' => 'Calendar Global',
-                    'color' => 'preset7',
-                ],
-                'Calendar Global',
-            );
-        }
-
         return $this->definitionForEventType($eventType);
     }
 

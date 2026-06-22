@@ -110,7 +110,7 @@ class OperationalActionRoutesAuthTest extends TestCase
         $this->assertSame($jobsBefore, DB::table('sync_jobs')->count());
     }
 
-    public function test_trusted_application_local_token_is_blocked_for_actions_without_explicit_technical_grant(): void
+    public function test_trusted_application_local_token_can_run_actions_with_explicit_technical_grant(): void
     {
         Queue::fake();
         $token = $this->trustedApplicationToken(
@@ -122,8 +122,8 @@ class OperationalActionRoutesAuthTest extends TestCase
 
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events/'.$event['event_id'].'/respond', ['action' => 'accept'])
-            ->assertForbidden()
-            ->assertJsonPath('error_code', 'INTERNAL_AUTHORIZATION_OPERATION_FORBIDDEN');
+            ->assertAccepted()
+            ->assertJsonPath('data.operation', 'graph_calendar_global_respond');
     }
 
     public function test_graph_functional_rules_still_block_invalid_action_attempts(): void

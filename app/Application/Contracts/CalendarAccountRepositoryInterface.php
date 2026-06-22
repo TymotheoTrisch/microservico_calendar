@@ -14,6 +14,10 @@ interface CalendarAccountRepositoryInterface
 
     public function findByOwnerEmailIncludingArchived(string $ownerEmail): ?CalendarAccount;
 
+    public function existsByTeamCode(string $teamCode): bool;
+
+    public function existsBySectorCode(string $sectorCode): bool;
+
     public function create(CalendarAccount $calendarAccount): CalendarAccount;
 
     public function update(CalendarAccount $calendarAccount): CalendarAccount;
@@ -25,8 +29,4 @@ interface CalendarAccountRepositoryInterface
      */
     public function findSyncEnabled(): array;
 
-    /**
-     * @return array<int, CalendarAccount>
-     */
-    public function findActiveBySourceSystem(string $sourceSystem): array;
 }

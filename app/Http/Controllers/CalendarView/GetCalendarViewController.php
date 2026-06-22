@@ -5,6 +5,7 @@ namespace App\Http\Controllers\CalendarView;
 use App\Application\Handlers\GetCalendarViewHandler;
 use App\Application\DTOs\AuthenticatedConsumer;
 use App\Application\Services\CalendarAccountReferenceResolver;
+use App\Application\Services\CalendarSearchFilterExistenceValidator;
 use App\Application\Services\ConsumerAuthorizationService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CalendarView\GetCalendarViewRequest;
@@ -17,6 +18,7 @@ class GetCalendarViewController extends Controller
         GetCalendarViewRequest $request,
         GetCalendarViewHandler $handler,
         CalendarAccountReferenceResolver $calendarAccountReferenceResolver,
+        CalendarSearchFilterExistenceValidator $filterExistenceValidator,
         ConsumerAuthorizationService $consumerAuthorizationService,
     ): JsonResponse
     {
@@ -26,6 +28,7 @@ class GetCalendarViewController extends Controller
             calendarAccountReferenceResolver: $calendarAccountReferenceResolver,
             sourceSystem: (string) $request->attributes->get('source_system', 'unknown'),
         );
+        $filterExistenceValidator->validate($filters);
         $view = $handler->handle($consumerAuthorizationService->applyReadConstraints($consumer, $filters));
 
         return response()->json([

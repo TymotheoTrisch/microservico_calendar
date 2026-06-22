@@ -19,6 +19,26 @@ const tones: Record<string, string> = {
   microsoft_graph: 'bg-violet-50 text-violet-800 ring-violet-200',
 };
 
+const labels: Record<string, string> = {
+  active: 'Ativo',
+  cancelled: 'Cancelado',
+  linked: 'Vinculado',
+  updated: 'Atualizado',
+  pending: 'Pendente',
+  processing: 'Processando',
+  failed: 'Falhou',
+  retrying: 'Tentando novamente',
+  deleted: 'Excluído',
+  not_applicable: 'Não aplicável',
+  calendar_global: 'Calendar Global',
+  home_office: 'Home Office',
+  microsoft_graph: 'Microsoft Graph',
+  operation: 'Operação',
+  publication: 'Publicação',
+  source: 'Origem',
+  status: 'Status',
+};
+
 export function EventStatusBadge({ value }: BadgeProps) {
   return <Badge value={value} fallback="status" />;
 }
@@ -36,14 +56,16 @@ export function SourceSystemBadge({ value }: BadgeProps) {
 }
 
 function Badge({ value, fallback }: BadgeProps & { fallback: string }) {
-  const label = value || fallback;
+  const raw = value || fallback;
+  const label = labels[raw] ?? raw;
 
   return (
     <span
       className={cn(
         'inline-flex max-w-full items-center rounded px-2 py-1 text-xs font-medium ring-1 ring-inset',
-        tones[label] ?? 'bg-slate-50 text-slate-700 ring-slate-200',
+        tones[raw] ?? 'bg-slate-50 text-slate-700 ring-slate-200',
       )}
+      title={raw !== label ? raw : undefined}
     >
       <span className="truncate">{label}</span>
     </span>

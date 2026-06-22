@@ -80,7 +80,7 @@ No Swagger, o botao Authorize aceita Bearer token, mas o token correto depende d
 
 O painel administrativo consome somente `/api/admin/*`. Acoes operacionais disponiveis incluem detalhe e reprocessamento de jobs, sync full/incremental/range por conta, recover de conta, reprocessamento de operacao falha de evento, job de reidratacao e reconciliaÃ§Ã£o operacional. Reparos de publicacao que possam recriar ou sobrescrever estado Graph sem prova segura retornam bloqueio operacional, nao executam mutacao cega.
 
-Governanca funcional de calendario fica em `calendar_accounts`: `panel_access_enabled`, `panel_access_status` e `calendar_access_profile_id`. A tela principal de usuarios/calendarios e **Contas Outlook**. Nao e necessario criar um `admin_user` para cada Outlook, e a tela **Acesso local/bootstrap** nao exibe nem altera perfis de calendario. `platform_admin` local continua tendo acesso tecnico global, mas nao aparece como perfil de calendario. O perfil `calendar_global_access` concede escopo global de calendario para uma Conta Outlook habilitada.
+Governanca funcional de calendario fica em `calendar_accounts`: `panel_access_enabled`, `panel_access_status` e `calendar_access_profile_id`. A tela principal de usuarios/calendarios e **Contas Outlook**. Nao e necessario criar um `admin_user` para cada Outlook, e a tela **Acesso local/bootstrap** nao exibe nem altera perfis de calendario. `platform_admin` local continua tendo acesso tecnico global, mas nao aparece como perfil de calendario. O perfil `own_write_team_read` concede escrita na propria conta e leitura da equipe para uma Conta Outlook habilitada.
 
 ReconciliaÃ§Ã£o local de eventos:
 

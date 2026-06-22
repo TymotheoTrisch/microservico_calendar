@@ -47,14 +47,13 @@ class GetCalendarViewRequest extends FormRequest
             calendarAccountId: $validated['calendar_account_id'] ?? null,
             ownerEmail: $validated['owner_email'] ?? null,
             sourceSystem: $sourceSystem,
-            bootstrapByOwnerEmail: false,
         );
         $ownerEmail = array_key_exists('owner_email', $validated)
             ? $calendarAccountReferenceResolver->normalizeOwnerEmail($validated['owner_email'])
             : null;
 
         return new CalendarEventQueryFilters(
-            calendarAccountId: $calendarAccount?->id,
+            calendarAccountId: $calendarAccount?->id ?? ($validated['calendar_account_id'] ?? null),
             ownerEmail: $calendarAccount?->ownerEmail ?? $ownerEmail,
             teamCode: $this->normalizeOrganizationCode($validated['team_code'] ?? null),
             sectorCode: $this->normalizeOrganizationCode($validated['sector_code'] ?? null),

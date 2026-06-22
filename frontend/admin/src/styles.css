@@ -13,6 +13,7 @@
 body {
   margin: 0;
   min-width: 320px;
+  background: #f4f6f8;
 }
 
 button,
@@ -35,4 +36,5 @@ textarea {
 
 .admin-input:focus {
   border-color: hsl(188 76% 32%);
+  box-shadow: 0 0 0 3px hsl(188 76% 32% / 0.12);
 }

@@ -100,6 +100,8 @@ class OperationalAuthTokenService
                         'consumer_id' => (string) $application->consumer->getAttribute('consumer_id'),
                         'calendar_account_id' => (string) $account->getAttribute('id'),
                         'owner_email' => (string) $account->getAttribute('owner_email'),
+                        'display_name' => $account->getAttribute('display_name') !== null ? (string) $account->getAttribute('display_name') : null,
+                        'name' => $claims->name,
                         'entra_object_id' => $claims->objectId,
                         'entra_tenant_id' => $claims->tenantId,
                         'calendar_access_profile' => (string) $profile->getAttribute('code'),

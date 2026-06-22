@@ -5,6 +5,7 @@ namespace App\Application\Services;
 use App\Application\DTOs\AuthenticatedConsumer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -208,10 +209,28 @@ class ConsumerSecurityAuditService
      */
     private function accountTarget(string $calendarAccountId): array
     {
-        $account = DB::table('calendar_accounts')
-            ->where('id', $calendarAccountId)
-            ->select(['id', 'owner_email'])
-            ->first();
+        $reference = trim($calendarAccountId);
+
+        if ($reference === '') {
+            return [];
+        }
+
+        $query = DB::table('calendar_accounts')
+            ->select(['id', 'owner_email']);
+
+        if (Str::isUuid($reference)) {
+            $query->where('id', $reference);
+        } else {
+            $ownerEmail = mb_strtolower($reference);
+
+            if (filter_var($ownerEmail, FILTER_VALIDATE_EMAIL) === false) {
+                return [];
+            }
+
+            $query->where('owner_email', $ownerEmail);
+        }
+
+        $account = $query->first();
 
         if ($account === null) {
             return [];

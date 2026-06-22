@@ -38,7 +38,7 @@ final class ListAdminEventsRequest extends FormRequest
             'search' => ['sometimes', 'string', 'max:190'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
-            'sort' => ['sometimes', Rule::in(['starts_at', 'updated_at', 'created_at', 'owner_email', 'title'])],
+            'sort' => ['sometimes', Rule::in(['title', 'owner_email', 'starts_at', 'source_system', 'status', 'event_type', 'publication_state', 'team_name'])],
             'direction' => ['sometimes', Rule::in(['asc', 'desc'])],
         ];
     }

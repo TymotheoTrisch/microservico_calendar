@@ -28,6 +28,7 @@ class AdminCalendarAccessProfileModel extends Model
             'can_write_sector' => 'boolean',
             'can_read_all' => 'boolean',
             'can_write_all' => 'boolean',
+            'disabled_at' => 'immutable_datetime',
         ];
     }
 }
