@@ -35,11 +35,13 @@ class AdminEventsApiTest extends TestCase
     {
         $event = $this->createEvent(ownerEmail: 'admin.list@example.test');
 
-        $this->withHeaders($this->adminHeaders())
+        $response = $this->withHeaders($this->adminHeaders())
             ->getJson('/api/admin/events')
             ->assertOk()
             ->assertJsonPath('data.items.0.id', $event)
             ->assertJsonStructure(['data' => ['items', 'pagination'], 'meta' => ['request_id']]);
+
+        $this->assertStringNotContainsString('event_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
     }
 
     public function test_admin_without_events_read_receives_403(): void
@@ -254,13 +256,15 @@ class AdminEventsApiTest extends TestCase
         $event = $this->createEvent(ownerEmail: 'detail.deleted@example.test', deleted: true);
         $this->linkEvent($event);
 
-        $this->withHeaders($this->adminHeaders())
+        $response = $this->withHeaders($this->adminHeaders())
             ->getJson('/api/admin/events/'.$event)
             ->assertOk()
             ->assertJsonPath('data.event.id', $event)
             ->assertJsonPath('data.publication.status', 'linked')
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.summary.has_active_graph_link', true);
+
+        $this->assertStringNotContainsString('event_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
     }
 
     public function test_detail_treats_integration_error_before_completed_job_as_residual_failure(): void

@@ -50,6 +50,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.publication.provider', 'microsoft_graph')
             ->assertJsonPath('data.publication.status', 'pending')
             ->assertJsonPath('data.publication.job_type', 'graph_calendar_global_create');
+        $this->assertStringNotContainsString('event_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
 
         $eventId = $response->json('data.id');
         $accountId = $response->json('data.calendar_account_id');
@@ -120,15 +121,16 @@ class CalendarGlobalCharacterizationTest extends TestCase
         Queue::assertPushed(DispatchCreateCalendarGlobalGraphEventJob::class);
     }
 
-    public function test_calendar_global_rejects_legacy_event_type(): void
+    #[DataProvider('legacyEventTypeProvider')]
+    public function test_calendar_global_rejects_legacy_event_type(string $eventType): void
     {
         Queue::fake();
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
             ->postJson('/api/events', $this->calendarGlobalPayload([
-                'idempotency_key' => 'calendar-global-legacy-type-rejected',
-                'event_type' => 'calendar_global_event',
+                'idempotency_key' => 'calendar-global-legacy-type-rejected-'.$eventType,
+                'event_type' => $eventType,
             ]));
 
         $response
@@ -139,6 +141,31 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $this->assertDatabaseCount('calendar_events', 0);
         Queue::assertNothingPushed();
+    }
+
+    #[DataProvider('legacyEventTypeProvider')]
+    public function test_calendar_global_rejects_legacy_event_type_on_update(string $eventType): void
+    {
+        Queue::fake();
+        $event = $this->createCalendarGlobalEvent();
+
+        $response = $this
+            ->withHeaders($this->calendarGlobalHeaders())
+            ->patchJson('/api/events/'.$event['id'], [
+                'title' => 'Legacy type update rejected',
+                'event_type' => $eventType,
+            ]);
+
+        $response
+            ->assertUnprocessable()
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['details' => ['event_type']]);
+
+        $this->assertDatabaseMissing('calendar_events', [
+            'id' => $event['id'],
+            'title' => 'Legacy type update rejected',
+        ]);
     }
 
     public function test_calendar_global_rejects_invalid_iana_timezone_before_graph_job(): void
@@ -2445,6 +2472,19 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.operation', 'sync_range_account');
 
         Queue::assertPushed(DispatchRangeSyncForCalendarAccountJob::class);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function legacyEventTypeProvider(): array
+    {
+        return [
+            'personal event' => ['personal_event'],
+            'home office' => ['home_office'],
+            'holiday' => ['holiday'],
+            'blackout period' => ['blackout_period'],
+        ];
     }
 
     /**
