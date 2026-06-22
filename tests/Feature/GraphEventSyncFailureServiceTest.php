@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Application\Services\GraphEventSyncFailureService;
-use App\Application\Services\HomeOfficeGraphSyncFailureService;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -68,16 +67,16 @@ class GraphEventSyncFailureServiceTest extends TestCase
         $this->assertSame(['sync_job_id' => $syncJobId], $this->decodeJsonColumn($auditLog->metadata));
     }
 
-    public function test_home_office_failure_service_delegates_to_generic_graph_event_failure_service(): void
+    public function test_generic_graph_event_failure_service_records_home_office_source_system(): void
     {
-        $syncJobId = $this->createPendingSyncJob('graph_home_office_create', 'home_office');
+        $syncJobId = $this->createPendingSyncJob('graph_calendar_global_create', 'home_office');
         $eventId = (string) Str::uuid();
 
-        app(HomeOfficeGraphSyncFailureService::class)->recordFailure(
+        app(GraphEventSyncFailureService::class)->recordFailure(
             syncJobId: $syncJobId,
             eventId: $eventId,
             sourceSystem: 'home_office',
-            operationType: 'graph_home_office_create',
+            operationType: 'graph_calendar_global_create',
             throwable: new GraphPermanentException(
                 message: 'Graph rejected the home office event.',
                 errorCode: 'GRAPH_HOME_OFFICE_INVALID_EVENT',
@@ -94,7 +93,7 @@ class GraphEventSyncFailureServiceTest extends TestCase
 
         $this->assertDatabaseHas('integration_errors', [
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_home_office_create',
+            'operation_type' => 'graph_calendar_global_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'source_system' => 'home_office',

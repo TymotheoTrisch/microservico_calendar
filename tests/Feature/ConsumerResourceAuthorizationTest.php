@@ -114,7 +114,6 @@ class ConsumerResourceAuthorizationTest extends TestCase
             ->withHeaders($this->homeOfficeHeaders())
             ->postJson('/api/events', [
                 'owner_email' => 'allowed.owner@example.test',
-                'event_type' => 'home_office',
                 'title' => 'Home Office out of source',
                 'starts_at' => '2026-04-08T09:00:00-03:00',
                 'ends_at' => '2026-04-08T18:00:00-03:00',
@@ -443,7 +442,6 @@ class ConsumerResourceAuthorizationTest extends TestCase
     {
         return [
             'owner_email' => $ownerEmail,
-            'event_type' => 'personal_event',
             'title' => 'Resource authorization event',
             'starts_at' => '2026-04-08T10:00:00-03:00',
             'ends_at' => '2026-04-08T11:00:00-03:00',

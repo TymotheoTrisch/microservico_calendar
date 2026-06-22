@@ -236,7 +236,6 @@ class EventTelemetryTest extends TestCase
             ->withHeaders($this->calendarGlobalHeaders())
             ->postJson('/api/events', [
                 'owner_email' => 'telemetry.owner@example.test',
-                'event_type' => 'personal_event',
                 'title' => 'Telemetry event',
                 'starts_at' => '2026-04-08T10:00:00-03:00',
                 'ends_at' => '2026-04-08T11:00:00-03:00',
@@ -266,7 +265,6 @@ class EventTelemetryTest extends TestCase
             ->withHeaders($this->homeOfficeHeaders())
             ->postJson('/api/events', [
                 'owner_email' => 'home.telemetry@example.test',
-                'event_type' => 'home_office',
                 'title' => 'Home office telemetry no leak',
                 'starts_at' => '2026-04-08T09:00:00-03:00',
                 'ends_at' => '2026-04-08T18:00:00-03:00',
@@ -361,7 +359,6 @@ class EventTelemetryTest extends TestCase
             'sector_name' => null,
             'leader_email' => null,
             'organization_resolution_status' => 'resolved',
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'source_system' => 'microsoft_graph',
             'title' => 'Imported Graph telemetry event',

@@ -176,7 +176,6 @@ class EventPublicationDiagnosticsTest extends TestCase
             ->withHeaders($this->calendarGlobalHeaders())
             ->postJson('/api/events', [
                 'owner_email' => 'diagnostics.owner@example.test',
-                'event_type' => 'personal_event',
                 'title' => 'Diagnostics event',
                 'starts_at' => '2026-04-08T10:00:00-03:00',
                 'ends_at' => '2026-04-08T11:00:00-03:00',

@@ -359,7 +359,6 @@ class AdminEventsApiTest extends TestCase
             ownerEmail: 'sort.columns.a@example.test',
             title: 'A visible sort',
             sourceSystem: 'calendar_global',
-            eventType: 'personal_event',
             status: 'active',
             teamCode: 'team-a',
             sectorCode: 'sector-a',
@@ -368,7 +367,6 @@ class AdminEventsApiTest extends TestCase
             ownerEmail: 'sort.columns.b@example.test',
             title: 'B visible sort',
             sourceSystem: 'home_office',
-            eventType: 'home_office',
             status: 'cancelled',
             teamCode: 'team-b',
             sectorCode: 'sector-b',
@@ -376,7 +374,7 @@ class AdminEventsApiTest extends TestCase
         $this->linkEvent($first);
         $this->createSyncJob($second, status: 'pending');
 
-        foreach (['title', 'owner_email', 'starts_at', 'source_system', 'status', 'event_type', 'publication_state', 'team_name'] as $sort) {
+        foreach (['title', 'owner_email', 'starts_at', 'source_system', 'status', 'publication_state', 'team_name'] as $sort) {
             $this->withHeaders($this->adminHeaders())
                 ->getJson('/api/admin/events?sort='.$sort.'&direction=asc&page=1&per_page=1')
                 ->assertOk()
@@ -450,7 +448,6 @@ class AdminEventsApiTest extends TestCase
         string $ownerEmail,
         string $title = 'Admin event',
         string $sourceSystem = 'calendar_global',
-        string $eventType = 'personal_event',
         string $status = 'active',
         ?string $teamCode = 'team-admin',
         ?string $sectorCode = 'sector-admin',
@@ -494,7 +491,6 @@ class AdminEventsApiTest extends TestCase
             'sector_name' => $sectorCode !== null ? 'Sector '.$sectorCode : null,
             'leader_email' => null,
             'organization_resolution_status' => 'resolved',
-            'event_type' => $eventType,
             'authority' => $sourceSystem === 'calendar_global' ? 'internal_optional_publication' : 'external_source',
             'source_system' => $sourceSystem,
             'title' => $title,

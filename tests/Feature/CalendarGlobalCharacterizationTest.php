@@ -39,7 +39,6 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $response
             ->assertCreated()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.event_type', 'personal_event')
             ->assertJsonPath('data.source_system', 'calendar_global')
             ->assertJsonPath('data.title', 'Calendar Global planning')
             ->assertJsonPath('data.show_as', 'busy')
@@ -63,7 +62,6 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertDatabaseHas('calendar_events', [
             'id' => $eventId,
             'calendar_account_id' => $accountId,
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'source_system' => 'calendar_global',
             'title' => 'Calendar Global planning',
@@ -73,7 +71,6 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertDatabaseHas('calendar_event_read_models', [
             'calendar_event_id' => $eventId,
             'calendar_account_id' => $accountId,
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'source_system' => 'calendar_global',
             'title' => 'Calendar Global planning',
@@ -130,8 +127,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
             ->postJson('/api/events', $this->calendarGlobalPayload([
-                'event_type' => 'calendar_global_event',
                 'idempotency_key' => 'calendar-global-legacy-type-rejected',
+                'event_type' => 'calendar_global_event',
             ]));
 
         $response
@@ -497,7 +494,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($event['id'], 'home_office', 'home_office');
+        $this->setEventSource($event['id'], 'home_office');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -515,7 +512,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'source_system' => 'home_office',
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_home_office_update',
+            'job_type' => 'graph_calendar_global_update',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -1113,25 +1110,26 @@ class CalendarGlobalCharacterizationTest extends TestCase
         Queue::assertNotPushed(DispatchDeleteCalendarGlobalGraphEventJob::class);
     }
 
-    public function test_home_office_delete_keeps_existing_behavior_for_home_office_events_with_attendees(): void
+    public function test_home_office_delete_with_graph_history_without_link_is_blocked_like_generic_event(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($event['id'], 'home_office', 'home_office');
+        $this->setEventSource($event['id'], 'home_office');
 
         $response = $this
             ->withHeaders($this->homeOfficeHeaders())
             ->deleteJson('/api/events/'.$event['id']);
 
-        $response->assertNoContent();
+        $response
+            ->assertUnprocessable()
+            ->assertJsonPath(
+                'details.event_id.0',
+                'Event '.$event['id'].' has Microsoft Graph sync history but no event_link. Manual reconciliation is required before deleting this event.',
+            );
 
-        $this->assertSoftDeleted('calendar_events', ['id' => $event['id']]);
-        $this->assertNotNull(DB::table('calendar_event_read_models')->where('calendar_event_id', $event['id'])->value('deleted_at'));
-        $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_home_office_delete',
-            'source_system' => 'home_office',
-            'status' => 'pending',
-            'payload->event_id' => $event['id'],
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $event['id'],
+            'deleted_at' => null,
         ]);
     }
 
@@ -1139,7 +1137,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($event['id'], 'home_office', 'home_office');
+        $this->setEventSource($event['id'], 'home_office');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1154,7 +1152,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_home_office_delete',
+            'job_type' => 'graph_calendar_global_delete',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -1182,11 +1180,11 @@ class CalendarGlobalCharacterizationTest extends TestCase
         ]);
     }
 
-    public function test_calendar_global_delete_for_blackout_event_from_other_source_is_blocked_by_resource_authorization(): void
+    public function test_calendar_global_delete_for_other_source_event_is_blocked_by_resource_authorization(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($event['id'], 'other_system', 'blackout_period');
+        $this->setEventSource($event['id'], 'other_system');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1201,7 +1199,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_blackout_period_delete',
+            'job_type' => 'graph_calendar_global_delete',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -1220,7 +1218,6 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.id', $event['id'])
-            ->assertJsonPath('data.event_type', 'personal_event')
             ->assertJsonPath('data.source_system', 'calendar_global')
             ->assertJsonPath('data.publication.provider', 'microsoft_graph')
             ->assertJsonPath('data.publication.provider_event_id', 'graph-event-detail')
@@ -1401,7 +1398,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $listResponse = $this
             ->withHeaders($this->calendarGlobalHeaders())
-            ->getJson('/api/events?source_system=calendar_global&event_type=personal_event&owner_email=owner@example.test');
+            ->getJson('/api/events?source_system=calendar_global&owner_email=owner@example.test');
 
         $listResponse
             ->assertOk()
@@ -1440,7 +1437,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $listResponse = $this
             ->withHeaders($this->calendarGlobalHeaders())
-            ->getJson('/api/events?source_system=calendar_global&event_type=personal_event&owner_email=owner@example.test');
+            ->getJson('/api/events?source_system=calendar_global&owner_email=owner@example.test');
 
         $listResponse
             ->assertOk()
@@ -1535,7 +1532,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
-            ->getJson('/api/events?source_system=calendar_global&event_type=personal_event&owner_email=owner@example.test');
+            ->getJson('/api/events?source_system=calendar_global&owner_email=owner@example.test');
 
         $response
             ->assertOk()
@@ -2085,7 +2082,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
     public function test_calendar_global_actions_reject_events_without_source_grant(): void
     {
         $event = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($event['id'], 'home_office', 'home_office');
+        $this->setEventSource($event['id'], 'home_office');
         $this->linkEventToGraph($event['id'], 'graph-home-office-action');
 
         $this->assertActionForbiddenForEvent($event['id'], 'respond');
@@ -2096,47 +2093,47 @@ class CalendarGlobalCharacterizationTest extends TestCase
     public function test_calendar_global_actions_reject_other_source_events_without_source_grant(): void
     {
         $event = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($event['id'], 'other_system', 'blackout_period');
-        $this->linkEventToGraph($event['id'], 'graph-blackout-action');
+        $this->setEventSource($event['id'], 'other_system');
+        $this->linkEventToGraph($event['id'], 'graph-other-source-action');
 
         $this->assertActionForbiddenForEvent($event['id'], 'respond');
         $this->assertActionForbiddenForEvent($event['id'], 'cancel');
         $this->assertActionForbiddenForEvent($event['id'], 'forward');
     }
 
-    public function test_calendar_global_actions_accept_holiday_events_from_allowed_graph_source(): void
+    public function test_calendar_global_actions_accept_events_from_allowed_graph_source(): void
     {
         $respondEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($respondEvent['id'], 'microsoft_graph', 'holiday');
-        $this->linkEventToGraph($respondEvent['id'], 'graph-holiday-respond-action');
+        $this->setEventSource($respondEvent['id'], 'microsoft_graph');
+        $this->linkEventToGraph($respondEvent['id'], 'graph-source-respond-action');
         $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_calendar_global_respond');
 
         $cancelEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($cancelEvent['id'], 'microsoft_graph', 'holiday');
-        $this->linkEventToGraph($cancelEvent['id'], 'graph-holiday-cancel-action');
+        $this->setEventSource($cancelEvent['id'], 'microsoft_graph');
+        $this->linkEventToGraph($cancelEvent['id'], 'graph-source-cancel-action');
         $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_calendar_global_cancel');
 
         $forwardEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($forwardEvent['id'], 'microsoft_graph', 'holiday');
-        $this->linkEventToGraph($forwardEvent['id'], 'graph-holiday-forward-action');
+        $this->setEventSource($forwardEvent['id'], 'microsoft_graph');
+        $this->linkEventToGraph($forwardEvent['id'], 'graph-source-forward-action');
         $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_calendar_global_forward');
     }
 
-    public function test_calendar_global_actions_do_not_depend_exclusively_on_personal_event_type(): void
+    public function test_calendar_global_actions_do_not_depend_on_event_type(): void
     {
         $respondEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($respondEvent['id'], 'calendar_global', 'holiday');
-        $this->linkEventToGraph($respondEvent['id'], 'graph-holiday-respond-action');
+        $this->setEventSource($respondEvent['id'], 'calendar_global');
+        $this->linkEventToGraph($respondEvent['id'], 'graph-generic-respond-action');
         $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_calendar_global_respond');
 
         $cancelEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($cancelEvent['id'], 'calendar_global', 'blackout_period');
-        $this->linkEventToGraph($cancelEvent['id'], 'graph-blackout-cancel-action');
+        $this->setEventSource($cancelEvent['id'], 'calendar_global');
+        $this->linkEventToGraph($cancelEvent['id'], 'graph-generic-cancel-action');
         $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_calendar_global_cancel');
 
         $forwardEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($forwardEvent['id'], 'calendar_global', 'holiday');
-        $this->linkEventToGraph($forwardEvent['id'], 'graph-holiday-forward-action');
+        $this->setEventSource($forwardEvent['id'], 'calendar_global');
+        $this->linkEventToGraph($forwardEvent['id'], 'graph-generic-forward-action');
         $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_calendar_global_forward');
     }
 
@@ -2152,20 +2149,20 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertActionRejectedForEvent($eventWithDeletedLink['id'], 'forward', 'The event does not have an active Microsoft Graph link.');
     }
 
-    public function test_calendar_global_actions_accept_personal_event_from_allowed_graph_source(): void
+    public function test_calendar_global_actions_accept_event_from_allowed_graph_source(): void
     {
         $respondEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($respondEvent['id'], 'microsoft_graph', 'personal_event');
+        $this->setEventSource($respondEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($respondEvent['id'], 'graph-personal-respond-action');
         $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_calendar_global_respond');
 
         $cancelEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($cancelEvent['id'], 'microsoft_graph', 'personal_event');
+        $this->setEventSource($cancelEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($cancelEvent['id'], 'graph-personal-cancel-action');
         $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_calendar_global_cancel');
 
         $forwardEvent = $this->createCalendarGlobalEvent();
-        $this->setEventClassification($forwardEvent['id'], 'microsoft_graph', 'personal_event');
+        $this->setEventSource($forwardEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($forwardEvent['id'], 'graph-personal-forward-action');
         $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_calendar_global_forward');
     }
@@ -2478,7 +2475,6 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         $payload = array_replace_recursive([
             'owner_email' => 'owner@example.test',
-            'event_type' => 'personal_event',
             'title' => 'Calendar Global planning',
             'description' => '<p>Planning session</p>',
             'description_format' => 'html',
@@ -2669,17 +2665,15 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ]);
     }
 
-    private function setEventClassification(string $eventId, string $sourceSystem, string $eventType): void
+    private function setEventSource(string $eventId, string $sourceSystem): void
     {
         DB::table('calendar_events')->where('id', $eventId)->update([
             'source_system' => $sourceSystem,
-            'event_type' => $eventType,
             'updated_at' => now(),
         ]);
 
         DB::table('calendar_event_read_models')->where('calendar_event_id', $eventId)->update([
             'source_system' => $sourceSystem,
-            'event_type' => $eventType,
             'updated_at' => now(),
         ]);
     }

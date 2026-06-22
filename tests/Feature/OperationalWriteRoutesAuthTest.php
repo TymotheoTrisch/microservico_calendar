@@ -114,7 +114,6 @@ class OperationalWriteRoutesAuthTest extends TestCase
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events', [
                 'owner_email' => 'missing.account@example.test',
-                'event_type' => 'personal_event',
                 'title' => 'Should not bootstrap account',
                 'starts_at' => '2026-04-08T10:00:00Z',
                 'ends_at' => '2026-04-08T11:00:00Z',
@@ -261,22 +260,20 @@ class OperationalWriteRoutesAuthTest extends TestCase
         $eventId = (string) $this->withOperationalToken($token, 'external_partner')
             ->postJson('/api/events', [
                 ...$this->eventPayload($accountId, 'available@example.test'),
-                'event_type' => 'home_office',
                 'is_all_day' => true,
                 'starts_at' => '2026-04-08T00:00:00Z',
                 'ends_at' => '2026-04-09T00:00:00Z',
                 'show_as' => 'free',
-                'metadata' => ['graph_publication_profile' => 'presence'],
+                'metadata' => ['graph_publication_profile' => 'default'],
             ])
             ->assertCreated()
             ->assertJsonPath('data.source_system', 'external_partner')
-            ->assertJsonPath('data.event_type', 'home_office')
             ->json('data.id');
 
         $this->assertSame('free', DB::table('calendar_events')->where('id', $eventId)->value('show_as'));
         $this->assertTrue(
             DB::table('sync_jobs')
-                ->where('job_type', 'graph_home_office_create')
+                ->where('job_type', 'graph_calendar_global_create')
                 ->where('payload->event_id', $eventId)
                 ->exists(),
         );
@@ -345,7 +342,6 @@ class OperationalWriteRoutesAuthTest extends TestCase
             'sector_name' => 'Sector '.$sectorCode,
             'leader_email' => null,
             'organization_resolution_status' => 'resolved',
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'source_system' => $sourceSystem,
             'title' => 'Operational write '.$ownerEmail,
@@ -551,7 +547,6 @@ class OperationalWriteRoutesAuthTest extends TestCase
         return [
             'calendar_account_id' => $calendarAccountId,
             'owner_email' => mb_strtolower($ownerEmail),
-            'event_type' => 'personal_event',
             'title' => 'Operational write create',
             'description' => 'Created from operational token',
             'starts_at' => '2026-04-08T10:00:00Z',

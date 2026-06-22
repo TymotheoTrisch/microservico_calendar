@@ -1055,7 +1055,6 @@ class GraphEventLinkSafetyTest extends TestCase
             ->executeIncremental($event['calendar_account_id'], $syncJob->id, 'calendar_global');
 
         $stored = DB::table('calendar_events')->where('id', $event['id'])->first();
-        $this->assertSame('personal_event', $stored->event_type);
         $this->assertSame('external_source', $stored->authority);
         $this->assertSame('calendar_global', $stored->source_system);
         $this->assertSame('agenda-global:graph-authority', $stored->external_reference);
@@ -1093,18 +1092,16 @@ class GraphEventLinkSafetyTest extends TestCase
         ]);
     }
 
-    public function test_graph_delta_authority_depends_on_calendar_global_source_not_event_type(): void
+    public function test_graph_delta_updates_linked_event_without_event_type_dependency(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('agenda-global:source-authority');
         DB::table('calendar_events')->where('id', $event['id'])->update([
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'title' => 'Local personal title',
             'updated_at' => now(),
         ]);
         DB::table('calendar_event_read_models')->where('calendar_event_id', $event['id'])->update([
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'title' => 'Local personal title',
             'updated_at' => now(),
@@ -1120,7 +1117,6 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
-            'event_type' => 'personal_event',
             'source_system' => 'calendar_global',
             'authority' => 'external_source',
             'title' => 'Graph wins by source system',
@@ -1128,7 +1124,6 @@ class GraphEventLinkSafetyTest extends TestCase
         ]);
         $this->assertDatabaseHas('calendar_event_read_models', [
             'calendar_event_id' => $event['id'],
-            'event_type' => 'personal_event',
             'source_system' => 'calendar_global',
             'authority' => 'external_source',
             'title' => 'Graph wins by source system',
@@ -1136,12 +1131,11 @@ class GraphEventLinkSafetyTest extends TestCase
         ]);
     }
 
-    public function test_graph_delta_internal_event_type_without_calendar_global_source_is_not_overwritten(): void
+    public function test_graph_delta_updates_other_source_event_without_event_type_dependency(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('other-system:calendar-global-event-type');
         DB::table('calendar_events')->where('id', $event['id'])->update([
-            'event_type' => 'blackout_period',
             'source_system' => 'other_system',
             'authority' => 'internal_optional_publication',
             'title' => 'Non Calendar Global local title',
@@ -1150,7 +1144,7 @@ class GraphEventLinkSafetyTest extends TestCase
         $this->linkEventToGraph($event['id'], 'graph-event-type-only');
         $syncJob = $this->createSyncJob('sync_incremental_account', $event);
         $this->graphProvider->deltaItems = [
-            $this->graphEvent('graph-event-type-only', 'Graph must not win by event type only'),
+            $this->graphEvent('graph-event-type-only', 'Graph wins without event type'),
         ];
 
         $this->app->make(CalendarAccountGraphSyncExecutionService::class)
@@ -1158,15 +1152,9 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
-            'event_type' => 'blackout_period',
             'source_system' => 'other_system',
             'authority' => 'internal_optional_publication',
-            'title' => 'Non Calendar Global local title',
-        ]);
-        $this->assertDatabaseHas('audit_logs', [
-            'operation_type' => 'graph_delta_ignored_internal_authority',
-            'entity_id' => $event['id'],
-            'status' => 'ignored',
+            'title' => 'Graph wins without event type',
         ]);
     }
 
@@ -1198,12 +1186,11 @@ class GraphEventLinkSafetyTest extends TestCase
             ->value('deleted_at'));
     }
 
-    public function test_graph_delta_does_not_overwrite_home_office_event(): void
+    public function test_graph_delta_updates_home_office_source_event_without_event_type_dependency(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('home-office:graph-authority-guard');
         DB::table('calendar_events')->where('id', $event['id'])->update([
-            'event_type' => 'home_office',
             'authority' => 'internal_system',
             'source_system' => 'home_office',
             'title' => 'Home Office local authority',
@@ -1222,14 +1209,8 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $event['id'],
-            'event_type' => 'home_office',
             'source_system' => 'home_office',
-            'title' => 'Home Office local authority',
-        ]);
-        $this->assertDatabaseHas('audit_logs', [
-            'operation_type' => 'graph_delta_ignored_internal_authority',
-            'entity_id' => $event['id'],
-            'status' => 'ignored',
+            'title' => 'Graph must not win for Home Office',
         ]);
     }
 
@@ -1359,7 +1340,6 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $this->assertSame('microsoft_graph', $stored->source_system);
         $this->assertSame('external_source', $stored->authority);
-        $this->assertSame('personal_event', $stored->event_type);
         $this->assertSame('Real Outlook subject', $stored->title);
         $this->assertSame('<p>Real Outlook body</p>', $stored->description);
         $this->assertSame('html', $stored->description_format);
@@ -2042,7 +2022,6 @@ class GraphEventLinkSafetyTest extends TestCase
     {
         $payload = array_replace_recursive([
             'owner_email' => 'owner@example.test',
-            'event_type' => 'personal_event',
             'title' => 'Calendar Global planning',
             'description' => '<p>Planning session</p>',
             'description_format' => 'html',

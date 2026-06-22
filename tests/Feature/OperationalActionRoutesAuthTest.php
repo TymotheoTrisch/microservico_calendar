@@ -278,7 +278,6 @@ class OperationalActionRoutesAuthTest extends TestCase
             'sector_name' => 'Sector '.$sectorCode,
             'leader_email' => null,
             'organization_resolution_status' => 'resolved',
-            'event_type' => 'personal_event',
             'authority' => 'external_source',
             'source_system' => 'calendar_global',
             'title' => 'Operational action '.$owner,
