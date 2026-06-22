@@ -84,7 +84,7 @@ class GraphEventLinkSafetyTest extends TestCase
 
             $this->fail('Expected GraphPermanentException.');
         } catch (GraphPermanentException $exception) {
-            $this->assertSame('CALENDAR_GLOBAL_GRAPH_LINK_REQUIRED_FOR_UPDATE', $exception->errorCode);
+            $this->assertSame('GRAPH_LINK_REQUIRED_FOR_UPDATE', $exception->errorCode);
             $this->assertSame(409, $exception->statusCode);
         }
 
@@ -487,8 +487,8 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $this->assertSame('America/Sao_Paulo', $stored->timezone);
         $this->assertSame('America/Sao_Paulo', $readModel->timezone);
-        $this->assertStringStartsWith('2026-04-30 23:00:00', (string) $stored->starts_at);
-        $this->assertStringStartsWith('2026-05-01 00:00:00', (string) $stored->ends_at);
+        $this->assertSame('2026-04-30T20:00:00-03:00', (new \DateTimeImmutable((string) $stored->starts_at, new \DateTimeZone('America/Sao_Paulo')))->format(DATE_ATOM));
+        $this->assertSame('2026-04-30T21:00:00-03:00', (new \DateTimeImmutable((string) $stored->ends_at, new \DateTimeZone('America/Sao_Paulo')))->format(DATE_ATOM));
         $this->assertSame('E. South America Standard Time', $metadata['graph_start_timezone']);
         $this->assertSame('windows_mapped_start', $metadata['graph_timezone_resolution']);
 
@@ -498,6 +498,58 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $response
             ->assertOk()
+            ->assertJsonPath('data.timezone', 'America/Sao_Paulo');
+    }
+
+    public function test_graph_payload_utc_datetime_with_original_timezone_keeps_correct_instant(): void
+    {
+        $accountId = $this->createCalendarAccount('eduarda.wrubleski@secullum.com.br');
+        $syncJob = $this->createSyncJobForAccount('sync_incremental_account', $accountId);
+        $this->graphProvider->deltaItems = [
+            $this->app->make(MicrosoftGraphEventMapper::class)->fromGraphPayload([
+                'id' => 'graph-utc-with-original-timezone',
+                'changeKey' => 'etag-utc-with-original-timezone',
+                'subject' => 'Medico',
+                'start' => [
+                    'dateTime' => '2026-06-10T20:30:00.0000000',
+                    'timeZone' => 'UTC',
+                ],
+                'end' => [
+                    'dateTime' => '2026-06-10T21:00:00.0000000',
+                    'timeZone' => 'UTC',
+                ],
+                'originalStartTimeZone' => 'E. South America Standard Time',
+                'originalEndTimeZone' => 'E. South America Standard Time',
+                'isAllDay' => false,
+                'organizer' => [
+                    'emailAddress' => [
+                        'address' => 'eduarda.wrubleski@secullum.com.br',
+                        'name' => 'Eduarda Wrubleski',
+                    ],
+                ],
+            ]),
+        ];
+
+        $this->app->make(CalendarAccountGraphSyncExecutionService::class)
+            ->executeIncremental($accountId, $syncJob->id, 'calendar_global');
+
+        $eventId = DB::table('event_links')->where('provider_event_id', 'graph-utc-with-original-timezone')->value('calendar_event_id');
+        $stored = DB::table('calendar_events')->where('id', $eventId)->first();
+        $metadata = $this->decodeJsonColumn($stored->metadata);
+
+        $this->assertSame('America/Sao_Paulo', $stored->timezone);
+        $this->assertSame('2026-06-10T17:30:00-03:00', (new \DateTimeImmutable((string) $stored->starts_at, new \DateTimeZone('America/Sao_Paulo')))->format(DATE_ATOM));
+        $this->assertSame('2026-06-10T18:00:00-03:00', (new \DateTimeImmutable((string) $stored->ends_at, new \DateTimeZone('America/Sao_Paulo')))->format(DATE_ATOM));
+        $this->assertSame('UTC', $metadata['graph_start_timezone']);
+        $this->assertSame('E. South America Standard Time', $metadata['graph_original_start_timezone']);
+        $this->assertSame('windows_mapped_original_start', $metadata['graph_timezone_resolution']);
+
+        $this
+            ->withHeaders($this->calendarGlobalHeaders())
+            ->getJson('/api/events/'.$eventId)
+            ->assertOk()
+            ->assertJsonPath('data.starts_at', '2026-06-10T17:30:00-03:00')
+            ->assertJsonPath('data.ends_at', '2026-06-10T18:00:00-03:00')
             ->assertJsonPath('data.timezone', 'America/Sao_Paulo');
     }
 
@@ -528,8 +580,8 @@ class GraphEventLinkSafetyTest extends TestCase
         $stored = DB::table('calendar_events')->where('id', $eventId)->first();
 
         $this->assertSame('America/Sao_Paulo', $stored->timezone);
-        $this->assertStringStartsWith('2026-04-30 20:00:00', (string) $stored->starts_at);
-        $this->assertStringStartsWith('2026-04-30 21:00:00', (string) $stored->ends_at);
+        $this->assertSame('2026-04-30T17:00:00-03:00', (new \DateTimeImmutable((string) $stored->starts_at, new \DateTimeZone('America/Sao_Paulo')))->format(DATE_ATOM));
+        $this->assertSame('2026-04-30T18:00:00-03:00', (new \DateTimeImmutable((string) $stored->ends_at, new \DateTimeZone('America/Sao_Paulo')))->format(DATE_ATOM));
     }
 
     public function test_graph_sync_preserves_unknown_windows_timezone_metadata_and_uses_safe_fallback(): void
@@ -706,13 +758,15 @@ class GraphEventLinkSafetyTest extends TestCase
         $this->assertSame(1, $metadata['delta_items_seen']);
         $this->assertSame(0, $metadata['hydration_gets']);
 
-        $auditMetadata = DB::table('audit_logs')
+        $audit = DB::table('audit_logs')
             ->where('operation_type', 'sync_incremental_account')
             ->where('entity_id', $accountId)
             ->where('status', 'completed')
             ->latest('created_at')
-            ->value('metadata');
-        $this->assertSame(0, $this->decodeJsonColumn($auditMetadata)['hydration_gets']);
+            ->first();
+        $this->assertNotNull($audit);
+        $this->assertNotNull($audit->duration_ms);
+        $this->assertSame(0, $this->decodeJsonColumn($audit->metadata)['hydration_gets']);
     }
 
     public function test_incremental_saves_partial_checkpoint_after_processed_page(): void
@@ -767,6 +821,7 @@ class GraphEventLinkSafetyTest extends TestCase
             ->first();
 
         $this->assertNotNull($audit);
+        $this->assertNotNull($audit->duration_ms);
         $this->assertSame('GRAPH_RATE_LIMITED', $audit->error_code);
         $metadata = $this->decodeJsonColumn($audit->metadata);
         $this->assertTrue($metadata['initial_window_applied']);
@@ -1001,7 +1056,7 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $stored = DB::table('calendar_events')->where('id', $event['id'])->first();
         $this->assertSame('personal_event', $stored->event_type);
-        $this->assertSame('microsoft_graph_precedence', $stored->authority);
+        $this->assertSame('external_source', $stored->authority);
         $this->assertSame('calendar_global', $stored->source_system);
         $this->assertSame('agenda-global:graph-authority', $stored->external_reference);
         $this->assertSame('Outlook title wins', $stored->title);
@@ -1067,7 +1122,7 @@ class GraphEventLinkSafetyTest extends TestCase
             'id' => $event['id'],
             'event_type' => 'personal_event',
             'source_system' => 'calendar_global',
-            'authority' => 'microsoft_graph_precedence',
+            'authority' => 'external_source',
             'title' => 'Graph wins by source system',
             'external_reference' => 'agenda-global:source-authority',
         ]);
@@ -1075,7 +1130,7 @@ class GraphEventLinkSafetyTest extends TestCase
             'calendar_event_id' => $event['id'],
             'event_type' => 'personal_event',
             'source_system' => 'calendar_global',
-            'authority' => 'microsoft_graph_precedence',
+            'authority' => 'external_source',
             'title' => 'Graph wins by source system',
             'provider_event_id' => 'graph-source-authority',
         ]);
@@ -1441,6 +1496,40 @@ class GraphEventLinkSafetyTest extends TestCase
         $this->assertSame(1, DB::table('event_links')->where('provider_event_id', 'graph-rehydrate-apply')->count());
     }
 
+    public function test_rehydrate_include_complete_repairs_graph_event_time_drift(): void
+    {
+        $accountId = $this->createCalendarAccount();
+        $syncJob = $this->createSyncJobForAccount('sync_incremental_account', $accountId);
+        $this->graphProvider->deltaItems = [
+            $this->graphEvent('graph-complete-time-drift', 'Complete event', [
+                'startsAt' => '2026-07-08T11:30:00-03:00',
+                'endsAt' => '2026-07-08T13:30:00-03:00',
+            ]),
+        ];
+        $this->app->make(CalendarAccountGraphSyncExecutionService::class)
+            ->executeIncremental($accountId, $syncJob->id, 'calendar_global');
+        $eventId = DB::table('event_links')->where('provider_event_id', 'graph-complete-time-drift')->value('calendar_event_id');
+        $this->graphProvider->getEventResponses['graph-complete-time-drift'] = $this->graphEvent('graph-complete-time-drift', 'Complete event', [
+            'startsAt' => '2026-07-08T08:30:00-03:00',
+            'endsAt' => '2026-07-08T10:30:00-03:00',
+        ]);
+
+        Artisan::call('graph:rehydrate-incomplete-events', [
+            '--calendar-account-id' => $accountId,
+            '--from' => '2026-07-08',
+            '--to' => '2026-07-09',
+            '--apply' => true,
+            '--include-complete' => true,
+        ]);
+
+        $stored = DB::table('calendar_events')->where('id', $eventId)->first();
+        $readModel = DB::table('calendar_event_read_models')->where('calendar_event_id', $eventId)->first();
+
+        $this->assertSame('2026-07-08T08:30:00-03:00', (new \DateTimeImmutable((string) $stored->starts_at))->format(DATE_ATOM));
+        $this->assertSame('2026-07-08T08:30:00-03:00', (new \DateTimeImmutable((string) $readModel->starts_at))->format(DATE_ATOM));
+        $this->assertStringContainsString('"changed": 1', Artisan::output());
+    }
+
     public function test_range_sync_preserves_event_links_and_does_not_duplicate_events(): void
     {
         Queue::fake();
@@ -1656,12 +1745,14 @@ class GraphEventLinkSafetyTest extends TestCase
      */
     private function createCalendarGlobalEvent(string $externalReference, array $overrides = []): array
     {
+        $payload = $this->calendarGlobalPayload(array_replace_recursive([
+            'idempotency_key' => 'graph-link-safety-'.Str::uuid(),
+            'external_reference' => $externalReference,
+        ], $overrides));
+
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
-            ->postJson('/api/events', $this->calendarGlobalPayload(array_replace_recursive([
-                'idempotency_key' => 'graph-link-safety-'.Str::uuid(),
-                'external_reference' => $externalReference,
-            ], $overrides)));
+            ->postJson('/api/events', $payload);
 
         $response->assertCreated();
 
@@ -1671,9 +1762,44 @@ class GraphEventLinkSafetyTest extends TestCase
         ];
     }
 
-    private function createCalendarAccount(): string
+    private function createCalendarAccount(string $ownerEmail = 'owner@example.test'): string
     {
-        return $this->createCalendarGlobalEvent('agenda-global:account-only')['calendar_account_id'];
+        $ownerEmail = mb_strtolower($ownerEmail);
+        $existing = DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->value('id');
+
+        if (is_string($existing)) {
+            return $existing;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => 'provider-'.$accountId,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => 'team-a',
+            'team_name' => 'Team A',
+            'sector_code' => 'sector-a',
+            'sector_name' => 'Sector A',
+            'leader_email' => 'leader@example.test',
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'entra_group',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'own_write_team_read')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
+
+        return $accountId;
     }
 
     private function createSyncJob(string $jobType, array $event): \App\Domain\Shared\Entities\SyncJob
@@ -1914,7 +2040,7 @@ class GraphEventLinkSafetyTest extends TestCase
      */
     private function calendarGlobalPayload(array $overrides = []): array
     {
-        return array_replace_recursive([
+        $payload = array_replace_recursive([
             'owner_email' => 'owner@example.test',
             'event_type' => 'personal_event',
             'title' => 'Calendar Global planning',
@@ -1939,6 +2065,10 @@ class GraphEventLinkSafetyTest extends TestCase
                 'leader_email' => 'leader@example.test',
             ],
         ], $overrides);
+
+        $this->createCalendarAccount((string) ($payload['owner_email'] ?? 'owner@example.test'));
+
+        return $payload;
     }
 }
 

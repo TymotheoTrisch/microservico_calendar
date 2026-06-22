@@ -94,17 +94,17 @@ class AdminSsoAuthTest extends TestCase
     {
         $token = $this->bootstrapToken();
 
-        $this->withHeader('Authorization', 'Bearer '.$token)
+        $this->withAdminSession($token)
             ->getJson('/api/admin/auth/me')
             ->assertOk()
             ->assertJsonPath('data.user.email', 'admin@local');
 
-        $this->withHeader('Authorization', 'Bearer '.$token)
+        $this->withAdminSession($token)
             ->postJson('/api/admin/auth/logout')
             ->assertOk()
             ->assertJsonPath('data.revoked', true);
 
-        $this->withHeader('Authorization', 'Bearer '.$token)
+        $this->withAdminSession($token)
             ->getJson('/api/admin/auth/me')
             ->assertUnauthorized();
     }
@@ -114,7 +114,7 @@ class AdminSsoAuthTest extends TestCase
         $token = $this->bootstrapToken();
         AdminSessionModel::query()->update(['expires_at' => now()->subMinute()]);
 
-        $this->withHeader('Authorization', 'Bearer '.$token)
+        $this->withAdminSession($token)
             ->getJson('/api/admin/auth/me')
             ->assertUnauthorized();
     }
@@ -124,7 +124,7 @@ class AdminSsoAuthTest extends TestCase
         $token = $this->bootstrapToken();
         AdminUserModel::query()->update(['status' => 'disabled', 'disabled_at' => now()]);
 
-        $this->withHeader('Authorization', 'Bearer '.$token)
+        $this->withAdminSession($token)
             ->getJson('/api/admin/auth/me')
             ->assertUnauthorized();
     }
@@ -133,8 +133,8 @@ class AdminSsoAuthTest extends TestCase
     {
         $token = $this->bootstrapToken();
 
-        $this->withHeader('Authorization', 'Bearer '.$token)
-            ->getJson('/api/admin/security/users')
+        $this->withAdminSession($token)
+            ->getJson('/api/admin/security/roles')
             ->assertOk()
             ->assertJsonStructure(['data' => ['items']]);
 
@@ -145,8 +145,8 @@ class AdminSsoAuthTest extends TestCase
             'password' => 'secret-admin-password',
         ])->json('data.token');
 
-        $this->withHeader('Authorization', 'Bearer '.$limitedToken)
-            ->getJson('/api/admin/security/users')
+        $this->withAdminSession($limitedToken)
+            ->getJson('/api/admin/security/roles')
             ->assertForbidden();
     }
 

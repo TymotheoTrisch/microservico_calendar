@@ -75,7 +75,7 @@ class OperationalTelemetryRoutesAuthTest extends TestCase
             ->assertJsonPath('error_code', 'APP_AUTH_SOURCE_SYSTEM_MISMATCH');
     }
 
-    public function test_telemetry_respects_own_team_sector_and_global_read_profiles(): void
+    public function test_telemetry_respects_own_team_sector_and_team_read_profiles(): void
     {
         $own = $this->seedTelemetryEvent('leader@example.test', 'team-a', 'sector-a');
         $team = $this->seedTelemetryEvent('team-peer@example.test', 'team-a', 'sector-b');
@@ -91,8 +91,11 @@ class OperationalTelemetryRoutesAuthTest extends TestCase
         $this->withOperationalToken($teamSectorToken, 'home_office')->getJson('/api/events/'.$sector['event_id'].'/telemetry')->assertOk();
         $this->withOperationalToken($teamSectorToken, 'home_office')->getJson('/api/events/'.$outside['event_id'].'/telemetry')->assertNotFound();
 
-        $globalToken = $this->trustedApplicationUserToken('leader@example.test', 'calendar_global_access', 'global-telemetry');
-        $this->withOperationalToken($globalToken, 'home_office')->getJson('/api/events/'.$outside['event_id'].'/telemetry')->assertOk();
+        $ownWriteTeamReadToken = $this->trustedApplicationUserToken('leader@example.test', 'own_write_team_read', 'own-write-team-read-telemetry');
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')->getJson('/api/events/'.$own['event_id'].'/telemetry')->assertOk();
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')->getJson('/api/events/'.$team['event_id'].'/telemetry')->assertOk();
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')->getJson('/api/events/'.$sector['event_id'].'/telemetry')->assertNotFound();
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')->getJson('/api/events/'.$outside['event_id'].'/telemetry')->assertNotFound();
     }
 
     public function test_home_office_and_calendar_global_follow_same_telemetry_scope_rules(): void

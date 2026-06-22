@@ -23,7 +23,6 @@ class ListCalendarEventsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'source_system' => ['sometimes', 'string', 'max:100'],
             'event_type' => ['sometimes', 'string', Rule::in(array_column(EventType::cases(), 'value'))],
             'status' => ['sometimes', 'string', Rule::in(array_column(CalendarEventStatus::cases(), 'value'))],
             'calendar_account_id' => ['sometimes', 'uuid'],
@@ -45,21 +44,19 @@ class ListCalendarEventsRequest extends FormRequest
             calendarAccountId: $validated['calendar_account_id'] ?? null,
             ownerEmail: $validated['owner_email'] ?? null,
             sourceSystem: $sourceSystem,
-            bootstrapByOwnerEmail: false,
         );
         $ownerEmail = array_key_exists('owner_email', $validated)
             ? $calendarAccountReferenceResolver->normalizeOwnerEmail($validated['owner_email'])
             : null;
 
         return new CalendarEventQueryFilters(
-            sourceSystem: $validated['source_system'] ?? null,
             eventType: array_key_exists('event_type', $validated)
                 ? EventType::from($validated['event_type'])
                 : null,
             status: array_key_exists('status', $validated)
                 ? CalendarEventStatus::from($validated['status'])
                 : null,
-            calendarAccountId: $calendarAccount?->id,
+            calendarAccountId: $calendarAccount?->id ?? ($validated['calendar_account_id'] ?? null),
             ownerEmail: $calendarAccount?->ownerEmail ?? $ownerEmail,
             teamCode: $this->normalizeOrganizationCode($validated['team_code'] ?? null),
             sectorCode: $this->normalizeOrganizationCode($validated['sector_code'] ?? null),

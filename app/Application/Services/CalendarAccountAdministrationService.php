@@ -24,7 +24,6 @@ class CalendarAccountAdministrationService
         $account = $this->calendarAccountReferenceResolver->resolveReference(
             reference: $calendarAccountReference,
             sourceSystem: $sourceSystem,
-            bootstrapByOwnerEmail: false,
             requireExistingUuid: true,
         );
 

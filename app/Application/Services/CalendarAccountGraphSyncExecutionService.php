@@ -12,10 +12,7 @@ use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
 use App\Domain\CalendarEvent\Enums\EventType;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
-use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeltaEventsRequest;
-use App\Integrations\MicrosoftGraph\DTOs\GraphGetEventRequest;
-use App\Integrations\MicrosoftGraph\DTOs\GraphListEventsRequest;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphDeltaTokenExpiredException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphIntegrationException;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
@@ -42,7 +39,8 @@ class CalendarAccountGraphSyncExecutionService
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
         private readonly GraphSyncAuditWriter $auditWriter,
         private readonly GraphSyncTelemetryFactory $telemetryFactory,
-        private readonly GraphEventApplyService $graphEventApplyService,
+        private readonly GraphRangeSyncRunner $graphRangeSyncRunner,
+        private readonly GraphDeltaSyncRunner $graphDeltaSyncRunner,
     ) {
     }
 
@@ -118,37 +116,18 @@ class CalendarAccountGraphSyncExecutionService
             }
 
             $top = max(1, (int) config('services.sync.max_events_per_page', 200));
-            $processedCount = 0;
-            $hydrationGetCount = 0;
-            $rangeItemCount = 0;
+            $progress = new GraphRangeSyncProgress();
 
             try {
-                $graphEvents = $this->graphEventProvider->listEventsByRange(new GraphListEventsRequest(
-                    userId: $userId,
-                    calendarId: $account->providerCalendarId,
-                    startDateTime: $startsAt,
-                    endDateTime: $endsAt,
+                $this->graphRangeSyncRunner->run(
+                    account: $account,
                     sourceSystem: $sourceSystem,
+                    userId: $userId,
+                    startsAt: $startsAt,
+                    endsAt: $endsAt,
                     top: $top,
-                ));
-
-                $rangeItemCount = count($graphEvents);
-
-                foreach ($graphEvents as $graphEvent) {
-                    if (MicrosoftGraphCalendarClient::requiresDeltaHydration($graphEvent)) {
-                        $graphEvent = $this->graphEventProvider->getEvent(new GraphGetEventRequest(
-                            userId: $userId,
-                            calendarId: $account->providerCalendarId,
-                            providerEventId: $graphEvent->providerEventId,
-                            sourceSystem: $sourceSystem,
-                        ));
-                        $hydrationGetCount++;
-                    }
-
-                    $processedCount += $this->graphEventApplyService
-                        ->apply($account, $sourceSystem, $graphEvent)
-                        ->processedCount;
-                }
+                    progress: $progress,
+                );
             } catch (GraphRateLimitException $exception) {
                 $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
@@ -163,8 +142,8 @@ class CalendarAccountGraphSyncExecutionService
                         syncJobId: $syncJobId,
                         startsAt: $startsAt,
                         endsAt: $endsAt,
-                        rangeItemCount: $rangeItemCount,
-                        hydrationGetCount: $hydrationGetCount,
+                        rangeItemCount: $progress->rangeItemCount,
+                        hydrationGetCount: $progress->hydrationGetCount,
                     ),
                 );
 
@@ -183,8 +162,8 @@ class CalendarAccountGraphSyncExecutionService
                         syncJobId: $syncJobId,
                         startsAt: $startsAt,
                         endsAt: $endsAt,
-                        rangeItemCount: $rangeItemCount,
-                        hydrationGetCount: $hydrationGetCount,
+                        rangeItemCount: $progress->rangeItemCount,
+                        hydrationGetCount: $progress->hydrationGetCount,
                     ),
                 );
 
@@ -193,7 +172,7 @@ class CalendarAccountGraphSyncExecutionService
 
             $this->syncJobWriteRepository->markCompleted(
                 syncJobId: $syncJobId,
-                processedCount: $processedCount,
+                processedCount: $progress->processedCount,
             );
 
             $this->auditWriter->write(
@@ -207,9 +186,9 @@ class CalendarAccountGraphSyncExecutionService
                     syncJobId: $syncJobId,
                     startsAt: $startsAt,
                     endsAt: $endsAt,
-                    rangeItemCount: $rangeItemCount,
-                    hydrationGetCount: $hydrationGetCount,
-                    extra: ['processed_count' => $processedCount],
+                    rangeItemCount: $progress->rangeItemCount,
+                    hydrationGetCount: $progress->hydrationGetCount,
+                    extra: ['processed_count' => $progress->processedCount],
                 ),
             );
         } finally {
@@ -285,70 +264,36 @@ class CalendarAccountGraphSyncExecutionService
                 top: $top,
             );
 
-            $processedCount = 0;
-            $deltaItemCount = 0;
-            $hydrationGetCount = 0;
-            $pageCount = 0;
             $initialWindowApplied = $existingCheckpoint === null;
-            $latestDeltaToken = $existingCheckpoint?->checkpointToken;
+            $progress = new GraphDeltaSyncProgress(
+                latestDeltaToken: $existingCheckpoint?->checkpointToken,
+            );
 
             try {
-                do {
-                    $deltaResponse = $this->graphEventProvider->listDeltaEvents($request);
-                    $pageCount += max(1, $deltaResponse->pageCount);
-                    $deltaItemCount += $deltaResponse->rawItemCount > 0 ? $deltaResponse->rawItemCount : count($deltaResponse->items);
-                    $hydrationGetCount += $deltaResponse->hydrationGetCount;
-
-                    foreach ($deltaResponse->items as $graphEvent) {
-                        $processedCount += $this->graphEventApplyService
-                            ->apply($account, $sourceSystem, $graphEvent)
-                            ->processedCount;
-                    }
-
-                    if ($deltaResponse->deltaToken !== null && $deltaResponse->deltaToken !== '') {
-                        $latestDeltaToken = $deltaResponse->deltaToken;
-                    }
-
-                    if ($deltaResponse->nextToken === null || $deltaResponse->nextToken === '') {
-                        break;
-                    }
-
-                    $latestDeltaToken = $deltaResponse->nextToken;
-                    $this->syncCheckpointLifecycleService->advance(
-                        provider: 'microsoft_graph',
-                        checkpointKey: $checkpointKey,
-                        calendarAccountId: $calendarAccountId,
-                        checkpointToken: $latestDeltaToken,
-                        metadata: [
-                            'mode' => $mode,
-                            'sync_job_id' => $syncJobId,
-                            'partial' => true,
-                            'pages_processed' => $pageCount,
-                            'delta_items_seen' => $deltaItemCount,
-                            'hydration_gets' => $hydrationGetCount,
-                        ],
-                    );
-
-                    $request = new GraphDeltaEventsRequest(
-                        userId: $userId,
-                        calendarId: $account->providerCalendarId,
-                        sourceSystem: $sourceSystem,
-                        checkpointToken: $deltaResponse->nextToken,
-                        top: $top,
-                    );
-                } while (true);
+                $this->graphDeltaSyncRunner->run(
+                    account: $account,
+                    calendarAccountId: $calendarAccountId,
+                    checkpointKey: $checkpointKey,
+                    syncJobId: $syncJobId,
+                    sourceSystem: $sourceSystem,
+                    mode: $mode,
+                    userId: $userId,
+                    request: $request,
+                    top: $top,
+                    progress: $progress,
+                );
             } catch (GraphDeltaTokenExpiredException $exception) {
                 $metadata = $this->telemetryFactory->syncMetadata(
                     syncJobId: $syncJobId,
                     checkpointToken: $existingCheckpoint?->checkpointToken,
-                    latestToken: $latestDeltaToken,
+                    latestToken: $progress->latestDeltaToken,
                     hasCheckpoint: $existingCheckpoint !== null,
                     initialWindowApplied: $initialWindowApplied,
                     startDateTime: $initialWindowApplied ? $startDateTime : null,
                     endDateTime: $initialWindowApplied ? $endDateTime : null,
-                    pageCount: $pageCount,
-                    deltaItemCount: $deltaItemCount,
-                    hydrationGetCount: $hydrationGetCount,
+                    pageCount: $progress->pageCount,
+                    deltaItemCount: $progress->deltaItemCount,
+                    hydrationGetCount: $progress->hydrationGetCount,
                     extra: ['mode' => $mode],
                 );
 
@@ -399,14 +344,14 @@ class CalendarAccountGraphSyncExecutionService
                     metadata: $this->telemetryFactory->syncMetadata(
                         syncJobId: $syncJobId,
                         checkpointToken: $existingCheckpoint?->checkpointToken,
-                        latestToken: $latestDeltaToken,
+                        latestToken: $progress->latestDeltaToken,
                         hasCheckpoint: $existingCheckpoint !== null,
                         initialWindowApplied: $initialWindowApplied,
                         startDateTime: $initialWindowApplied ? $startDateTime : null,
                         endDateTime: $initialWindowApplied ? $endDateTime : null,
-                        pageCount: $pageCount,
-                        deltaItemCount: $deltaItemCount,
-                        hydrationGetCount: $hydrationGetCount,
+                        pageCount: $progress->pageCount,
+                        deltaItemCount: $progress->deltaItemCount,
+                        hydrationGetCount: $progress->hydrationGetCount,
                     ),
                 );
 
@@ -424,21 +369,21 @@ class CalendarAccountGraphSyncExecutionService
                     metadata: $this->telemetryFactory->syncMetadata(
                         syncJobId: $syncJobId,
                         checkpointToken: $existingCheckpoint?->checkpointToken,
-                        latestToken: $latestDeltaToken,
+                        latestToken: $progress->latestDeltaToken,
                         hasCheckpoint: $existingCheckpoint !== null,
                         initialWindowApplied: $initialWindowApplied,
                         startDateTime: $initialWindowApplied ? $startDateTime : null,
                         endDateTime: $initialWindowApplied ? $endDateTime : null,
-                        pageCount: $pageCount,
-                        deltaItemCount: $deltaItemCount,
-                        hydrationGetCount: $hydrationGetCount,
+                        pageCount: $progress->pageCount,
+                        deltaItemCount: $progress->deltaItemCount,
+                        hydrationGetCount: $progress->hydrationGetCount,
                     ),
                 );
 
                 throw $exception;
             }
 
-            $processedCount += $this->reconcileLocalOnlyHolidayEvents(
+            $processedCount = $progress->processedCount + $this->reconcileLocalOnlyHolidayEvents(
                 account: $account,
                 sourceSystem: $sourceSystem,
             );
@@ -447,18 +392,18 @@ class CalendarAccountGraphSyncExecutionService
                 provider: 'microsoft_graph',
                 checkpointKey: $checkpointKey,
                 calendarAccountId: $calendarAccountId,
-                checkpointToken: $latestDeltaToken,
+                checkpointToken: $progress->latestDeltaToken,
                 metadata: $this->telemetryFactory->syncMetadata(
                     syncJobId: $syncJobId,
                     checkpointToken: $existingCheckpoint?->checkpointToken,
-                    latestToken: $latestDeltaToken,
+                    latestToken: $progress->latestDeltaToken,
                     hasCheckpoint: $existingCheckpoint !== null,
                     initialWindowApplied: $initialWindowApplied,
                     startDateTime: $initialWindowApplied ? $startDateTime : null,
                     endDateTime: $initialWindowApplied ? $endDateTime : null,
-                    pageCount: $pageCount,
-                    deltaItemCount: $deltaItemCount,
-                    hydrationGetCount: $hydrationGetCount,
+                    pageCount: $progress->pageCount,
+                    deltaItemCount: $progress->deltaItemCount,
+                    hydrationGetCount: $progress->hydrationGetCount,
                     extra: ['mode' => $mode],
                 ),
             );
@@ -485,9 +430,9 @@ class CalendarAccountGraphSyncExecutionService
                     initialWindowApplied: $initialWindowApplied,
                     startDateTime: $initialWindowApplied ? $startDateTime : null,
                     endDateTime: $initialWindowApplied ? $endDateTime : null,
-                    pageCount: $pageCount,
-                    deltaItemCount: $deltaItemCount,
-                    hydrationGetCount: $hydrationGetCount,
+                    pageCount: $progress->pageCount,
+                    deltaItemCount: $progress->deltaItemCount,
+                    hydrationGetCount: $progress->hydrationGetCount,
                     extra: ['processed_count' => $processedCount],
                 ),
             );

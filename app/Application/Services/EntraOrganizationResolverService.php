@@ -58,9 +58,11 @@ class EntraOrganizationResolverService
         string $sourceSystem,
         string $operationType = 'calendar_account_organization_refresh',
     ): CalendarAccount {
-        if (! $this->enabled() || $sourceSystem !== 'calendar_global') {
+        if (! $this->enabled()) {
             return $account;
         }
+
+        $startedAt = hrtime(true);
 
         try {
             return $this->applySnapshot(
@@ -68,6 +70,7 @@ class EntraOrganizationResolverService
                 snapshot: $this->resolveForCalendarAccount($account),
                 sourceSystem: $sourceSystem,
                 operationType: $operationType,
+                durationMs: $this->elapsedMs($startedAt),
             );
         } catch (Throwable $exception) {
             $this->auditTrailService->record(
@@ -77,6 +80,7 @@ class EntraOrganizationResolverService
                 entityId: $account->id,
                 status: 'failed',
                 provider: 'microsoft_graph',
+                durationMs: $this->elapsedMs($startedAt),
                 errorCode: 'GRAPH_ENTRA_USER_GROUP_RESOLUTION_FAILED',
                 errorMessage: $exception->getMessage(),
                 metadata: [
@@ -94,6 +98,7 @@ class EntraOrganizationResolverService
         OrganizationSnapshot $snapshot,
         string $sourceSystem,
         string $operationType = 'calendar_account_organization_refresh',
+        ?int $durationMs = null,
     ): CalendarAccount {
         if (! $this->snapshotDiffers($account, $snapshot)) {
             return $account;
@@ -131,6 +136,7 @@ class EntraOrganizationResolverService
             entityId: $updatedAccount->id,
             status: $snapshot->resolutionStatus === OrganizationResolutionStatus::RESOLVED ? 'completed' : 'pending',
             provider: 'microsoft_graph',
+            durationMs: $durationMs,
             metadata: [
                 'owner_email' => $updatedAccount->ownerEmail,
                 'team_code' => $snapshot->teamCode,
@@ -142,6 +148,11 @@ class EntraOrganizationResolverService
         );
 
         return $updatedAccount;
+    }
+
+    private function elapsedMs(int $startedAt): int
+    {
+        return max(0, (int) ((hrtime(true) - $startedAt) / 1_000_000));
     }
 
     private function snapshotDiffers(CalendarAccount $account, OrganizationSnapshot $snapshot): bool

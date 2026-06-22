@@ -81,7 +81,7 @@ Grants:
 - `trusted_application`: funcional nesta fase; valida somente a aplicacao confiavel por credencial local.
 - `trusted_application_user`: funcional; valida aplicacao confiavel e identidade Microsoft/Entra do lider/operador.
 
-`POST /api/auth/service-login` continua disponivel como alias legado/deprecated para `grant_type=trusted_application`.
+O alias legado de login tecnico foi removido. Use sempre `POST /api/auth/token` com `grant_type=trusted_application`.
 
 Request:
 
@@ -263,7 +263,7 @@ ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_DOMAINS=secullum.com.br
 ADMIN_ENTRA_AUTO_PROVISION_ALLOWED_GROUP_IDS=
 ```
 
-Login Entra humano nao cria `admin_user` duplicado para cada Outlook. A conta precisa existir em `calendar_accounts.owner_email`, estar com `panel_access_enabled=true`, `panel_access_status=active` e possuir perfil de calendario. `calendar_accounts` sao os usuarios/contas Outlook reais; `admin_users` ficam para bootstrap/local. Roles tecnicas como `platform_admin` nao sao perfis de calendario; o perfil global de calendario e `calendar_global_access`.
+Login Entra humano nao cria `admin_user` duplicado para cada Outlook. A conta precisa existir em `calendar_accounts.owner_email`, estar com `panel_access_enabled=true`, `panel_access_status=active` e possuir perfil de calendario. `calendar_accounts` sao os usuarios/contas Outlook reais; `admin_users` ficam para bootstrap/local. Roles tecnicas como `platform_admin` nao sao perfis de calendario; `own_write_team_read` e um perfil funcional de propria escrita + equipe leitura, e `global_read_write` e o perfil funcional para operacao global de calendario.
 
 Bootstrap inicial:
 
@@ -318,12 +318,12 @@ Primeira carga recomendada:
 2. Execute `php artisan migrate --force`.
 3. Execute `php artisan consumers:sync-from-config --dry-run` e confirme `consumers_read > 0`.
 4. Execute `php artisan consumers:sync-from-config --apply`.
-5. Execute `php artisan consumers:list` e `php artisan consumers:show calendar_global`.
+5. Execute `php artisan consumers:list` e `php artisan consumers:show <consumer_id>`.
 
 Se o comando informar campo ausente, ajuste o bloco indicado. O formato minimo esperado e:
 
 ```json
-{"consumer_id":"calendar_global","entra_app_id":"00000000-0000-0000-0000-000000000000","source_system":"calendar_global","enabled":true,"scopes":["events.read"],"allow_all_accounts":false,"allowed_owner_emails":[],"allowed_team_codes":[],"allowed_sector_codes":[],"allowed_event_sources":["calendar_global"],"allowed_operations":["events.read"]}
+{"consumer_id":"external_partner","entra_app_id":"00000000-0000-0000-0000-000000000000","source_system":"external_partner","enabled":true,"scopes":["events.read"],"allow_all_accounts":false,"allowed_owner_emails":[],"allowed_team_codes":[],"allowed_sector_codes":[],"allowed_event_sources":["external_partner"],"allowed_operations":["events.read"]}
 ```
 
 ## Chamar a API
@@ -391,4 +391,4 @@ Nas rotas de listagem (`GET /api/events`, `GET /api/calendar-view` e `GET /api/s
 
 ## Impacto no Home Office e Calendar Global
 
-Home Office e Calendar Global usam credenciais locais no backend para obter token opaco em POST /api/auth/token. Para operacoes humanas, usam 	rusted_application_user; source_system permanece contexto/auditoria e nao define permissao.
+Home Office e Calendar Global usam credenciais locais no backend para obter token opaco em POST /api/auth/token. Para operacoes humanas, usam `trusted_application_user`; `source_system` permanece contexto/auditoria e nao define permissao.

@@ -30,6 +30,10 @@ $parseList = static function (?string $value, array $default = []): array {
 return [
     'display_timezone' => env('ADMIN_DISPLAY_TIMEZONE', 'America/Sao_Paulo'),
 
+    'dashboard' => [
+        'cache_seconds' => (int) env('ADMIN_DASHBOARD_CACHE_SECONDS', 10),
+    ],
+
     'auth' => [
         'enabled' => $parseBoolean(env('ADMIN_AUTH_ENABLED', true), true),
         'driver' => env('ADMIN_AUTH_DRIVER', 'entra'),
@@ -41,7 +45,42 @@ return [
         'token_ttl_minutes' => (int) env('ADMIN_TOKEN_TTL_MINUTES', env('ADMIN_SESSION_TTL_MINUTES', 480)),
         'session_ttl_minutes' => (int) env('ADMIN_SESSION_TTL_MINUTES', env('ADMIN_TOKEN_TTL_MINUTES', 480)),
         'session_refresh_grace_minutes' => (int) env('ADMIN_SESSION_REFRESH_GRACE_MINUTES', 15),
+        'last_seen_write_interval_seconds' => (int) env('ADMIN_SESSION_LAST_SEEN_WRITE_INTERVAL_SECONDS', 60),
+        'expose_token_in_response' => $parseBoolean(env('ADMIN_EXPOSE_TOKEN_IN_RESPONSE', false), false),
+        'allow_authorization_header' => $parseBoolean(env('ADMIN_ALLOW_AUTHORIZATION_HEADER', false), false),
+        'cookie' => [
+            'name' => env('ADMIN_SESSION_COOKIE_NAME', 'calendar_admin_session'),
+            'path' => env('ADMIN_SESSION_COOKIE_PATH', '/api/admin'),
+            'domain' => env('ADMIN_SESSION_COOKIE_DOMAIN'),
+            'secure' => $parseBoolean(env('ADMIN_SESSION_COOKIE_SECURE', env('APP_ENV') === 'production' ? 'true' : 'false'), env('APP_ENV') === 'production'),
+            'same_site' => env('ADMIN_SESSION_COOKIE_SAME_SITE', 'Lax'),
+        ],
         'bootstrap_roles' => $parseList(env('ADMIN_BOOTSTRAP_ROLES', 'platform_admin'), ['platform_admin']),
+        'rate_limits' => [
+            'login' => [
+                'max_attempts' => (int) env('ADMIN_AUTH_LOGIN_RATE_LIMIT_PER_MINUTE', 20),
+                'decay_seconds' => (int) env('ADMIN_AUTH_LOGIN_RATE_LIMIT_DECAY_SECONDS', 60),
+            ],
+            'entra' => [
+                'max_attempts' => (int) env('ADMIN_AUTH_ENTRA_RATE_LIMIT_PER_MINUTE', 20),
+                'decay_seconds' => (int) env('ADMIN_AUTH_ENTRA_RATE_LIMIT_DECAY_SECONDS', 60),
+            ],
+            'refresh' => [
+                'max_attempts' => (int) env('ADMIN_AUTH_REFRESH_RATE_LIMIT_PER_MINUTE', 60),
+                'decay_seconds' => (int) env('ADMIN_AUTH_REFRESH_RATE_LIMIT_DECAY_SECONDS', 60),
+            ],
+            'operational_token_test' => [
+                'max_attempts' => (int) env('ADMIN_OPERATIONAL_TOKEN_TEST_RATE_LIMIT_PER_MINUTE', 6),
+                'decay_seconds' => (int) env('ADMIN_OPERATIONAL_TOKEN_TEST_RATE_LIMIT_DECAY_SECONDS', 60),
+            ],
+        ],
+        'operational_token_test' => [
+            'enabled' => $parseBoolean(
+                env('ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED', env('APP_ENV') === 'production' ? 'false' : 'true'),
+                env('APP_ENV') !== 'production',
+            ),
+            'blocked_environments' => $parseList(env('ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS', 'production'), ['production']),
+        ],
         'auto_provision_enabled' => $parseBoolean(env('ADMIN_ENTRA_AUTO_PROVISION_ENABLED', false), false),
         'auto_provision_require_calendar_account' => $parseBoolean(env('ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT', true), true),
         'auto_provision_default_role' => env('ADMIN_ENTRA_AUTO_PROVISION_DEFAULT_ROLE', 'operations_viewer'),

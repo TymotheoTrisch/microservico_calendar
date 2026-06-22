@@ -276,13 +276,14 @@ class AppSessionLifecycleTest extends TestCase
         config()->set('app_auth.login_rate_limit_per_minute', 1);
         $credential = $this->persistConsumerWithCredential();
         $payload = [
+            'grant_type' => 'trusted_application',
             'credential_id' => $credential['credential_id'],
             'client_secret' => 'wrong',
             'source_system' => 'home_office',
         ];
 
-        $this->postJson('/api/auth/service-login', $payload)->assertUnauthorized();
-        $response = $this->postJson('/api/auth/service-login', $payload)
+        $this->postJson('/api/auth/token', $payload)->assertUnauthorized();
+        $response = $this->postJson('/api/auth/token', $payload)
             ->assertStatus(429)
             ->assertJsonPath('error_code', 'APP_AUTH_RATE_LIMIT_EXCEEDED');
 
@@ -335,7 +336,8 @@ class AppSessionLifecycleTest extends TestCase
     {
         $credential = $this->persistConsumerWithCredential();
 
-        return (string) $this->postJson('/api/auth/service-login', [
+        return (string) $this->postJson('/api/auth/token', [
+            'grant_type' => 'trusted_application',
             'credential_id' => $credential['credential_id'],
             'client_secret' => $credential['secret'],
             'source_system' => 'home_office',

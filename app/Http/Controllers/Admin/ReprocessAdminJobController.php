@@ -26,7 +26,7 @@ final class ReprocessAdminJobController extends Controller
         try {
             $accepted = $syncAdministrationService->requestReprocess(
                 syncJobId: $syncJobId,
-                sourceSystem: (string) ($job->getAttribute('source_system') ?: 'calendar_global'),
+                sourceSystem: (string) ($job->getAttribute('source_system') ?: 'admin_panel'),
             );
         } catch (SyncJobNotFoundException|CalendarAccountNotFoundException|\InvalidArgumentException $exception) {
             return AdminApiResponse::error(

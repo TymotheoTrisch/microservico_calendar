@@ -75,7 +75,7 @@ final class AdminUserManagementService
      */
     public function createUser(array $input, Request $request): AdminUserModel
     {
-        $this->auth->syncDefaultRoles();
+        $this->auth->ensureDefaultRolesExist();
 
         return DB::transaction(function () use ($input, $request): AdminUserModel {
             $roles = $this->rolesByName((array) ($input['roles'] ?? []));
@@ -106,7 +106,7 @@ final class AdminUserManagementService
      */
     public function updateUser(AdminUserModel $user, array $input, Request $request): AdminUserModel
     {
-        $this->auth->syncDefaultRoles();
+        $this->auth->ensureDefaultRolesExist();
 
         return DB::transaction(function () use ($user, $input, $request): AdminUserModel {
             $beforeRoles = $user->roles()->pluck('name')->values()->all();
@@ -196,8 +196,6 @@ final class AdminUserManagementService
      */
     public function listRoles(): array
     {
-        $this->auth->syncDefaultRoles();
-
         return AdminRoleModel::query()
             ->with('permissions')
             ->orderBy('name')
@@ -255,6 +253,7 @@ final class AdminUserManagementService
         $permissions = $user->roles
             ->flatMap(fn (AdminRoleModel $role) => $role->permissions->pluck('permission'))
             ->map(static fn ($permission): string => (string) $permission)
+            ->filter(static fn (string $permission): bool => in_array($permission, AdminPermissionCatalog::all(), true))
             ->unique()
             ->values()
             ->all();

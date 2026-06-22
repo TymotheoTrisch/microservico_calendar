@@ -72,7 +72,7 @@ class DispatchAdminRehydrateEventJob implements ShouldQueue
             $failureRecorder->record(
                 syncJobId: $this->syncJobId,
                 calendarAccountId: $calendarAccountId,
-                sourceSystem: (string) ($event->getAttribute('source_system') ?: 'calendar_global'),
+                sourceSystem: (string) ($event->getAttribute('source_system') ?: 'admin_panel'),
                 operationType: 'admin_event_rehydrate',
                 throwable: $throwable,
             );

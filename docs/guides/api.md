@@ -26,25 +26,25 @@ Fora do escopo desta fase:
 
 ## Matriz rapida de rotas
 
-| Rota | Metodo | Scope | Consumidor principal |
+| Rota | Metodo | Scope | Consumidor autorizado |
 | --- | --- | --- | --- |
-| `/api/events` | `POST` | `events.write` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}` | `PATCH` | `events.write` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}` | `DELETE` | `events.write` | `calendar_global`, `home_office` |
-| `/api/events` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` + `telemetry.read` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}/respond` | `POST` | `events.respond` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | `calendar_global`, `home_office` |
-| `/api/events/{eventId}/forward` | `POST` | `events.forward` | `calendar_global`, `home_office` |
-| `/api/calendar-view` | `GET` | `events.read` | `calendar_global`, `home_office` |
-| `/api/sync-status` | `GET` | `sync.read` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{calendarAccountId}/full` | `POST` | `sync.admin` + `sync.full` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{calendarAccountId}/incremental` | `POST` | `sync.admin` + `sync.incremental` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{calendarAccountId}/range` | `POST` | `sync.admin` + `sync.range` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{calendarAccountId}/recover` | `POST` | `sync.admin` + `sync.recover` | `calendar_global`, `home_office` |
-| `/api/sync/accounts/{calendarAccountId}` | `DELETE` | `sync.admin` + `sync.account.archive` | `calendar_global`, `home_office` |
-| `/api/sync/jobs/{syncJobId}/reprocess` | `POST` | `sync.admin` + `sync.job.reprocess` | `calendar_global`, `home_office` |
+| `/api/events` | `POST` | `events.write` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}` | `PATCH` | `events.write` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}` | `DELETE` | `events.write` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events` | `GET` | `events.read` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}` | `GET` | `events.read` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` + `telemetry.read` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}/respond` | `POST` | `events.respond` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/events/{eventId}/forward` | `POST` | `events.forward` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/calendar-view` | `GET` | `events.read` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync-status` | `GET` | `sync.read` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync/accounts/{calendarAccountId}/full` | `POST` | `sync.admin` + `sync.full` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync/accounts/{calendarAccountId}/incremental` | `POST` | `sync.admin` + `sync.incremental` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync/accounts/{calendarAccountId}/range` | `POST` | `sync.admin` + `sync.range` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync/accounts/{calendarAccountId}/recover` | `POST` | `sync.admin` + `sync.recover` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync/accounts/{calendarAccountId}` | `DELETE` | `sync.admin` + `sync.account.archive` | Qualquer consumer com scopes, operations e grants compativeis |
+| `/api/sync/jobs/{syncJobId}/reprocess` | `POST` | `sync.admin` + `sync.job.reprocess` | Qualquer consumer com scopes, operations e grants compativeis |
 
 ## Contrato enriquecido de eventos
 
@@ -407,7 +407,7 @@ Content-Type: application/json
 }
 ```
 
-`POST /api/auth/service-login` continua como alias legado/deprecated para esse grant.
+O alias legado de login tecnico foi removido; novas e antigas integracoes devem usar `POST /api/auth/token`.
 
 Para operacoes feitas por lider/usuario, use `grant_type=trusted_application_user`. O microservico valida a integracao local e o token Microsoft/Entra do usuario em `user_assertion`, resolve a `calendar_account` e emite um token opaco proprio com permissoes derivadas de `calendar_access_profile_id`.
 

@@ -82,7 +82,7 @@ class OperationalTimezoneTest extends TestCase
             'updated_at' => $instant,
         ]);
 
-        $response = $this->withHeader('Authorization', 'Bearer '.$this->adminToken())
+        $response = $this->withAdminSession($this->adminToken())
             ->getJson('/api/admin/jobs/'.$jobId)
             ->assertOk();
 
@@ -96,7 +96,7 @@ class OperationalTimezoneTest extends TestCase
 
     public function test_admin_health_exposes_server_time_utc_and_display_timezone(): void
     {
-        $this->withHeader('Authorization', 'Bearer '.$this->adminToken())
+        $this->withAdminSession($this->adminToken())
             ->getJson('/api/admin/health')
             ->assertOk()
             ->assertJsonPath('data.application_timezone', 'America/Sao_Paulo')

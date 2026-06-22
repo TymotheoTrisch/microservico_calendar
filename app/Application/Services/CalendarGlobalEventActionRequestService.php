@@ -191,12 +191,6 @@ class CalendarGlobalEventActionRequestService
             throw new \App\Support\Exceptions\CalendarEventNotFoundException($eventId);
         }
 
-        if ($event->sourceSystem !== 'calendar_global') {
-            throw ValidationException::withMessages([
-                'event_id' => ['Only events created by calendar_global support this operation.'],
-            ]);
-        }
-
         return $event;
     }
 

@@ -93,9 +93,12 @@ class OperationalReadRoutesAuthTest extends TestCase
         $this->assertContains($sector['event_id'], $teamSectorIds);
         $this->assertNotContains($outside['event_id'], $teamSectorIds);
 
-        $globalToken = $this->trustedApplicationUserToken('leader@example.test', 'calendar_global_access', 'global-token');
-        $globalIds = array_column($this->withOperationalToken($globalToken, 'home_office')->getJson('/api/events')->assertOk()->json('data.items'), 'id');
-        $this->assertContains($outside['event_id'], $globalIds);
+        $ownWriteTeamReadToken = $this->trustedApplicationUserToken('leader@example.test', 'own_write_team_read', 'own-write-team-read-token');
+        $ownWriteTeamReadIds = array_column($this->withOperationalToken($ownWriteTeamReadToken, 'home_office')->getJson('/api/events')->assertOk()->json('data.items'), 'id');
+        $this->assertContains($own['event_id'], $ownWriteTeamReadIds);
+        $this->assertContains($team['event_id'], $ownWriteTeamReadIds);
+        $this->assertNotContains($sector['event_id'], $ownWriteTeamReadIds);
+        $this->assertNotContains($outside['event_id'], $ownWriteTeamReadIds);
     }
 
     public function test_event_detail_outside_scope_returns_404(): void
@@ -127,6 +130,30 @@ class OperationalReadRoutesAuthTest extends TestCase
         $accountIds = array_column($sync->json('data.account_statuses'), 'calendar_account_id');
         $this->assertContains($own['account_id'], $accountIds);
         $this->assertNotContains($outside['account_id'], $accountIds);
+    }
+
+    public function test_calendar_view_and_events_filter_graph_event_by_owner_email_and_local_range(): void
+    {
+        $event = $this->seedEvent(
+            ownerEmail: 'graph-owner@example.test',
+            teamCode: 'team-a',
+            sectorCode: 'sector-a',
+            sourceSystem: 'microsoft_graph',
+            startsAt: '2026-06-10 23:30:00',
+            endsAt: '2026-06-11 00:00:00',
+        );
+        $token = $this->trustedApplicationUserToken('graph-owner@example.test', 'global_read_write', 'graph-owner-token', 'calendar_global');
+        $query = 'starts_at=2026-06-10T00:00:00&ends_at=2026-06-10T23:59:00&owner_email=graph-owner%40example.test';
+
+        $view = $this->withOperationalToken($token, 'calendar_global')
+            ->getJson('/api/calendar-view?'.$query)
+            ->assertOk();
+        $this->assertContains($event['event_id'], array_column($view->json('data.items'), 'id'));
+
+        $events = $this->withOperationalToken($token, 'calendar_global')
+            ->getJson('/api/events?'.$query)
+            ->assertOk();
+        $this->assertContains($event['event_id'], array_column($events->json('data.items'), 'id'));
     }
 
     public function test_home_office_and_calendar_global_have_same_profile_read_result(): void
@@ -168,6 +195,50 @@ class OperationalReadRoutesAuthTest extends TestCase
             ->getJson('/api/events')
             ->assertForbidden()
             ->assertJsonPath('error_code', 'INTERNAL_AUTHORIZATION_SCOPE_REQUIRED');
+    }
+
+    public function test_operational_routes_accept_new_consumer_source_system_when_scopes_match(): void
+    {
+        $token = $this->trustedApplicationToken('external_partner', ['events.read'], ['events.read']);
+
+        $this->withOperationalToken($token, 'external_partner')
+            ->getJson('/api/events')
+            ->assertOk();
+    }
+
+    public function test_new_consumer_can_create_home_office_event_with_free_show_as(): void
+    {
+        $token = $this->trustedApplicationToken('external_partner', ['events.write', 'sync.admin'], ['events.create']);
+        $accountId = $this->persistCalendarAccount('external.owner@example.test', 'team-a', 'sector-a');
+
+        $response = $this->withOperationalToken($token, 'external_partner')
+            ->postJson('/api/events', [
+                'calendar_account_id' => $accountId,
+                'owner_email' => 'external.owner@example.test',
+                'event_type' => 'home_office',
+                'title' => 'External partner presence',
+                'starts_at' => '2026-04-08T10:00:00Z',
+                'ends_at' => '2026-04-08T18:00:00Z',
+                'timezone' => 'UTC',
+                'is_all_day' => false,
+                'show_as' => 'free',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.source_system', 'external_partner')
+            ->assertJsonPath('data.event_type', 'home_office')
+            ->assertJsonPath('data.show_as', 'free');
+
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $response->json('data.id'),
+            'source_system' => 'external_partner',
+            'event_type' => 'home_office',
+            'show_as' => 'free',
+        ]);
+        $this->assertDatabaseHas('sync_jobs', [
+            'job_type' => 'graph_home_office_create',
+            'source_system' => 'external_partner',
+            'payload->event_id' => $response->json('data.id'),
+        ]);
     }
 
     public function test_write_routes_are_now_on_operational_auth(): void
@@ -232,13 +303,18 @@ class OperationalReadRoutesAuthTest extends TestCase
     /**
      * @return array{event_id: string, account_id: string}
      */
-    private function seedEvent(string $ownerEmail, string $teamCode, string $sectorCode, string $sourceSystem = 'calendar_global'): array
+    private function seedEvent(
+        string $ownerEmail,
+        string $teamCode,
+        string $sectorCode,
+        string $sourceSystem = 'calendar_global',
+        string $startsAt = '2026-04-08T10:00:00+00:00',
+        string $endsAt = '2026-04-08T11:00:00+00:00',
+    ): array
     {
         $accountId = $this->persistCalendarAccount($ownerEmail, $teamCode, $sectorCode);
         $eventId = (string) Str::uuid();
         $now = now();
-        $startsAt = '2026-04-08T10:00:00+00:00';
-        $endsAt = '2026-04-08T11:00:00+00:00';
 
         $event = [
             'id' => $eventId,

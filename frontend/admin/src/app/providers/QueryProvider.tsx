@@ -9,6 +9,9 @@ export function QueryProvider({ children }: PropsWithChildren) {
           queries: {
             retry: 1,
             refetchOnWindowFocus: false,
+            refetchIntervalInBackground: false,
+            staleTime: 30000,
+            gcTime: 300000,
           },
         },
       }),

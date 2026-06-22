@@ -190,7 +190,7 @@ class ConsumerRegistry
             signingSecrets: [],
             allowedIps: [],
             allowedCidrs: [],
-            capabilities: ['organization_override' => in_array((string) $model->source_system, ['home_office', 'calendar_global'], true)],
+            capabilities: [],
             resourcePolicy: new ConsumerResourcePolicy(
                 allowAllAccounts: (bool) $model->allow_all_accounts,
                 allowedOwnerEmails: $grants->where('grant_type', 'owner_email')->pluck('grant_value')->values()->all(),

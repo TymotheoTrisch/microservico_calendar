@@ -373,17 +373,7 @@ class CalendarGlobalGraphSyncOperationService
 
     private function requireCalendarGlobalActionEvent(string $eventId): CalendarEvent
     {
-        $event = $this->requireEvent($eventId);
-
-        if ($event->sourceSystem !== 'calendar_global') {
-            throw new GraphPermanentException(
-                message: "Calendar event {$eventId} was not created by calendar_global.",
-                errorCode: 'CALENDAR_GLOBAL_ACTION_SOURCE_REQUIRED',
-                statusCode: 422,
-            );
-        }
-
-        return $event;
+        return $this->requireEvent($eventId);
     }
 
     /**
@@ -400,8 +390,8 @@ class CalendarGlobalGraphSyncOperationService
     {
         if ($calendarAccountId === null) {
             throw new GraphPermanentException(
-                message: 'calendar_account_id is required for calendar_global Graph synchronization.',
-                errorCode: 'CALENDAR_GLOBAL_CALENDAR_ACCOUNT_REQUIRED',
+                message: 'calendar_account_id is required for Microsoft Graph synchronization.',
+                errorCode: 'GRAPH_CALENDAR_ACCOUNT_REQUIRED',
                 statusCode: 422,
             );
         }
@@ -462,11 +452,11 @@ class CalendarGlobalGraphSyncOperationService
     {
         throw new GraphPermanentException(
             message: sprintf(
-                'Calendar Global event %s already has Microsoft Graph link status %s. Refusing to create a new Graph event automatically.',
+                'Calendar event %s already has Microsoft Graph link status %s. Refusing to create a new Graph event automatically.',
                 $event->id,
                 $existingLink->linkStatus,
             ),
-            errorCode: 'CALENDAR_GLOBAL_GRAPH_LINK_UNSAFE_FOR_CREATE',
+            errorCode: 'GRAPH_LINK_UNSAFE_FOR_CREATE',
             statusCode: 409,
         );
     }
@@ -477,11 +467,11 @@ class CalendarGlobalGraphSyncOperationService
 
         throw new GraphPermanentException(
             message: sprintf(
-                'Calendar Global event %s cannot be updated in Microsoft Graph because its event_link is %s. Manual reconciliation is required to avoid duplicate Graph events.',
+                'Calendar event %s cannot be updated in Microsoft Graph because its event_link is %s. Manual reconciliation is required to avoid duplicate Graph events.',
                 $event->id,
                 $linkStatus,
             ),
-            errorCode: 'CALENDAR_GLOBAL_GRAPH_LINK_REQUIRED_FOR_UPDATE',
+            errorCode: 'GRAPH_LINK_REQUIRED_FOR_UPDATE',
             statusCode: 409,
         );
     }

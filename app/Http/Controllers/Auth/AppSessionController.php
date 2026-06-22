@@ -18,22 +18,47 @@ class AppSessionController extends Controller
         /** @var AuthSessionModel $session */
         $session = $request->attributes->get('app_session');
         $consumer = $session->consumer;
+        $calendarAccount = $session->calendarAccount;
+        $metadata = is_array($session->actor_metadata) ? $session->actor_metadata : [];
+        $ownerEmail = is_string($metadata['owner_email'] ?? null)
+            ? (string) $metadata['owner_email']
+            : ($calendarAccount?->owner_email !== null ? (string) $calendarAccount->owner_email : null);
+        $displayName = is_string($metadata['display_name'] ?? null)
+            ? (string) $metadata['display_name']
+            : ($calendarAccount?->display_name !== null ? (string) $calendarAccount->display_name : null);
+        $userName = is_string($metadata['name'] ?? null) ? (string) $metadata['name'] : $displayName;
+        $calendarAccountId = $session->calendar_account_id !== null ? (string) $session->calendar_account_id : null;
+        $isCalendarAccountSession = (string) $session->subject_type === 'calendar_account';
 
         return response()->json([
             'success' => true,
             'data' => [
                 'auth_mode' => (string) $session->auth_mode,
                 'subject_type' => (string) $session->subject_type,
+                'calendar_account_id' => $calendarAccountId,
+                'owner_email' => $ownerEmail,
+                'display_name' => $displayName,
                 'source_system' => $session->source_system,
                 'consumer' => [
                     'consumer_id' => $consumer?->consumer_id,
                     'display_name' => $consumer?->display_name,
                     'enabled' => (bool) $consumer?->enabled,
                 ],
+                'user' => $isCalendarAccountSession ? [
+                    'calendar_account_id' => $calendarAccountId,
+                    'email' => $ownerEmail,
+                    'display_name' => $displayName,
+                    'name' => $userName,
+                    'entra_object_id' => is_string($metadata['entra_object_id'] ?? null) ? (string) $metadata['entra_object_id'] : null,
+                    'entra_tenant_id' => is_string($metadata['entra_tenant_id'] ?? null) ? (string) $metadata['entra_tenant_id'] : null,
+                    'calendar_access_profile' => is_string($metadata['calendar_access_profile'] ?? null)
+                        ? (string) $metadata['calendar_access_profile']
+                        : null,
+                ] : null,
                 'permissions' => $session->permissions ?? [],
                 'scopes' => $session->scopes ?? [],
-                'operations' => is_array($session->actor_metadata) && is_array($session->actor_metadata['operations'] ?? null)
-                    ? $session->actor_metadata['operations']
+                'operations' => is_array($metadata['operations'] ?? null)
+                    ? $metadata['operations']
                     : ($session->permissions ?? []),
                 'session' => [
                     'issued_at' => $session->issued_at?->utc()->toIso8601String(),

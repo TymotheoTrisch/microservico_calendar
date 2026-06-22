@@ -51,8 +51,7 @@ class EventPublicationDiagnosticsResolver
             function (CanonicalCalendarEvent $event) use ($diagnosticsByEventId): CanonicalCalendarEvent {
                 $diagnostics = $diagnosticsByEventId[$event->id] ?? $this->notApplicableDiagnostics($event);
 
-                if ($event->sourceSystem !== 'calendar_global'
-                    && ($diagnostics['state'] ?? null) === 'not_applicable'
+                if (($diagnostics['state'] ?? null) === 'not_applicable'
                     && (int) ($diagnostics['sync_history_count'] ?? 0) === 0
                     && ($diagnostics['graph_link_status'] ?? null) === 'missing') {
                     $diagnostics = $this->notApplicableDiagnostics($event);
@@ -384,15 +383,9 @@ class EventPublicationDiagnosticsResolver
      */
     private function notApplicableDiagnostics(CanonicalCalendarEvent $event): array
     {
-        $flags = [];
-
-        if ($event->sourceSystem === 'calendar_global') {
-            $flags = ['orphan', 'missing_graph_link', 'missing_graph_job'];
-        }
-
         return [
             'state' => 'not_applicable',
-            'graph_link_status' => $event->sourceSystem === 'calendar_global' ? 'missing' : null,
+            'graph_link_status' => null,
             'provider_event_id' => null,
             'last_job_id' => null,
             'last_job_type' => null,
@@ -412,7 +405,7 @@ class EventPublicationDiagnosticsResolver
             'operation_error_code' => null,
             'operation_error_message' => null,
             'operation_retryable' => null,
-            'flags' => $flags,
+            'flags' => [],
             'provider' => 'microsoft_graph',
         ];
     }

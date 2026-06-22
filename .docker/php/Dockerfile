@@ -32,6 +32,8 @@ RUN apt-get update \
 COPY --from=php_extensions /usr/local/lib/php/extensions /usr/local/lib/php/extensions
 COPY --from=php_extensions /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY .docker/php/conf.d/zz-runtime.ini /usr/local/etc/php/conf.d/zz-runtime.ini
+COPY .docker/php/php-fpm.d/zz-www.conf /usr/local/etc/php-fpm.d/zz-www.conf
 
 WORKDIR /var/www/html
 
@@ -45,7 +47,9 @@ RUN apt-get update \
 
 COPY --from=php_extensions /usr/local/lib/php/extensions /usr/local/lib/php/extensions
 COPY --from=php_extensions /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
+COPY .docker/php/conf.d/zz-runtime.ini /usr/local/etc/php/conf.d/zz-runtime.ini
 COPY .docker/php/conf.d/zz-production.ini /usr/local/etc/php/conf.d/zz-production.ini
+COPY .docker/php/php-fpm.d/zz-www.conf /usr/local/etc/php-fpm.d/zz-www.conf
 COPY .docker/php/entrypoint.sh /usr/local/bin/calendar-entrypoint
 
 WORKDIR /var/www/html

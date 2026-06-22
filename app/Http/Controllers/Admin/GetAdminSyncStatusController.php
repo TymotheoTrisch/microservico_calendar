@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Application\Admin\Queries\AdminOperationsQuery;
+use App\Application\Admin\Queries\AdminSyncStatusQuery;
 use App\Http\Controllers\Controller;
 use App\Support\Http\AdminApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -10,12 +10,12 @@ use Illuminate\Http\Request;
 
 final class GetAdminSyncStatusController extends Controller
 {
-    public function __construct(private readonly AdminOperationsQuery $operations)
+    public function __construct(private readonly AdminSyncStatusQuery $syncStatus)
     {
     }
 
     public function __invoke(Request $request): JsonResponse
     {
-        return AdminApiResponse::data($request, $this->operations->syncStatus());
+        return AdminApiResponse::data($request, $this->syncStatus->summary());
     }
 }

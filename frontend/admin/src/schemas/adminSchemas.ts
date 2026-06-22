@@ -39,6 +39,9 @@ export const adminHealthResponseSchema = z.object({
     environment: z.string(),
     version: z.string(),
     server_time: z.string(),
+    server_time_utc: z.string().optional(),
+    application_timezone: z.string().optional(),
+    display_timezone: z.string().optional(),
     checks: z.array(
       z.object({
         name: z.string(),
@@ -101,6 +104,12 @@ const adminEventSummarySchema = z.object({
   has_active_graph_link: z.boolean(),
   has_pending_operation: z.boolean(),
   has_failed_operation: z.boolean(),
+  has_residual_failure: z.boolean().optional(),
+  failure_source: z.string().nullable().optional(),
+  failure_state: z.string().nullable().optional(),
+  failure_code: z.string().nullable().optional(),
+  account_sync_failed: z.boolean().optional(),
+  account_sync_error_code: z.string().nullable().optional(),
   recommended_action: z.string(),
 });
 
@@ -164,7 +173,8 @@ const collectionResponseSchema = z.object({
   data: z.object({
     items: z.array(z.record(z.unknown())),
     pagination: paginationSchema.optional(),
-  }),
+    summary: z.record(z.unknown()).optional(),
+  }).passthrough(),
   meta: z.object({
     request_id: z.string().optional().nullable(),
   }),
@@ -189,6 +199,7 @@ export const adminRecordResponseSchema = z.object({
 export const adminConsumersResponseSchema = z.object({
   data: z.object({
     items: z.array(z.record(z.unknown())),
+    pagination: paginationSchema.optional(),
   }),
   meta: z.object({
     request_id: z.string().optional().nullable(),
@@ -203,30 +214,24 @@ export const adminOrganizationResponseSchema = z.object({
 });
 
 export const adminEntraConfigurationResponseSchema = z.object({
-  data: z.record(z.unknown()),
+  data: z.object({
+    tenant_configured: z.boolean(),
+    jwt_audience_configured: z.boolean(),
+    jwks_cache_seconds: z.number(),
+    graph_client_configured: z.boolean(),
+    organization_resolution: z.object({
+      team_prefixes: z.array(z.string()),
+      sector_prefixes: z.array(z.string()),
+      cache_seconds: z.number(),
+    }),
+    secrets_visible: z.boolean(),
+  }),
   meta: z.object({
     request_id: z.string().optional().nullable(),
   }),
 });
 
 export const adminJwtInspectResponseSchema = z.object({
-  data: z.record(z.unknown()),
-  meta: z.object({
-    request_id: z.string().optional().nullable(),
-  }),
-});
-
-export const adminSecurityUsersResponseSchema = z.object({
-  data: z.object({
-    items: z.array(z.record(z.unknown())),
-    pagination: paginationSchema.optional(),
-  }),
-  meta: z.object({
-    request_id: z.string().optional().nullable(),
-  }),
-});
-
-export const adminSecurityUserResponseSchema = z.object({
   data: z.record(z.unknown()),
   meta: z.object({
     request_id: z.string().optional().nullable(),
@@ -252,6 +257,7 @@ export const adminSecurityRoleResponseSchema = z.object({
 export const adminSecuritySessionsResponseSchema = z.object({
   data: z.object({
     items: z.array(z.record(z.unknown())),
+    pagination: paginationSchema.optional(),
   }),
   meta: z.object({
     request_id: z.string().optional().nullable(),

@@ -9,13 +9,11 @@ use App\Application\DTOs\UpdateCalendarEventInput;
 use App\Application\Services\CalendarAccountReferenceResolver;
 use App\Application\Services\CalendarEventMutationGuard;
 use App\Application\Services\CalendarEventReadModelProjector;
-use App\Application\Services\BlackoutPeriodGraphSyncScheduler;
 use App\Application\Services\AuditTrailService;
-use App\Application\Services\CalendarGlobalGraphSyncScheduler;
+use App\Application\Services\CalendarEventGraphPublicationScheduler;
 use App\Application\Services\CanonicalCalendarEventMapper;
 use App\Application\Services\ConsumerAuthorizationService;
 use App\Application\Services\EventPublicationResolver;
-use App\Application\Services\HomeOfficeGraphSyncScheduler;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\EventType;
 use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
@@ -23,6 +21,7 @@ use App\Support\Utils\CalendarEventGraphMetadata;
 use App\Support\Exceptions\CalendarEventNotFoundException;
 use DateTimeImmutable;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class UpdateCalendarEventHandler
 {
@@ -33,9 +32,7 @@ class UpdateCalendarEventHandler
         private readonly CalendarAccountReferenceResolver $calendarAccountReferenceResolver,
         private readonly CalendarEventMutationGuard $calendarEventMutationGuard,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
-        private readonly HomeOfficeGraphSyncScheduler $homeOfficeGraphSyncScheduler,
-        private readonly BlackoutPeriodGraphSyncScheduler $blackoutPeriodGraphSyncScheduler,
-        private readonly CalendarGlobalGraphSyncScheduler $calendarGlobalGraphSyncScheduler,
+        private readonly CalendarEventGraphPublicationScheduler $graphPublicationScheduler,
         private readonly AuditTrailService $auditTrailService,
         private readonly EventPublicationResolver $eventPublicationResolver,
         private readonly ConsumerAuthorizationService $consumerAuthorizationService,
@@ -56,11 +53,11 @@ class UpdateCalendarEventHandler
         $this->assertOrganizationOverrideAllowed($input->organization, $consumer);
 
         $eventType = $input->has('event_type') ? $input->eventType : $existingEvent->eventType;
-        $this->assertRequiredCalendarAccount($existingEvent, $eventType);
+        $this->assertRequiredCalendarAccount($existingEvent);
         $startsAt = $input->has('starts_at') ? $input->startsAt : $existingEvent->startsAt;
         $endsAt = $input->has('ends_at') ? $input->endsAt : $existingEvent->endsAt;
         $this->assertTimeRangeIsConsistent($startsAt, $endsAt);
-        $this->calendarEventMutationGuard->assertCalendarGlobalPatchHasActiveGraphLink($existingEvent);
+        $this->calendarEventMutationGuard->assertGraphLinkedPatchHasActiveGraphLink($existingEvent);
         [$location, $locations] = $this->resolveLocations($existingEvent, $input);
         $calendarAccount = $existingEvent->calendarAccountId !== null
             ? $this->calendarAccountReferenceResolver->resolveInput(
@@ -122,11 +119,11 @@ class UpdateCalendarEventHandler
             deletedAt: $existingEvent->deletedAt,
         );
 
+        $this->assertGraphPublicationAllowed($event, $consumer);
+
         $updatedEvent = $this->repository->update($event);
         $this->calendarEventReadModelProjector->project($updatedEvent);
-        $this->homeOfficeGraphSyncScheduler->scheduleForUpdatedEvent($existingEvent, $updatedEvent);
-        $this->blackoutPeriodGraphSyncScheduler->scheduleForUpdatedEvent($existingEvent, $updatedEvent);
-        $this->calendarGlobalGraphSyncScheduler->scheduleForUpdatedEvent($existingEvent, $updatedEvent);
+        $this->graphPublicationScheduler->scheduleForUpdatedEvent($existingEvent, $updatedEvent);
         $this->auditTrailService->record(
             sourceSystem: $updatedEvent->sourceSystem,
             operationType: 'calendar_event_update',
@@ -162,29 +159,28 @@ class UpdateCalendarEventHandler
         ]);
     }
 
-    private function assertRequiredCalendarAccount(CalendarEvent $event, EventType $eventType): void
+    private function assertRequiredCalendarAccount(CalendarEvent $event): void
     {
-        $requiresCalendarAccount = ($event->sourceSystem === 'home_office' && $eventType === EventType::HOME_OFFICE)
-            || $eventType === EventType::BLACKOUT_PERIOD
-            || $event->sourceSystem === 'calendar_global';
-
-        if (! $requiresCalendarAccount) {
-            return;
-        }
-
         if ($event->calendarAccountId !== null) {
             return;
         }
 
-        $eventTypeLabel = match ($eventType) {
-            EventType::BLACKOUT_PERIOD => 'blackout_period',
-            EventType::PERSONAL_EVENT => $event->sourceSystem === 'calendar_global' ? 'calendar_global' : 'personal_event',
-            default => 'home_office',
-        };
-
         throw ValidationException::withMessages([
-            'calendar_account_id' => ["The calendar_account_id field is required for {$eventTypeLabel} events."],
+            'calendar_account_id' => ['The calendar_account_id field is required before publishing or updating Graph-backed events.'],
         ]);
+    }
+
+    private function assertGraphPublicationAllowed(CalendarEvent $event, AuthenticatedConsumer $consumer): void
+    {
+        if (! $this->graphPublicationScheduler->requiresGraphPublication($event)) {
+            return;
+        }
+
+        if (in_array('*', $consumer->scopes, true) || in_array('sync.admin', $consumer->scopes, true)) {
+            return;
+        }
+
+        throw new AccessDeniedHttpException('The authenticated consumer is not allowed to publish events to Microsoft Graph.');
     }
 
     private function assertTimeRangeIsConsistent(DateTimeImmutable $startsAt, DateTimeImmutable $endsAt): void

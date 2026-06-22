@@ -97,6 +97,21 @@ class GraphDeltaTokenExpiredSyncTest extends TestCase
         ]);
     }
 
+    public function test_reset_checkpoint_incremental_request_queues_full_sync_instead(): void
+    {
+        Bus::fake();
+        $accountId = $this->seedAccount(requiresResync: true, checkpointStatus: 'reset');
+
+        $accepted = app(SyncAdministrationService::class)->requestIncrementalSync($accountId, 'calendar_global');
+
+        $this->assertSame('sync_full_account', $accepted->operation);
+        $this->assertDatabaseHas('sync_jobs', [
+            'calendar_account_id' => $accountId,
+            'job_type' => 'sync_full_account',
+            'status' => 'pending',
+        ]);
+    }
+
     public function test_reprocess_of_expired_incremental_job_is_blocked(): void
     {
         Bus::fake();
@@ -158,6 +173,54 @@ class GraphDeltaTokenExpiredSyncTest extends TestCase
             'last_sync_error_code' => 'GRAPH_DELTA_TOKEN_EXPIRED',
         ]);
         $this->assertNull(DB::table('sync_checkpoints')->where('calendar_account_id', $accountId)->value('checkpoint_token'));
+    }
+
+    public function test_obsolete_failed_job_command_can_disable_invalid_graph_accounts(): void
+    {
+        $accountId = $this->seedAccount();
+        $oldJobId = $this->seedSyncJob(
+            $accountId,
+            'sync_incremental_account',
+            'failed',
+            errorCode: 'GRAPH_PERMANENT_ERROR',
+            errorMessage: '404 Not Found {"error":{"code":"ErrorInvalidUser","message":"The requested user is invalid."}}',
+            createdAt: now()->subDays(2),
+        );
+        $latestJobId = $this->seedSyncJob(
+            $accountId,
+            'sync_incremental_account',
+            'failed',
+            errorCode: 'GRAPH_PERMANENT_ERROR',
+            errorMessage: '404 Not Found {"error":{"code":"ErrorInvalidUser","message":"The requested user is invalid."}}',
+            createdAt: now()->subDay(),
+        );
+
+        Artisan::call('sync:classify-obsolete-failed-jobs', [
+            '--apply' => true,
+            '--disable-invalid-accounts' => true,
+        ]);
+        $output = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(2, $output['invalid_graph_account_failed_jobs']);
+        $this->assertSame(1, $output['invalid_graph_accounts']);
+        $this->assertSame(1, $output['invalid_graph_obsolete_jobs_marked_superseded']);
+        $this->assertSame(1, $output['invalid_graph_accounts_sync_disabled']);
+        $this->assertDatabaseHas('sync_jobs', [
+            'id' => $oldJobId,
+            'status' => 'superseded',
+            'error_code' => 'GRAPH_INVALID_ACCOUNT',
+        ]);
+        $this->assertDatabaseHas('sync_jobs', [
+            'id' => $latestJobId,
+            'status' => 'failed',
+            'error_code' => 'GRAPH_PERMANENT_ERROR',
+        ]);
+        $this->assertDatabaseHas('calendar_accounts', [
+            'id' => $accountId,
+            'sync_enabled' => false,
+            'checkpoint_status' => 'invalid_account',
+            'last_sync_error_code' => 'GRAPH_INVALID_ACCOUNT',
+        ]);
     }
 
     private function seedAccount(bool $requiresResync = false, string $checkpointStatus = 'valid'): string

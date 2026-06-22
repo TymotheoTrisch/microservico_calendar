@@ -27,6 +27,7 @@ const labels: Record<string, string> = {
   enabled: 'Habilitado',
   disabled: 'Desabilitado',
   resolved: 'Resolvido',
+  seen: 'Visto',
   conflict: 'Conflito',
   unresolved: 'Não resolvido',
   not_applicable: 'Não aplicável',
@@ -36,6 +37,9 @@ const labels: Record<string, string> = {
   degraded: 'Degradado',
   configured: 'Configurado',
   not_configured: 'Não configurado',
+  valid: 'Válido',
+  invalid: 'Inválido',
+  diagnostic: 'Diagnóstico',
 };
 
 const tone: Record<string, string> = {
@@ -56,7 +60,11 @@ const tone: Record<string, string> = {
   active: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   ok: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   configured: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  valid: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   resolved: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  invalid: 'border-red-200 bg-red-50 text-red-700',
+  diagnostic: 'border-amber-200 bg-amber-50 text-amber-800',
+  seen: 'border-teal-200 bg-teal-50 text-teal-700',
   reopened: 'border-amber-200 bg-amber-50 text-amber-800',
   ignored: 'border-slate-200 bg-slate-100 text-slate-700',
   open: 'border-blue-200 bg-blue-50 text-blue-700',
@@ -79,9 +87,4 @@ export function StatusBadge({ value }: StatusBadgeProps) {
       {labels[key] ?? raw}
     </span>
   );
-}
-
-export function formatStatus(value: unknown): string {
-  const raw = String(value ?? 'not_applicable');
-  return labels[raw.toLowerCase()] ?? raw;
 }

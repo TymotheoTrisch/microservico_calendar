@@ -13,6 +13,7 @@ use App\Support\Enums\OrganizationResolutionStatus;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 class CalendarAccountProvisioningService
 {
@@ -23,35 +24,42 @@ class CalendarAccountProvisioningService
         private readonly OrganizationResolverService $organizationResolverService,
         private readonly EntraOrganizationResolverService $entraOrganizationResolverService,
         private readonly AuditTrailService $auditTrailService,
+        private readonly CalendarAccessProfileResolverService $calendarAccessProfileResolverService,
     ) {
     }
 
-    public function findOrCreateByOwnerEmail(
+    public function createByOwnerEmail(
         string $ownerEmail,
         string $sourceSystem,
+        string $calendarAccessProfileCode,
+        bool $syncEnabled,
+        bool $panelAccessEnabled,
+        ?string $panelAccessNotes = null,
         ?OrganizationContextInput $organizationContext = null,
     ): CalendarAccount {
+        $ownerEmail = mb_strtolower(trim($ownerEmail));
         $existing = $this->calendarAccountRepository->findByOwnerEmail($ownerEmail);
 
         if ($existing !== null) {
-            return $this->refreshOrganizationSnapshot($existing, $sourceSystem, $organizationContext);
+            throw new InvalidArgumentException('calendar_account_already_exists');
         }
 
         return Cache::lock(
-            sprintf('calendar-account-bootstrap:%s', $ownerEmail),
+            sprintf('calendar-account-register:%s', $ownerEmail),
             (int) config('services.sync.redis_lock_seconds', 30),
-        )->block(5, function () use ($ownerEmail, $sourceSystem, $organizationContext): CalendarAccount {
+        )->block(5, function () use ($ownerEmail, $sourceSystem, $calendarAccessProfileCode, $syncEnabled, $panelAccessEnabled, $panelAccessNotes, $organizationContext): CalendarAccount {
             $existing = $this->calendarAccountRepository->findByOwnerEmail($ownerEmail);
 
             if ($existing !== null) {
-                return $this->refreshOrganizationSnapshot($existing, $sourceSystem, $organizationContext);
+                throw new InvalidArgumentException('calendar_account_already_exists');
             }
 
+            $profile = $this->calendarAccessProfileResolverService->resolveProfileByCode($calendarAccessProfileCode);
             $snapshot = $this->resolveOrganizationSnapshot($ownerEmail, $sourceSystem, $organizationContext);
             $now = new DateTimeImmutable();
             $account = $this->calendarAccountRepository->create(new CalendarAccount(
                 id: (string) Str::uuid(),
-                sourceSystem: $sourceSystem,
+                sourceSystem: CalendarAccount::GENERAL_SOURCE_SYSTEM,
                 ownerEmail: $ownerEmail,
                 provider: 'microsoft_graph',
                 providerAccountId: null,
@@ -65,12 +73,22 @@ class CalendarAccountProvisioningService
                 organizationResolutionStatus: $snapshot->resolutionStatus,
                 organizationResolutionSource: $snapshot->resolutionSource,
                 organizationResolvedAt: $snapshot->resolvedAt,
-                syncEnabled: true,
+                syncEnabled: $syncEnabled,
                 lastSyncedAt: null,
                 createdAt: $now,
                 updatedAt: $now,
                 deletedAt: null,
             ));
+
+            \App\Infrastructure\Persistence\Models\CalendarAccountModel::query()
+                ->where('id', $account->id)
+                ->update([
+                    'panel_access_enabled' => $panelAccessEnabled,
+                    'panel_access_status' => $panelAccessEnabled ? 'active' : 'disabled',
+                    'calendar_access_profile_id' => (string) $profile->getAttribute('id'),
+                    'panel_access_notes' => $panelAccessNotes,
+                    'updated_at' => $now,
+                ]);
 
             $this->recordResolutionAudit($account, $sourceSystem, $snapshot, true);
 
@@ -218,7 +236,7 @@ class CalendarAccountProvisioningService
             return $this->organizationResolverService->resolve($ownerEmail, $organizationContext);
         }
 
-        if ($sourceSystem === 'calendar_global' && $this->entraOrganizationResolverService->enabled()) {
+        if ($this->entraOrganizationResolverService->enabled()) {
             try {
                 return $this->entraOrganizationResolverService->resolveForOwnerEmail($ownerEmail, $providerAccountId);
             } catch (\Throwable $exception) {

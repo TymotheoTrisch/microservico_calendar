@@ -188,8 +188,8 @@ class EloquentCalendarEventReadModelRepository implements CalendarEventReadModel
                 sourceSystem: (string) $model->getAttribute('source_system'),
                 title: (string) $model->getAttribute('title'),
                 description: $model->getAttribute('description'),
-                startsAt: DateTimeImmutable::createFromInterface($model->getAttribute('starts_at'))->format(DateTimeInterface::ATOM),
-                endsAt: DateTimeImmutable::createFromInterface($model->getAttribute('ends_at'))->format(DateTimeInterface::ATOM),
+                startsAt: $this->dateTimeFromStorage($model, 'starts_at')->format(DateTimeInterface::ATOM),
+                endsAt: $this->dateTimeFromStorage($model, 'ends_at')->format(DateTimeInterface::ATOM),
                 timezone: (string) $model->getAttribute('timezone'),
                 isAllDay: (bool) $model->getAttribute('is_all_day'),
                 status: (string) $model->getAttribute('status'),
@@ -225,8 +225,21 @@ class EloquentCalendarEventReadModelRepository implements CalendarEventReadModel
     private function formatForPersistence(DateTimeImmutable $value): string
     {
         return $value
-            ->setTimezone(new DateTimeZone('UTC'))
-            ->format(DateTimeInterface::ATOM);
+            ->setTimezone(new DateTimeZone((string) config('database.connections.pgsql.timezone', config('app.timezone', 'UTC'))))
+            ->format('Y-m-d H:i:s');
+    }
+
+    private function dateTimeFromStorage(CalendarEventReadModelModel $model, string $attribute): DateTimeImmutable
+    {
+        $raw = $model->getRawOriginal($attribute);
+        $timezone = new DateTimeZone((string) config('database.connections.pgsql.timezone', config('app.timezone', 'UTC')));
+
+        if (is_string($raw) && trim($raw) !== '') {
+            return new DateTimeImmutable($raw, $timezone);
+        }
+
+        return DateTimeImmutable::createFromInterface($model->getAttribute($attribute))
+            ->setTimezone($timezone);
     }
 
     private function normalizeOrganizationCode(?string $value): ?string

@@ -7,17 +7,14 @@ use App\Application\Contracts\CalendarEventRepositoryInterface;
 use App\Application\DTOs\CanonicalCalendarEvent;
 use App\Application\DTOs\CreateCalendarEventInput;
 use App\Application\Services\AuditTrailService;
-use App\Application\Services\BlackoutPeriodGraphSyncScheduler;
 use App\Application\Services\CalendarAccountReferenceResolver;
+use App\Application\Services\CalendarEventGraphPublicationScheduler;
 use App\Application\Services\CalendarEventReadModelProjector;
-use App\Application\Services\CalendarGlobalGraphSyncScheduler;
 use App\Application\Services\CanonicalCalendarEventMapper;
 use App\Application\Services\ConsumerAuthorizationService;
 use App\Application\Services\EventPublicationResolver;
-use App\Application\Services\HomeOfficeGraphSyncScheduler;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
-use App\Domain\CalendarEvent\Enums\EventType;
 use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
 use App\Support\Exceptions\CalendarEventIdempotencyConflictException;
 use App\Support\Utils\CalendarEventGraphMetadata;
@@ -25,6 +22,7 @@ use DateTimeImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class CreateCalendarEventHandler
 {
@@ -34,9 +32,7 @@ class CreateCalendarEventHandler
         private readonly CanonicalCalendarEventMapper $mapper,
         private readonly CalendarAccountReferenceResolver $calendarAccountReferenceResolver,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
-        private readonly HomeOfficeGraphSyncScheduler $homeOfficeGraphSyncScheduler,
-        private readonly BlackoutPeriodGraphSyncScheduler $blackoutPeriodGraphSyncScheduler,
-        private readonly CalendarGlobalGraphSyncScheduler $calendarGlobalGraphSyncScheduler,
+        private readonly CalendarEventGraphPublicationScheduler $graphPublicationScheduler,
         private readonly AuditTrailService $auditTrailService,
         private readonly EventPublicationResolver $eventPublicationResolver,
         private readonly ConsumerAuthorizationService $consumerAuthorizationService,
@@ -70,12 +66,11 @@ class CreateCalendarEventHandler
             calendarAccountId: $input->calendarAccountId,
             ownerEmail: $input->ownerEmail,
             sourceSystem: $sourceSystem,
-            bootstrapByOwnerEmail: true,
             organizationContext: $input->organization,
         );
 
         $resolvedCalendarAccountId = $calendarAccount?->id;
-        $this->assertCalendarAccountRequiredByEventType($input, $resolvedCalendarAccountId, $sourceSystem);
+        $this->assertCalendarAccountRequiredByEventPayload($input, $resolvedCalendarAccountId);
         if ($calendarAccount !== null) {
             $this->consumerAuthorizationService->assertCanAccessAccount($consumer, $calendarAccount, 'events.create');
         }
@@ -100,7 +95,7 @@ class CreateCalendarEventHandler
                 'email' => $calendarAccount->ownerEmail,
                 'name' => $calendarAccount->ownerEmail,
             ] : null,
-            'is_organizer' => $sourceSystem === 'calendar_global' ? true : null,
+            'is_organizer' => null,
         ]);
 
         $event = new CalendarEvent(
@@ -133,6 +128,8 @@ class CreateCalendarEventHandler
             deletedAt: null,
         );
 
+        $this->assertGraphPublicationAllowed($event, $consumer);
+
         try {
             $createdEvent = $this->repository->create($event);
         } catch (UniqueConstraintViolationException $exception) {
@@ -159,9 +156,7 @@ class CreateCalendarEventHandler
         }
 
         $this->calendarEventReadModelProjector->project($createdEvent);
-        $this->homeOfficeGraphSyncScheduler->scheduleForCreatedEvent($createdEvent);
-        $this->blackoutPeriodGraphSyncScheduler->scheduleForCreatedEvent($createdEvent);
-        $this->calendarGlobalGraphSyncScheduler->scheduleForCreatedEvent($createdEvent);
+        $this->graphPublicationScheduler->scheduleForCreatedEvent($createdEvent);
         $this->auditTrailService->record(
             sourceSystem: $sourceSystem,
             operationType: 'calendar_event_create',
@@ -247,33 +242,34 @@ class CreateCalendarEventHandler
         ]);
     }
 
-    private function assertCalendarAccountRequiredByEventType(
+    private function assertCalendarAccountRequiredByEventPayload(
         CreateCalendarEventInput $input,
         ?string $resolvedCalendarAccountId,
-        string $sourceSystem,
     ): void
     {
         if ($resolvedCalendarAccountId !== null) {
             return;
         }
 
-        if ($sourceSystem === 'home_office' && $input->eventType === EventType::HOME_OFFICE) {
+        if ($this->graphPublicationScheduler->metadataRequestsGraphPublication($input->metadata)) {
             throw ValidationException::withMessages([
-                'calendar_account_id' => ['The owner_email or calendar_account_id field is required for home_office events.'],
-                'owner_email' => ['The owner_email or calendar_account_id field is required for home_office events.'],
+                'calendar_account_id' => ['The owner_email or calendar_account_id field is required for Graph-published events.'],
+                'owner_email' => ['The owner_email or calendar_account_id field is required for Graph-published events.'],
             ]);
         }
+    }
 
-        if ($input->eventType === EventType::BLACKOUT_PERIOD || $sourceSystem === 'calendar_global') {
-            $eventTypeLabel = $input->eventType === EventType::BLACKOUT_PERIOD
-                ? 'blackout_period'
-                : 'calendar_global';
-
-            throw ValidationException::withMessages([
-                'calendar_account_id' => ["The owner_email or calendar_account_id field is required for {$eventTypeLabel} events."],
-                'owner_email' => ["The owner_email or calendar_account_id field is required for {$eventTypeLabel} events."],
-            ]);
+    private function assertGraphPublicationAllowed(CalendarEvent $event, AuthenticatedConsumer $consumer): void
+    {
+        if (! $this->graphPublicationScheduler->requiresGraphPublication($event)) {
+            return;
         }
+
+        if (in_array('*', $consumer->scopes, true) || in_array('sync.admin', $consumer->scopes, true)) {
+            return;
+        }
+
+        throw new AccessDeniedHttpException('The authenticated consumer is not allowed to publish events to Microsoft Graph.');
     }
 
     private function assertConsumerCanResolveRequestedAccount(
@@ -286,7 +282,6 @@ class CreateCalendarEventHandler
                 calendarAccountId: null,
                 ownerEmail: $input->ownerEmail,
                 sourceSystem: $sourceSystem,
-                bootstrapByOwnerEmail: false,
             );
 
             if ($existingAccount !== null) {
@@ -295,7 +290,9 @@ class CreateCalendarEventHandler
                 return;
             }
 
-            $this->consumerAuthorizationService->assertCanCreateForOwner($consumer, $input->ownerEmail, 'events.create');
+            throw ValidationException::withMessages([
+                'owner_email' => ['The informed owner_email is not registered as a Calendar Account. Use POST /api/calendar-accounts before creating or syncing events.'],
+            ]);
         }
     }
 

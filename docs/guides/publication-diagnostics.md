@@ -107,6 +107,8 @@ Quando `state=linked` ou `state=updated`, confira tambem `operation_state`:
 | `retrying` | A ultima operacao falhou de forma retryable. | Aguardar backoff ou recuperar rate limit se aplicavel. |
 | `null` | Nao ha operacao acionavel pendente/processando/falhada. | Usar `state` e `graph_link_status` como diagnostico principal. |
 
+Em telas administrativas, `summary.has_failed_operation` representa falha ativa. Quando existir um erro de integracao antigo, mas um job posterior tiver concluido com sucesso, a API deve expor `has_residual_failure=true`, `failure_state=residual` e manter `has_failed_operation=false`. Esse caso e historico operacional para auditoria/troubleshooting, nao uma acao imediata de reparo.
+
 ## Exemplos
 
 ### Evento pendente

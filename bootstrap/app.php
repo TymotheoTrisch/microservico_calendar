@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Middleware\ApplyInternalRateLimit;
+use App\Http\Middleware\ApplyAdminAuthEndpointRateLimit;
+use App\Http\Middleware\ApplyAdminSecurityHeaders;
 use App\Http\Middleware\ApplyAuthEndpointRateLimit;
 use App\Http\Middleware\AuditConsumerRequest;
 use App\Http\Middleware\AuthenticateAdminRequest;
@@ -21,6 +23,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -28,11 +31,20 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->trustProxies(
+            at: '*',
+            headers: SymfonyRequest::HEADER_X_FORWARDED_FOR
+                | SymfonyRequest::HEADER_X_FORWARDED_HOST
+                | SymfonyRequest::HEADER_X_FORWARDED_PORT
+                | SymfonyRequest::HEADER_X_FORWARDED_PROTO,
+        );
         $middleware->api(prepend: [SetRequestContext::class]);
         $middleware->alias([
             'operational.auth' => AuthenticateOperationalRequest::class,
             'app.auth' => AuthenticateAppSession::class,
             'app.auth.rate_limit' => ApplyAuthEndpointRateLimit::class,
+            'admin.auth.rate_limit' => ApplyAdminAuthEndpointRateLimit::class,
+            'admin.security_headers' => ApplyAdminSecurityHeaders::class,
             'internal.origin' => ValidateInternalRequestOrigin::class,
             'internal.rate_limit' => ApplyInternalRateLimit::class,
             'internal.audit' => AuditConsumerRequest::class,

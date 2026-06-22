@@ -8,6 +8,8 @@ use DateTimeImmutable;
 
 final readonly class CalendarAccount
 {
+    public const GENERAL_SOURCE_SYSTEM = 'calendar_platform';
+
     /**
      * @param  array<string, mixed>  $externalIdentifiers
      */

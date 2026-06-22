@@ -95,10 +95,38 @@ class OperationalWriteRoutesAuthTest extends TestCase
             ->postJson('/api/events', $this->eventPayload($outside, 'outside@example.test'))
             ->assertForbidden();
 
-        $globalToken = $this->trustedApplicationUserToken('leader@example.test', 'calendar_global_access', 'global-create');
-        $this->withOperationalToken($globalToken, 'home_office')
-            ->postJson('/api/events', $this->eventPayload($outside, 'outside@example.test'))
+        $ownWriteTeamReadToken = $this->trustedApplicationUserToken('leader@example.test', 'own_write_team_read', 'own-write-team-read-create');
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')
+            ->postJson('/api/events', $this->eventPayload($own, 'leader@example.test'))
             ->assertCreated();
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')
+            ->postJson('/api/events', $this->eventPayload($team, 'team-peer@example.test'))
+            ->assertForbidden();
+        $this->withOperationalToken($ownWriteTeamReadToken, 'home_office')
+            ->postJson('/api/events', $this->eventPayload($outside, 'outside@example.test'))
+            ->assertForbidden();
+    }
+
+    public function test_event_create_does_not_register_missing_calendar_account(): void
+    {
+        $token = $this->trustedApplicationUserToken('leader@example.test', 'own_write_team_sector_write', 'no-bootstrap-create');
+
+        $this->withOperationalToken($token, 'home_office')
+            ->postJson('/api/events', [
+                'owner_email' => 'missing.account@example.test',
+                'event_type' => 'personal_event',
+                'title' => 'Should not bootstrap account',
+                'starts_at' => '2026-04-08T10:00:00Z',
+                'ends_at' => '2026-04-08T11:00:00Z',
+                'timezone' => 'UTC',
+                'is_all_day' => false,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonStructure(['details' => ['owner_email']]);
+
+        $this->assertDatabaseMissing('calendar_accounts', [
+            'owner_email' => 'missing.account@example.test',
+        ]);
     }
 
     public function test_update_respects_profile_write_scope_and_does_not_mutate_outside_scope(): void
@@ -159,15 +187,99 @@ class OperationalWriteRoutesAuthTest extends TestCase
         $this->assertFalse(DB::table('sync_jobs')->where('calendar_event_id', $outside['event_id'])->exists());
     }
 
-    public function test_trusted_application_local_token_is_blocked_for_write_without_explicit_technical_grant(): void
+    public function test_trusted_application_local_token_can_write_with_explicit_technical_grant(): void
     {
         $token = $this->trustedApplicationToken('home_office', ['events.write'], ['events.create', 'events.update', 'events.delete']);
         $accountId = $this->persistCalendarAccount('technical@example.test', 'team-a', 'sector-a');
 
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events', $this->eventPayload($accountId, 'technical@example.test'))
-            ->assertForbidden()
-            ->assertJsonPath('error_code', 'INTERNAL_AUTHORIZATION_OPERATION_FORBIDDEN');
+            ->assertCreated();
+    }
+
+    public function test_external_consumer_cannot_spoof_source_system_from_payload(): void
+    {
+        $token = $this->trustedApplicationToken('external_partner', ['events.write'], ['events.create']);
+        $accountId = $this->persistCalendarAccount('spoof@example.test', 'team-a', 'sector-a');
+
+        $eventId = (string) $this->withOperationalToken($token, 'external_partner')
+            ->postJson('/api/events', [
+                ...$this->eventPayload($accountId, 'spoof@example.test'),
+                'source_system' => 'calendar_global',
+            ])
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->assertSame(
+            'external_partner',
+            DB::table('calendar_events')->where('id', $eventId)->value('source_system'),
+        );
+    }
+
+    public function test_external_consumer_cannot_use_disallowed_graph_publication_profile(): void
+    {
+        $token = $this->trustedApplicationToken('external_partner', ['events.write'], ['events.create']);
+        $accountId = $this->persistCalendarAccount('graph-blocked@example.test', 'team-a', 'sector-a');
+
+        $this->withOperationalToken($token, 'external_partner')
+            ->postJson('/api/events', [
+                ...$this->eventPayload($accountId, 'graph-blocked@example.test'),
+                'metadata' => ['graph_publication_profile' => 'calendar_event'],
+            ])
+            ->assertForbidden();
+
+        $this->assertDatabaseMissing('calendar_events', [
+            'owner_email' => 'graph-blocked@example.test',
+            'title' => 'Operational write create',
+        ]);
+    }
+
+    public function test_trusted_application_token_does_not_bypass_account_grants(): void
+    {
+        $token = $this->trustedApplicationToken('restricted_partner', ['events.write'], ['events.create']);
+        DB::table('api_consumers')
+            ->where('consumer_id', 'restricted_partner')
+            ->update(['allow_all_accounts' => false, 'updated_at' => now()]);
+
+        $accountId = $this->persistCalendarAccount('restricted-target@example.test', 'team-a', 'sector-a');
+
+        $this->withOperationalToken($token, 'restricted_partner')
+            ->postJson('/api/events', $this->eventPayload($accountId, 'restricted-target@example.test'))
+            ->assertForbidden();
+
+        $this->assertDatabaseMissing('calendar_events', [
+            'owner_email' => 'restricted-target@example.test',
+            'title' => 'Operational write create',
+        ]);
+    }
+
+    public function test_generic_consumer_can_create_available_home_office_event_when_authorized(): void
+    {
+        $token = $this->trustedApplicationToken('external_partner', ['events.write', 'sync.admin'], ['events.create']);
+        $accountId = $this->persistCalendarAccount('available@example.test', 'team-a', 'sector-a');
+
+        $eventId = (string) $this->withOperationalToken($token, 'external_partner')
+            ->postJson('/api/events', [
+                ...$this->eventPayload($accountId, 'available@example.test'),
+                'event_type' => 'home_office',
+                'is_all_day' => true,
+                'starts_at' => '2026-04-08T00:00:00Z',
+                'ends_at' => '2026-04-09T00:00:00Z',
+                'show_as' => 'free',
+                'metadata' => ['graph_publication_profile' => 'presence'],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.source_system', 'external_partner')
+            ->assertJsonPath('data.event_type', 'home_office')
+            ->json('data.id');
+
+        $this->assertSame('free', DB::table('calendar_events')->where('id', $eventId)->value('show_as'));
+        $this->assertTrue(
+            DB::table('sync_jobs')
+                ->where('job_type', 'graph_home_office_create')
+                ->where('payload->event_id', $eventId)
+                ->exists(),
+        );
     }
 
     private function trustedApplicationUserToken(
@@ -246,7 +358,7 @@ class OperationalWriteRoutesAuthTest extends TestCase
             'status' => 'active',
             'idempotency_key' => 'operational-write-'.(string) Str::uuid(),
             'external_reference' => 'external-'.(string) Str::uuid(),
-            'metadata' => json_encode([], JSON_THROW_ON_ERROR),
+            'metadata' => json_encode(['graph_publication_profile' => 'none'], JSON_THROW_ON_ERROR),
             'location' => null,
             'locations' => null,
             'attendees' => null,
@@ -447,6 +559,9 @@ class OperationalWriteRoutesAuthTest extends TestCase
             'timezone' => 'UTC',
             'is_all_day' => false,
             'idempotency_key' => 'operational-write-'.(string) Str::uuid(),
+            'metadata' => [
+                'graph_publication_profile' => 'none',
+            ],
         ];
     }
 

@@ -5,6 +5,7 @@ namespace App\Support\Http;
 use App\Support\Exceptions\CalendarEventNotFoundException;
 use App\Support\Exceptions\CalendarEventIdempotencyConflictException;
 use App\Support\Exceptions\CalendarAccountNotFoundException;
+use App\Support\Exceptions\CalendarSearchFilterNotFoundException;
 use App\Support\Exceptions\SyncJobNotFoundException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
@@ -81,6 +82,19 @@ class ApiErrorResponse
                 message: 'The requested calendar account was not found.',
                 errorCode: 'CALENDAR_ACCOUNT_NOT_FOUND',
                 status: 404,
+            );
+        }
+
+        if ($throwable instanceof CalendarSearchFilterNotFoundException) {
+            return self::make(
+                request: $request,
+                message: $throwable->safeMessage(),
+                errorCode: $throwable->errorCode(),
+                status: 404,
+                details: [
+                    'filter' => $throwable->filter,
+                    'value' => $throwable->value,
+                ],
             );
         }
 

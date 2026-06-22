@@ -61,6 +61,8 @@ O modo operacional atual separa acesso tecnico e contas Outlook. `admin_users` g
 
 O token Entra bruto nao e persistido. A tabela `admin_sessions` guarda apenas `token_hash`, validade, revogacao e metadados operacionais. Para sessoes `entra_calendar_account`, o middleware reidrata a Conta Outlook e o perfil a partir do banco; se `panel_access_enabled`, `panel_access_status` ou o perfil deixarem de permitir acesso, a sessao e bloqueada/revogada.
 
+Por padrao, a sessao admin e transportada somente por cookie `HttpOnly` definido pela Admin API. `Authorization: Bearer` para rotas `/api/admin/*` deve permanecer desabilitado (`ADMIN_ALLOW_AUTHORIZATION_HEADER=false`) fora de testes de compatibilidade controlados.
+
 Variaveis backend:
 
 ```env
@@ -73,6 +75,7 @@ ADMIN_ENTRA_EXPECTED_AUDIENCE=...
 ADMIN_ENTRA_JWKS_CACHE_SECONDS=3600
 ADMIN_SESSION_TTL_MINUTES=480
 ADMIN_SESSION_REFRESH_GRACE_MINUTES=15
+ADMIN_ALLOW_AUTHORIZATION_HEADER=false
 ```
 
 Variaveis frontend:
@@ -133,6 +136,8 @@ Acesse `/admin/security/operational-token-test`. Informe o `source_system`, o `c
 
 O painel nao persiste nem exibe o `id_token`, o token opaco ou o `client_secret`. O segredo e limpo do formulario apos uma emissao bem-sucedida. Essa tela e uma ferramenta de teste; uma integracao de producao deve guardar e usar sua credencial no backend consumidor.
 
+Por seguranca, o backend tambem protege essa rota com `admin.tokens.manage`, rate limit proprio e a flag `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED`. Em `APP_ENV=production`, a flag deve permanecer desligada salvo durante uma janela operacional controlada.
+
 Crie ou rotacione a credencial local usada no teste com:
 
 ```powershell
@@ -160,7 +165,7 @@ Checklist para o TI no App Registration usado pelo SPA do painel:
 
 O token enviado nesse teste e um `id_token` humano cujo `aud` deve ser o client ID do SPA. Nao use o access token de `client_credentials` para Microsoft Graph, pois ele representa a aplicacao, possui audience do Graph e nao identifica o usuario.
 
-Para a autorizacao local funcionar, o email do usuario autenticado deve corresponder a uma `calendar_accounts.owner_email` ativa, com `sync_enabled=true`, sem exclusao e com `calendar_access_profile_id` definido. A credencial local tambem deve estar ativa e corresponder ao `source_system` informado.
+Para a autorizacao local funcionar, o email do usuario autenticado deve corresponder a uma `calendar_accounts.owner_email` ativa, com `sync_enabled=true`, sem exclusao e com `calendar_access_profile_id` definido. A credencial local tambem deve estar ativa e corresponder ao `source_system` informado para auditoria/autorizacao da requisicao; esse valor nao separa contas Outlook por origem.
 
 Primeira carga:
 
@@ -171,12 +176,8 @@ docker compose exec -T app php artisan admin:bootstrap-user --email=admin@empres
 docker compose exec -T app php artisan admin:list-users
 ```
 
-Rotas locais de seguranca:
+Rotas administrativas de seguranca expostas no painel:
 
-- `GET /api/admin/security/users`, `GET /api/admin/security/users/{id}`
-- `POST /api/admin/security/users`, `PATCH /api/admin/security/users/{id}`
-- `POST /api/admin/security/users/{id}/reset-password`
-- `POST /api/admin/security/users/{id}/disable`, `POST /api/admin/security/users/{id}/enable`
 - `GET /api/admin/security/roles`, `GET /api/admin/security/roles/{id}`
 - `PATCH /api/admin/security/roles/{id}/permissions`
 - `GET /api/admin/security/calendar-access-profiles`
@@ -184,7 +185,7 @@ Rotas locais de seguranca:
 - `POST /api/admin/security/jwt/inspect`
 - `POST /api/admin/auth/refresh`
 
-O frontend armazena `expires_at`, renova a sessao antes de expirar e, em `401`, tenta refresh uma vez antes de limpar a sessao. Mudancas em acesso/perfil da Conta Outlook revogam sessoes dessa conta, entao a proxima request deve pedir novo login. Guardrails: nao e permitido desabilitar o ultimo `platform_admin` ativo nem remover sua ultima role `platform_admin`. Senhas e tokens nunca sao retornados pela API.
+O frontend armazena `expires_at`, renova a sessao antes de expirar e, em `401`, tenta refresh uma vez antes de limpar a sessao. Mudancas em acesso/perfil da Conta Outlook revogam sessoes dessa conta, entao a proxima request deve pedir novo login. O acesso local/bootstrap fica restrito a primeira carga e emergencia via configuracao/comandos operacionais, nao como tela do painel. Senhas e tokens nunca sao retornados pela API.
 
 Quando `admin_users.must_change_password=true`, o login e `GET /api/admin/auth/me` retornam essa flag. O backend bloqueia rotas operacionais com `403` e codigo `PASSWORD_CHANGE_REQUIRED`, permitindo apenas `GET /api/admin/auth/me`, `POST /api/admin/auth/change-password`, `POST /api/admin/auth/logout` e refresh de sessao. A troca valida a senha atual, exige senha forte, impede reutilizar a senha atual, limpa a flag, atualiza `password_changed_at`, revoga outras sessoes do mesmo usuario e audita `admin_password_changed`.
 
@@ -225,7 +226,6 @@ Permissoes atuais:
 - `admin.sync.execute`
 - `admin.tokens.manage`
 - `admin.consumers.manage`
-- `admin.users.manage`
 - `admin.roles.manage`
 - `admin.calendar_access.manage`
 - `admin.sessions.manage`
@@ -242,6 +242,54 @@ Roles padrao sincronizadas por `admin:sync-roles`:
 
 ## 5. Modulos disponiveis
 
+### Mapa das telas
+
+Todas as telas protegidas usam sessao administrativa, permissao explicita e
+dados locais da Admin API. O painel nao consulta Microsoft Graph diretamente em
+telas de leitura. As consultas do frontend atualizam automaticamente a cada 30s
+somente enquanto a tela estiver aberta/montada; abas em background nao fazem
+polling.
+
+| Tela | Rota frontend | Permissao de menu | Finalidade |
+| --- | --- | --- | --- |
+| Login | `/admin/login` | publica | Autenticar via bootstrap/local ou Entra e emitir sessao administrativa opaca. |
+| Troca de senha | `/admin/change-password` | sessao autenticada | Trocar senha quando `must_change_password=true`; demais rotas ficam bloqueadas ate concluir. |
+| Visao geral | `/admin/dashboard` | `admin.dashboard.read` | Resumo operacional executivo com indicadores de eventos, jobs, sync, reconciliacao e atencoes atuais. |
+| Eventos | `/admin/events` | `admin.events.read` | Buscar eventos canonicos locais, publication state, operation state, organizacao e registros excluidos. |
+| Detalhe do evento | `/admin/events/{eventId}` | `admin.events.read` | Investigar um evento, publication diagnostics, telemetry, jobs, erros, auditoria e reconciliacao do evento. |
+| Contas Outlook | `/admin/graph/accounts` | `admin.graph.read` | Gerenciar contas Outlook locais, sync, acesso ao painel, perfil de calendario e snapshots organizacionais. |
+| Organizacao | `/admin/organization` | `admin.sync.read` | Ver equipes e setores derivados dos snapshots locais das contas. |
+| Sincronizacao | `/admin/sync-status` | `admin.sync.read` | Acompanhar estado atual de sync por conta, checkpoints, ultimo job por conta e atencoes filtradas. |
+| Jobs | `/admin/jobs` | `admin.jobs.read` | Listar trabalhos operacionais, indicadores sobre todos os registros filtrados, reprocessar falhas e marcar falhas como vistas. |
+| Detalhe do job | `/admin/jobs/{syncJobId}` | `admin.jobs.read` | Ver payload sanitizado, timeline, evento/conta relacionados, erros de integracao e auditoria do job. |
+| Reconciliação | `/admin/reconciliation` | `admin.reconciliation.read` | Listar achados atuais de consistencia entre evento local, links Graph, jobs, checkpoints e diagnostics. |
+| Detalhe da reconciliação | `/admin/reconciliation/{findingId}` | `admin.reconciliation.read` | Ver evidencia do achado, evento/conta/job relacionados e executar ou ignorar acao segura. |
+| Erros | `/admin/integration-errors` | `admin.audit.read` | Consultar historico de falhas de integracao, resolver/marcar como visto e correlacionar com entidade relacionada. |
+| Saude | `/admin/health` | `admin.health.read` | Ver readiness local de API, banco, fila, cache e configuracao sem chamar Graph real. |
+| Auditoria | `/admin/audit-logs` | `admin.audit.read` | Consultar trilha operacional e de seguranca, request/correlation ids, entidade, status, erro e duracao. |
+| Consumers | `/admin/consumers` | `admin.consumers.manage` | Cadastrar e manter consumers operacionais, scopes, operations, grants e credenciais locais. |
+| Entra | `/admin/entra` | `admin.health.read` | Ver configuracao sanitizada de tenant, audience, JWKS, Graph client e regras organizacionais. |
+| Perfis de calendario | `/admin/security/roles` | `admin.security.read` | Consultar roles tecnicas e gerenciar perfis funcionais de acesso a calendarios. |
+| Sessoes | `/admin/security/sessions` | `admin.security.read` | Consultar sessoes administrativas e revogar sessoes quando permitido. |
+| Validar token | `/admin/security/jwt` | `admin.security.read` | Inspecionar token opaco admin por hash local ou decodificar JWT sem validar assinatura e sem persistir token bruto. |
+| Teste auth usuario | `/admin/security/operational-token-test` | `admin.tokens.manage` | Testar o grant operacional `trusted_application_user` contra `/api/auth/token` e `/api/auth/me`. |
+
+### Erros, Jobs e Reconciliação
+
+As tres telas se complementam:
+
+- **Erros** e historico de falhas tecnicas de integracao. Um erro pode estar
+  resolvido ou ser apenas evidencia passada.
+- **Jobs** e a trilha operacional de trabalho assincrono. O job continua no
+  historico mesmo apos sucesso posterior, reprocessamento ou visto manual.
+- **Reconciliação** e estado atual de consistencia. Um achado deve ficar aberto
+  somente enquanto o problema ainda for atual; quando um job posterior corrige o
+  estado ou um delete Graph conclui, o achado deve ser resolvido.
+
+Use **Erros** para saber qual chamada falhou, **Jobs** para saber qual trabalho
+foi executado/reprocessado, e **Reconciliação** para saber o que ainda exige
+acao operacional no estado atual.
+
 ### Dashboard operacional
 
 Rota frontend: `/admin/dashboard`
@@ -253,9 +301,15 @@ Mostra:
 - status geral;
 - total de eventos monitorados;
 - jobs pendentes;
-- jobs com falha;
-- contas Graph;
-- ultima sincronizacao.
+- jobs com falha atual;
+- contas Outlook/Graph;
+- indicadores de reconciliacao;
+- ultima sincronizacao conhecida.
+
+O indicador de jobs com falha deve representar erro atual: para sync de conta,
+so entra quando o ultimo job relevante da conta ainda falhou e a conta esta com
+sync ativo. Falhas historicas que foram superadas por sucesso posterior ou por
+sync desativado nao devem manter atencao aberta.
 
 ### Health
 
@@ -294,6 +348,17 @@ Filtros:
 - busca textual;
 - incluir excluidos.
 
+Ordenacao server-side:
+
+- `title`;
+- `owner_email`;
+- `starts_at`;
+- `source_system`;
+- `status`;
+- `event_type`;
+- `publication_state`;
+- `team_name`.
+
 Uso principal: localizar eventos com falha, pendencia de publicacao, divergencia de link Graph ou dados organizacionais.
 
 ### Detalhe e telemetry de evento
@@ -323,38 +388,53 @@ Funciona para evento soft-deleted quando o registro ainda existe no banco.
 
 Rota frontend: `/admin/sync-status`
 
-API: `GET /api/admin/sync-status`
+APIs:
+
+- `GET /api/admin/sync-status`: resumo operacional leve, ultimo job global e
+  amostra de jobs reprocessaveis.
+- `GET /api/admin/sync-status/accounts`: tabela paginada de contas, resumo e
+  opcoes de filtro da tela.
 
 Mostra localmente:
 
 - jobs pendentes;
-- jobs com falha;
-- ultimo job;
-- status por conta;
+- status por conta paginado;
+- ultimo job por conta;
+- checkpoint por conta;
+- contas sem atencao;
+- contas com falha atual;
 - jobs reprocessaveis.
+
+Essa tela lista contas, nao jobs avulsos. Os indicadores da tabela sao
+calculados pela Admin API sobre todos os registros que batem com os filtros
+atuais, nao apenas sobre a pagina visivel. Por padrao, a listagem mostra contas
+com sync ativo; o filtro de Sync permite incluir contas inativas para auditoria.
+Contas com `sync_enabled=false` nao devem manter falha atual no indicador de
+atencao, ainda que exista erro historico.
 
 ### Calendar Accounts / Graph Accounts
 
 Rota frontend: `/admin/graph/accounts`
 
-API: `GET /api/admin/calendar-accounts`
+APIs:
+
+- `GET /api/admin/calendar-accounts`
+- `POST /api/admin/calendar-accounts`
+- `PATCH /api/admin/calendar-accounts/{id}`
 
 Mostra:
 
 - owner email;
 - source system;
-- provider;
-- status de sync;
+- perfil de calendario e login no painel;
+- status operacional de sync;
 - ultimo sync;
 - team/sector snapshot;
 - status de resolucao organizacional;
-- ultimo job associado;
-- acesso administrativo resolvido para a conta;
-- usuarios administrativos que podem ler;
-- usuarios administrativos que podem editar;
-- origem do acesso: propria conta, equipe, setor ou `platform_admin`.
 
 O painel nao trata `admin_users` como usuarios Outlook. `admin_users` sao identidades tecnicas locais/bootstrap; `calendar_accounts` sao as mailboxes/calendarios Outlook operacionais e tambem a entidade funcional de governanca. A governanca de leitura/escrita e resolvida por `calendar_accounts.calendar_access_profile_id`, com `panel_access_enabled` controlando login humano via Entra.
+
+O cadastro da Conta Outlook pode ser criado pelo painel em `POST /api/admin/calendar-accounts`; essa rota cria a conta local geral da plataforma, associa o perfil de calendario e solicita um sync completo inicial. O painel nao diferencia Calendar Global e Home Office no cadastro da conta. O cadastro existente e atualizado por `PATCH /api/admin/calendar-accounts/{id}`. Essa rota ajusta `sync_enabled`, `panel_access_enabled`, `panel_access_status`, `calendar_access_profile` e `panel_access_notes` sem executar sync. As rotas `sync-full`, `sync-incremental`, `sync-range` e `recover` ficam restritas a criar jobs operacionais. A listagem normal mostra contas com `sync_enabled=true`; use o filtro de status para ver contas inativas.
 
 ### Jobs e reprocessamento
 
@@ -364,9 +444,21 @@ APIs:
 
 - `GET /api/admin/jobs`
 - `GET /api/admin/jobs/{syncJobId}`
+- `POST /api/admin/jobs/{syncJobId}/acknowledge`
 - `POST /api/admin/jobs/{syncJobId}/reprocess`
 
 Jobs com `status=failed` exibem acao de reprocessamento. A acao agenda novo job via pipeline existente e registra auditoria pelo servico de sync. Jobs `completed` ou `processing` nao sao reprocessados automaticamente para evitar duplicidade operacional.
+
+A listagem de jobs retorna resumo operacional e indicadores calculados sobre
+todos os registros que correspondem aos filtros atuais, nao somente sobre a
+pagina visivel. Jobs falhos podem ser marcados como **Visto**; isso preserva a
+trilha historica em `sync_jobs`, mas remove o job de `summary.failed` e
+`summary.reprocessable`. Quando `status=failed`, a tela permite filtrar por
+falhas vistas ou nao vistas.
+
+A listagem nao expõe `payload`; use o detalhe do job para diagnostico completo.
+O backend pode carregar dados internos necessarios para calcular campos
+derivados, mas responses devem continuar sanitizadas.
 
 A tela de detalhe do job mostra:
 
@@ -401,6 +493,19 @@ Permissoes:
 - `admin.reconciliation.ignore`
 
 O modulo mostra cards executivos, alertas, status do scheduler, status de auto-repair, filtros rapidos e achados persistidos de consistencia operacional entre evento local, event_link, jobs, checkpoints e diagnostics. A tela de detalhe do evento tambem exibe uma secao **Reconciliação** dentro da telemetry.
+
+A reconciliacao e individual por evento. Jobs de sync incremental atualizam o
+read model local da conta, mas os achados sao criados ao analisar cada evento e
+cruzar evento local, `event_links`, jobs Graph associados ao `event_id`,
+checkpoints e diagnostics. O campo **ultimo job** usa tempo operacional do job
+(`finished_at`, `started_at`, `created_at`) e nao `updated_at`, para que acoes
+administrativas como marcar visto nao facam um job antigo parecer o mais
+recente.
+
+O codigo `failed_operation` representa falha atual de operacao Graph ligada ao
+evento. Falhas historicas nao devem permanecer abertas quando uma operacao
+posterior concluiu com sucesso ou quando o evento foi deletado, o link Graph
+esta `deleted` e o delete Graph concluiu.
 
 Lifecycle:
 
@@ -477,17 +582,36 @@ Regras:
 
 Rota frontend: `/admin/integration-errors`
 
-API: `GET /api/admin/integration-errors`
+API:
 
-Mostra erros locais de integracao, mensagens sanitizadas e payload mascarado. Tokens, secrets e headers sensiveis nao devem aparecer.
+- `GET /api/admin/integration-errors`
+- `POST /api/admin/integration-errors/{id}/resolve`
+
+Mostra erros locais de integracao e mensagens sanitizadas, com resumo operacional,
+detalhes do registro e filtros por situacao, retentativa, origem, provider,
+operacao, entidade e codigo. O filtro `status` aceita `open` para erros sem
+`resolved_at` e `resolved` para erros resolvidos.
+
+Na listagem, erros ligados a `calendar_account` exibem a conta Outlook
+relacionada por `related_account.owner_email`/`display_name`; o UUID tecnico da
+entidade fica no modal de detalhes. A acao de resolver marca o erro como visto
+preenchendo `resolved_at` e registra auditoria em `audit_logs` com
+`operation_type=admin_integration_error_mark_seen`.
+
+A listagem nao inclui `payload`; contexto tecnico completo deve ficar em
+detalhes/telemetria correlacionada. Tokens, secrets e headers sensiveis nao
+devem aparecer.
 
 ### Audit Logs
 
 Rota frontend: `/admin/audit-logs`
 
-API: `GET /api/admin/audit-logs`
+APIs:
 
-Mostra:
+- `GET /api/admin/audit-logs`
+- `GET /api/admin/audit-logs/{auditLogId}`
+
+A listagem mostra resumo operacional paginado sem `metadata` completo:
 
 - request_id;
 - correlation_id;
@@ -498,15 +622,28 @@ Mostra:
 - status;
 - duracao;
 - erro;
-- metadata sanitizada.
+
+O modal de detalhes busca o registro individual por `GET /api/admin/audit-logs/{auditLogId}` e carrega `metadata`
+sanitizado sob demanda. Isso evita transportar JSON tecnico completo em cada linha da listagem.
+
+`duration_ms` pode aparecer vazio quando o ponto que gravou a auditoria nao mediu
+duracao da operacao. A tela identifica esses registros como `Nao medido` e
+permite filtrar por duracao medida ou nao medida.
 
 ### Consumers e grants
 
 Rota frontend: `/admin/consumers`
 
-API: `GET /api/admin/consumers`
+APIs:
 
-Mostra leitura dos consumers persistidos:
+- `GET /api/admin/consumers`
+- `POST /api/admin/consumers`
+- `PATCH /api/admin/consumers/{id}`
+- `GET /api/admin/consumers/{id}/credentials`
+- `POST /api/admin/consumers/{id}/credentials`
+- `POST /api/admin/consumers/{id}/credentials/{credentialId}/revoke`
+
+Mostra e permite editar os consumers persistidos:
 
 - consumer_id;
 - entra_app_id;
@@ -517,7 +654,15 @@ Mostra leitura dos consumers persistidos:
 - operations;
 - grants.
 
-Gestao mutavel via painel ainda nao existe; use `php artisan consumers:sync-from-config --apply` para bootstrap.
+A listagem permite filtrar consumers por status, origem e alcance
+(`all_accounts` ou limitado por grants). A edicao preserva `consumer_id` e
+organiza cadastro, estado, scopes, operations e grants em secoes separadas.
+
+O `consumer_id` nao e editavel pelo painel para preservar credenciais, sessoes e auditoria existentes. O bootstrap inicial ainda pode ser feito por `php artisan consumers:sync-from-config --apply`.
+
+Credenciais locais podem ser criadas e revogadas pelo painel. O
+`client_secret` e exibido somente na criacao; depois disso a API retorna apenas
+metadados e nunca retorna `secret_hash` ou segredo bruto.
 
 ### Organizacao/equipes/setores
 
@@ -544,14 +689,26 @@ Mostra apenas informacoes sanitizadas:
 
 ### Seguranca administrativa
 
+Rotas frontend:
+
+- `/admin/security/roles`
+- `/admin/security/sessions`
+- `/admin/security/jwt`
+- `/admin/security/operational-token-test`
+
 APIs:
 
-- `GET /api/admin/security/users`
 - `GET /api/admin/security/sessions`
+- `POST /api/admin/security/sessions/{id}/revoke`
 - `GET /api/admin/security/roles`
 - `GET /api/admin/security/calendar-access-profiles`
+- `POST /api/admin/security/calendar-access-profiles`
+- `PATCH /api/admin/security/calendar-access-profiles/{id}`
+- `POST /api/admin/security/jwt/inspect`
+- `POST /api/auth/token`
+- `GET /api/auth/me`
 
-Essas rotas exigem `admin.security.read`. Elas retornam usuarios, sessoes e roles locais sem expor tokens, hashes ou segredos.
+As rotas de leitura exigem `admin.security.read`. Criacao, edicao e ativacao/desativacao de perfil exigem `admin.calendar_access.manage`. Elas retornam sessoes, roles tecnicas e perfis funcionais sem expor tokens, hashes ou segredos.
 
 `POST /api/admin/security/jwt/inspect` tambem exige `admin.security.read` e serve para suporte: identifica token opaco de sessao admin por hash local ou decodifica claims de JWT Entra/Graph sem persistir nem retornar o token bruto. JWTs aparecem como `decoded_unverified`, porque a inspecao e diagnostica; a validacao real de assinatura continua nos middlewares de autenticacao.
 
@@ -561,15 +718,17 @@ Cada `calendar_account` pode receber acesso ao painel e um perfil de acesso a co
 - `own_read_write`: le e executa acoes somente na propria conta.
 - `own_write_team_sector_read`: le/escreve a propria conta e visualiza equipe/setor.
 - `own_write_team_sector_write`: le/escreve a propria conta e equipe/setor.
-- `calendar_global_access`: todos os calendarios, com leitura e operacao.
+- `own_write_team_read`: propria escrita + equipe leitura.
+- `global_read_write`: le/escreve todas as Contas Outlook, sem depender de equipe/setor.
 
-Conta propria e a propria `calendar_accounts.id` autenticada. Escopo de equipe/setor compara os snapshots locais `team_code` e `sector_code` da conta Outlook autenticada com a conta alvo. Se a conta nao tiver perfil, `own`, `team` e `sector` nao concedem acesso. `calendar_global_access` e o perfil global de calendario; `platform_admin` e somente role tecnica local/bootstrap.
+Conta propria e a propria `calendar_accounts.id` autenticada. Escopo de equipe/setor compara os snapshots locais `team_code` e `sector_code` da conta Outlook autenticada com a conta alvo. Se a conta nao tiver perfil, `own`, `team` e `sector` nao concedem acesso. `own_write_team_read` concede leitura de equipe sem ampliar escrita para fora da propria conta. `global_read_write` e um perfil funcional de Conta Outlook para operacao global de calendario; `platform_admin` continua sendo somente role tecnica local/bootstrap.
 
-O perfil e atribuido pela acao **Editar login e perfil da Conta Outlook** na tela **Contas Outlook**. Essa acao grava em `calendar_accounts.panel_access_enabled`, `panel_access_status` e `calendar_access_profile_id`. O checkbox de login controla apenas se a Conta Outlook pode entrar no painel via Entra ID; o perfil de calendario controla quais contas Outlook a conta autenticada pode visualizar ou operar. A tela **Acesso local/bootstrap** nao cria nem governa usuarios Outlook. Roles tecnicas continuam controlando bootstrap local e nao aparecem no dropdown de perfis de calendario.
+Perfis de calendario sao gerenciados na tela **Perfis de calendario**, com busca, ordenacao, paginacao, criacao, edicao e ativacao/desativacao. Um perfil so pode ser desativado quando `accounts_count=0`; perfis desativados nao aparecem no dropdown de atribuicao e nao concedem permissoes.
+
+O perfil e atribuido pela acao **Editar cadastro** na tela **Contas Outlook**. Essa acao grava em `calendar_accounts.sync_enabled`, `panel_access_enabled`, `panel_access_status`, `calendar_access_profile_id` e `panel_access_notes`. O checkbox de login controla apenas se a Conta Outlook pode entrar no painel via Entra ID; o perfil de calendario controla quais contas Outlook a conta autenticada pode visualizar ou operar. Nao existe tela de Acesso local no painel; bootstrap local permanece apenas para emergencia operacional. Roles tecnicas continuam controlando bootstrap local e nao aparecem no dropdown de perfis de calendario.
 
 Separacao de autorizacao:
 
-- `admin.users.manage`: cria/edita dados basicos do usuario administrativo, status e senha local.
 - `admin.roles.manage`: altera roles administrativas do painel.
 - `admin.calendar_access.manage`: altera acesso ao painel e perfil de calendario diretamente em Contas Outlook.
 
@@ -639,13 +798,13 @@ Pode ser ausencia real de dados locais. As telas de leitura nao executam bootstr
 
 ## 10. Limitacoes atuais
 
-- Consumers/grants sao read-only no painel.
 - Configuracao Entra e read-only e sanitizada.
-- Jobs possuem detalhe dedicado, timeline, payload sanitizado e reprocessamento controlado.
+- Jobs possuem listagem leve e detalhe dedicado com timeline, payload sanitizado e reprocessamento controlado.
 - Acoes de sync por conta e reidratacao de evento dependem do worker; em ambiente local com fila `sync`, a execucao pode ocorrer imediatamente.
-- Nao ha CRUD HTTP admin para consumers ou grants.
+- Credenciais de consumers exibem o segredo bruto somente no momento da criacao; depois disso o painel mostra apenas metadados.
+- Acoes de reconciliacao continuam restritas a reparos seguros; recriacao cega de evento Graph e sobrescrita local permanecem bloqueadas.
 
 ## 11. Proximos passos
 
-1. CRUD admin de consumers e grants com auditoria.
-2. Exportacao de diagnostico sanitizado para suporte.
+1. Exportacao de diagnostico sanitizado para suporte.
+2. Relatorios operacionais consolidados por conta/equipe/setor.

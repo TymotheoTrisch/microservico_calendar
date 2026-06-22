@@ -1,34 +1,45 @@
 import axios, { AxiosError } from 'axios';
 import { ZodError } from 'zod';
-import { clearSession, getStoredSession, storeSession } from '../auth/authStorage';
+import { clearAdminSession, refreshAdminSession } from '../auth/adminSessionManager';
 import type { AdminApiError } from '../types/api';
 import { loginResponseSchema } from '../schemas/authSchemas';
 
 const baseURL = import.meta.env.VITE_ADMIN_API_BASE_URL ?? 'http://localhost:48080/api/admin';
+const timeoutMs = Number(import.meta.env.VITE_ADMIN_API_TIMEOUT_MS ?? '30000');
+
+export type RequestMetric = {
+  method: string;
+  url: string;
+  status: number;
+  durationMs: number;
+};
+
+type TimedRequestConfig = { _startedAt?: number; method?: string; url?: string };
 
 export const httpClient = axios.create({
   baseURL,
-  timeout: 10000,
+  timeout: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30000,
+  withCredentials: true,
   headers: {
     Accept: 'application/json',
   },
 });
 
 httpClient.interceptors.request.use((config) => {
-  const token = getStoredSession()?.token;
-
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
+  (config as TimedRequestConfig)._startedAt = performance.now();
 
   return config;
 });
 
-let refreshPromise: Promise<string | null> | null = null;
-
 httpClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    emitRequestMetric(response.config as TimedRequestConfig, response.status);
+    return response;
+  },
   async (error) => {
+    if (error instanceof AxiosError && error.config) {
+      emitRequestMetric(error.config as TimedRequestConfig, error.response?.status ?? 0);
+    }
     if (error instanceof AxiosError && error.response?.status === 403 && error.response.data?.error?.code === 'PASSWORD_CHANGE_REQUIRED') {
       window.location.assign('/admin/change-password');
       throw error;
@@ -41,57 +52,62 @@ httpClient.interceptors.response.use(
     const originalRequest = error.config as typeof error.config & { _adminRefreshRetried?: boolean };
 
     if (originalRequest._adminRefreshRetried) {
-      clearSession();
+      clearAdminSession();
       throw error;
     }
 
     originalRequest._adminRefreshRetried = true;
-    refreshPromise ??= refreshStoredSession();
 
     try {
-      const token = await refreshPromise;
-      refreshPromise = null;
+      const nextSession = await refreshStoredSession();
 
-      if (!token) {
-        clearSession();
+      if (!nextSession) {
+        clearAdminSession();
         window.location.assign('/admin/login?expired=1');
         throw error;
       }
 
-      originalRequest.headers.Authorization = `Bearer ${token}`;
       return httpClient(originalRequest);
     } catch (refreshError) {
-      refreshPromise = null;
-      clearSession();
+      clearAdminSession();
       window.location.assign('/admin/login?expired=1');
       throw refreshError;
     }
   },
 );
 
-async function refreshStoredSession(): Promise<string | null> {
-  const session = getStoredSession();
+function emitRequestMetric(config: TimedRequestConfig, status: number) {
+  if (typeof window === 'undefined' || config._startedAt === undefined) return;
 
-  if (!session?.token) {
-    return null;
-  }
-
-  const response = await axios.post(`${baseURL}/auth/refresh`, undefined, {
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${session.token}`,
+  window.dispatchEvent(new CustomEvent<RequestMetric>('admin-api-metric', {
+    detail: {
+      method: String(config.method ?? 'GET').toUpperCase(),
+      url: String(config.url ?? ''),
+      status,
+      durationMs: Math.round(performance.now() - config._startedAt),
     },
+  }));
+}
+
+async function refreshStoredSession() {
+  return refreshAdminSession(async () => {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+
+    const response = await axios.post(`${baseURL}/auth/refresh`, undefined, {
+      timeout: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30000,
+      headers,
+      withCredentials: true,
+    });
+    const parsed = loginResponseSchema.parse(response.data);
+
+    return {
+      token: parsed.data.token ?? null,
+      expiresAt: parsed.data.expires_at,
+      user: parsed.data.user,
+    };
   });
-  const parsed = loginResponseSchema.parse(response.data);
-  const nextSession = {
-    token: parsed.data.token,
-    expiresAt: parsed.data.expires_at,
-    user: parsed.data.user,
-  };
-
-  storeSession(nextSession);
-
-  return nextSession.token;
 }
 
 function isAuthenticationEndpoint(url?: string): boolean {

@@ -4,6 +4,7 @@ namespace App\Application\Services;
 
 use App\Application\Contracts\CalendarAccountRepositoryInterface;
 use App\Application\DTOs\EntraOrganizationGroupSyncResult;
+use App\Domain\CalendarAccount\Entities\CalendarAccount;
 use App\Support\Enums\OrganizationResolutionStatus;
 use Throwable;
 
@@ -19,7 +20,7 @@ class EntraOrganizationGroupSyncService
     public function sync(): EntraOrganizationGroupSyncResult
     {
         $startedAt = microtime(true);
-        $accounts = $this->calendarAccountRepository->findActiveBySourceSystem('calendar_global');
+        $accounts = $this->calendarAccountRepository->findSyncEnabled();
         $accountsUpdated = 0;
         $groupsRead = 0;
         $conflicts = 0;
@@ -36,7 +37,7 @@ class EntraOrganizationGroupSyncService
                 $updated = $this->entraOrganizationResolverService->applySnapshot(
                     account: $account,
                     snapshot: $snapshot,
-                    sourceSystem: 'calendar_global',
+                    sourceSystem: CalendarAccount::GENERAL_SOURCE_SYSTEM,
                     operationType: 'graph_entra_group_organization_sync',
                 );
 
@@ -69,7 +70,7 @@ class EntraOrganizationGroupSyncService
         );
 
         $this->auditTrailService->record(
-            sourceSystem: 'calendar_global',
+            sourceSystem: CalendarAccount::GENERAL_SOURCE_SYSTEM,
             operationType: 'graph_entra_group_organization_sync',
             entityType: 'calendar_account',
             entityId: null,

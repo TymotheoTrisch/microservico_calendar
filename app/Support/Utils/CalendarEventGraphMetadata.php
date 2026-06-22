@@ -41,6 +41,7 @@ final class CalendarEventGraphMetadata
             'provider_web_link',
             'graph_payload_limited',
             'graph_payload_limited_reason',
+            'graph_publication_profile',
         ];
 
         return array_intersect_key($metadata, array_flip($legacyKeys));

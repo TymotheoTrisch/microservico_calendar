@@ -16,6 +16,48 @@ const https = existsSync(certificatePath) && existsSync(certificateKeyPath)
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    manifest: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) {
+            return undefined;
+          }
+
+          if (id.includes('@azure/msal-browser')) {
+            return 'msalClient';
+          }
+
+          if (id.includes('react') || id.includes('react-dom')) {
+            return 'react';
+          }
+
+          if (id.includes('react-router-dom') || id.includes('@remix-run')) {
+            return 'router';
+          }
+
+          if (id.includes('@tanstack/react-query')) {
+            return 'query';
+          }
+
+          if (id.includes('axios')) {
+            return 'http';
+          }
+
+          if (id.includes('zod')) {
+            return 'validation';
+          }
+
+          if (id.includes('lucide-react')) {
+            return 'icons';
+          }
+
+          return 'vendor';
+        },
+      },
+    },
+  },
   server: {
     host: '0.0.0.0',
     port: 5173,

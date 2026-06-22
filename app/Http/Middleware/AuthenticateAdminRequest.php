@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Application\Admin\Actions\AdminAuthTokenService;
 use App\Application\Admin\DTOs\AdminActor;
 use App\Support\Http\AdminApiResponse;
+use App\Support\Http\AdminSessionCookie;
 use Closure;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -18,9 +19,9 @@ final class AuthenticateAdminRequest
 
     public function handle(Request $request, Closure $next): Response
     {
-        $authorization = trim((string) $request->headers->get('Authorization', ''));
+        $token = AdminSessionCookie::tokenFrom($request);
 
-        if (! str_starts_with($authorization, 'Bearer ')) {
+        if ($token === null) {
             return AdminApiResponse::error(
                 request: $request,
                 code: 'admin.auth_required',
@@ -30,7 +31,7 @@ final class AuthenticateAdminRequest
         }
 
         try {
-            $actor = $this->tokens->actorFromToken(trim(substr($authorization, 7)), $request);
+            $actor = $this->tokens->actorFromToken($token, $request);
         } catch (RuntimeException) {
             return AdminApiResponse::error(
                 request: $request,

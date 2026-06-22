@@ -60,7 +60,91 @@ Rotas administrativas:
 - `POST /api/sync/accounts/{calendarAccountId}/recover`
 - `POST /api/sync/jobs/{syncJobId}/reprocess`
 
-Essas rotas sao operacionais, usam token local emitido por `/api/auth/token` e aceitam `home_office` ou `calendar_global` com escopo `sync.admin` e operacao `sync.*` correspondente. Em `trusted_application_user`, o ator precisa ter escrita sobre a `calendar_account` alvo. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
+Essas rotas sao operacionais, usam token local emitido por `/api/auth/token` e aceitam qualquer consumer ativo cadastrado com escopo `sync.admin`, operacao `sync.*` correspondente e grant sobre a `calendar_account` alvo. Em `trusted_application_user`, o ator tambem precisa ter escrita sobre a conta. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
+
+### Cadastro de Conta Outlook
+
+Contas Outlook novas devem ser cadastradas explicitamente antes de qualquer sync ou escrita de eventos. Use:
+
+- `POST /api/calendar-accounts`
+
+Body:
+
+```json
+{
+  "owner_email": "diego.machado@secullum.com.br",
+  "sync_enabled": true,
+  "panel_access_enabled": true,
+  "calendar_access_profile": "global_read_write",
+  "panel_access_notes": "observacao opcional"
+}
+```
+
+A rota valida a conta na Microsoft/organizacao, persiste o cadastro e enfileira um sync full inicial. Se a conta ja existir, retorna `409 CALENDAR_ACCOUNT_ALREADY_EXISTS`.
+
+Use `calendar_access_profile` com o codigo vigente do perfil. Os codigos padrao atuais sao:
+
+| `calendar_access_profile` | Significado |
+| --- | --- |
+| `own_read_only` | propria conta: somente leitura |
+| `own_read_write` | propria conta: leitura e escrita |
+| `own_write_team_sector_read` | propria escrita + equipe/setor leitura |
+| `own_write_team_sector_write` | propria/equipe/setor: leitura e escrita |
+| `own_write_team_read` | propria escrita + equipe leitura |
+| `global_read_write` | todos os calendarios: leitura e escrita |
+
+Esses codigos podem ser alterados na tela de Perfis de calendario. Integracoes externas devem enviar o codigo vigente retornado pela Admin API, nao um valor fixo antigo.
+
+Esses codigos podem ser alterados na tela de Perfis de calendario. Integracoes externas devem buscar/usar o codigo vigente retornado pela Admin API, nao um valor fixo antigo.
+
+Para alterar um cadastro ja existente pela integracao externa, use:
+
+- `PATCH /api/calendar-accounts/{id}`
+
+Body:
+
+```json
+{
+  "sync_enabled": true,
+  "panel_access_enabled": true,
+  "calendar_access_profile": "global_read_write",
+  "panel_access_notes": "observacao opcional"
+}
+```
+
+Nao use `PATCH /api/admin/calendar-accounts/{id}` fora do painel administrativo. A rota `/api/admin/*` segue contrato e autorizacao do painel; a rota `/api/calendar-accounts/{id}` segue contrato operacional para sistemas externos.
+
+### Sync manual
+
+As rotas de sync nao criam cadastro e nao alteram governanca/perfil da Conta Outlook:
+
+- `POST /api/sync/accounts/{calendarAccountId}/full`
+- `POST /api/sync/accounts/{calendarAccountId}/incremental`
+- `POST /api/sync/accounts/{calendarAccountId}/range`
+
+`{calendarAccountId}` pode ser UUID interno ou `owner_email` URL-encoded de uma conta ja cadastrada. Se a conta nao existir, retorna `404 CALENDAR_ACCOUNT_NOT_REGISTERED`.
+
+Exemplo:
+
+```http
+POST /api/sync/accounts/diego.machado%40secullum.com.br/full
+X-Source-System: calendar_global
+Authorization: Bearer <token-opaco-local>
+```
+
+Erros comuns:
+
+- `404 CALENDAR_ACCOUNT_NOT_REGISTERED`: conta nao cadastrada no microservico.
+- `403 FORBIDDEN`: o token/ator nao tem permissao para executar `sync.full`, `sync.incremental` ou `sync.range` sobre a conta alvo.
+
+Para `trusted_application_user`, `sync.full` e os demais syncs administrativos sao tratados como operacao de escrita. O usuario representado pelo token precisa ter acesso de escrita sobre a conta alvo:
+
+- propria conta, se o perfil permite escrita propria;
+- mesma equipe, se o perfil permite escrita de equipe e ambas as contas possuem o mesmo `team_code`;
+- mesmo setor, se o perfil permite escrita de setor e ambas as contas possuem o mesmo `sector_code`;
+- todos os calendarios, somente se o perfil permite escrita global.
+
+Se a conta alvo estiver sem `team_code` e `sector_code`, um usuario diferente dela nao tera acesso por equipe/setor; nesse caso a chamada retorna `403 FORBIDDEN`.
 
 ## Conclusao objetiva
 
@@ -264,13 +348,26 @@ php artisan graph:rehydrate-incomplete-events --owner-email=filipe.baldi@secullu
 
 O comando busca o evento completo por `event_links.provider_event_id`, preserva `event_links`, preserva `external_reference` e reprojeta `calendar_event_read_models`. Se o Graph tambem nao devolver assunto, o evento permanece como `External event` e o metadata registra `graph_payload_limited`.
 
+Quando um evento ja esta completo, mas ha suspeita de divergencia de horario ou
+outro campo em relacao ao Outlook, use `--include-complete`. Esse modo consulta
+tambem eventos completos vinculados ao Graph e aplica somente diferencas
+confirmadas pelo provider:
+
+```bash
+php artisan graph:rehydrate-incomplete-events --owner-email=filipe.baldi@secullum.com.br --from=2026-07-08 --to=2026-07-09 --dry-run --include-complete
+php artisan graph:rehydrate-incomplete-events --owner-email=filipe.baldi@secullum.com.br --from=2026-07-08 --to=2026-07-09 --apply --include-complete
+```
+
+Prefira intervalos pequenos ao usar `--include-complete`, pois cada evento
+vinculado exige uma leitura no Graph e participa do rate limit por conta.
+
 ## Sincronizar grupos organizacionais do Entra ID
 
 O snapshot organizacional de `calendar_accounts` e resolvido dinamicamente pelo Microsoft Graph a partir dos grupos do proprio usuario. O microservico nao depende mais de IDs fixos de equipe/setor no `.env` e nao precisa de comando manual para a rotina normal.
 
 Quando a resolucao acontece automaticamente:
 
-- bootstrap/criacao de `calendar_account`, quando a conta e Calendar Global e nao ha `organization` confiavel no payload;
+- cadastro explicito de `calendar_account`, quando nao ha `organization` confiavel no payload;
 - sync full;
 - sync incremental;
 - sync range.
@@ -441,8 +538,8 @@ Em shells sem extensao `phpredis`, alguns comandos de introspecao do Laravel pod
 
 ### Conta nova sem eventos
 
-1. bootstrap por `owner_email`
-2. solicitar `full sync`
+1. chamar `POST /api/calendar-accounts`
+2. acompanhar o `full sync` inicial criado pelo cadastro
 3. acompanhar `sync-status`
 4. depois consultar `calendar-view`
 

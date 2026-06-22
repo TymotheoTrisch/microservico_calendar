@@ -5,6 +5,7 @@ namespace Tests;
 use App\Application\Auth\DTOs\OperationalActor;
 use App\Application\Auth\Services\AuthSessionTokenService;
 use App\Infrastructure\Persistence\Models\ApiConsumerModel;
+use App\Support\Http\AdminSessionCookie;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -36,6 +37,11 @@ abstract class TestCase extends BaseTestCase
         config()->set('internal_auth.rate_limit_per_minute', 10000);
         config()->set('app_auth.login_rate_limit_per_minute', 10000);
         config()->set('app_auth.refresh_rate_limit_per_minute', 10000);
+        config()->set('admin.auth.rate_limits.login.max_attempts', 10000);
+        config()->set('admin.auth.rate_limits.entra.max_attempts', 10000);
+        config()->set('admin.auth.rate_limits.refresh.max_attempts', 10000);
+        config()->set('admin.auth.expose_token_in_response', true);
+        config()->set('admin.auth.cookie.secure', false);
         config()->set('internal_auth.consumers', [
             'calendar_global' => [
                 'consumer_id' => 'calendar_global',
@@ -82,6 +88,12 @@ abstract class TestCase extends BaseTestCase
                 'allowed_event_sources' => ['home_office'],
             ],
         ]);
+    }
+
+    protected function withAdminSession(string $token): static
+    {
+        return $this->withCredentials()
+            ->withUnencryptedCookie(AdminSessionCookie::name(), $token);
     }
 
     private function assertSafeTestingDatabase($app): void

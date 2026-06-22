@@ -19,7 +19,6 @@ export const adminPermissionSchema = z.enum([
   'admin.sync.execute',
   'admin.tokens.manage',
   'admin.consumers.manage',
-  'admin.users.manage',
   'admin.roles.manage',
   'admin.calendar_access.manage',
   'admin.sessions.manage',
@@ -44,7 +43,7 @@ export const adminUserSchema = z.object({
 
 export const loginResponseSchema = z.object({
   data: z.object({
-    token: z.string(),
+    token: z.string().nullable().optional(),
     expires_at: z.string(),
     user: adminUserSchema,
   }),

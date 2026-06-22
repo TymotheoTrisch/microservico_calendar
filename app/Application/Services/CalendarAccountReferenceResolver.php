@@ -21,7 +21,6 @@ class CalendarAccountReferenceResolver
         ?string $calendarAccountId,
         ?string $ownerEmail,
         string $sourceSystem,
-        bool $bootstrapByOwnerEmail = false,
         bool $requireExistingCalendarAccountId = false,
         ?OrganizationContextInput $organizationContext = null,
     ): ?CalendarAccount {
@@ -48,13 +47,7 @@ class CalendarAccountReferenceResolver
         $accountByEmail = null;
 
         if ($normalizedOwnerEmail !== null) {
-            $accountByEmail = $bootstrapByOwnerEmail
-                ? $this->calendarAccountProvisioningService->findOrCreateByOwnerEmail(
-                    ownerEmail: $normalizedOwnerEmail,
-                    sourceSystem: $sourceSystem,
-                    organizationContext: $organizationContext,
-                )
-                : $this->calendarAccountRepository->findByOwnerEmail($normalizedOwnerEmail);
+            $accountByEmail = $this->calendarAccountRepository->findByOwnerEmail($normalizedOwnerEmail);
         }
 
         if ($normalizedCalendarAccountId !== null && $normalizedOwnerEmail !== null) {
@@ -71,7 +64,6 @@ class CalendarAccountReferenceResolver
     public function resolveReference(
         string $reference,
         string $sourceSystem,
-        bool $bootstrapByOwnerEmail = false,
         bool $requireExistingUuid = true,
         ?OrganizationContextInput $organizationContext = null,
     ): ?CalendarAccount {
@@ -86,7 +78,6 @@ class CalendarAccountReferenceResolver
                 calendarAccountId: $reference,
                 ownerEmail: null,
                 sourceSystem: $sourceSystem,
-                bootstrapByOwnerEmail: false,
                 requireExistingCalendarAccountId: $requireExistingUuid,
                 organizationContext: $organizationContext,
             );
@@ -106,7 +97,6 @@ class CalendarAccountReferenceResolver
             calendarAccountId: null,
             ownerEmail: $normalizedOwnerEmail,
             sourceSystem: $sourceSystem,
-            bootstrapByOwnerEmail: $bootstrapByOwnerEmail,
             requireExistingCalendarAccountId: false,
             organizationContext: $organizationContext,
         );

@@ -38,6 +38,7 @@ class GraphIncompleteEventRehydrationService
         ?string $to,
         bool $apply,
         int $limit,
+        bool $includeComplete = false,
     ): GraphRehydrateIncompleteEventsResult {
         $account = $this->resolveAccount($calendarAccountId, $ownerEmail);
         $filters = new CalendarEventQueryFilters(
@@ -53,7 +54,7 @@ class GraphIncompleteEventRehydrationService
         $userId = $account->providerAccountId ?? $account->ownerEmail;
 
         foreach ($events as $event) {
-            if (! $this->isIncomplete($event)) {
+            if (! $includeComplete && ! $this->isIncomplete($event)) {
                 $ignoredEventIds[] = $event->id;
                 continue;
             }
@@ -72,7 +73,7 @@ class GraphIncompleteEventRehydrationService
                     userId: $userId,
                     calendarId: $account->providerCalendarId,
                     providerEventId: $link->providerEventId,
-                    sourceSystem: 'calendar_global',
+                    sourceSystem: $event->sourceSystem,
                 ));
                 $rehydrated = $this->mergeGraphEvent($event, $graphEvent);
 
@@ -128,8 +129,7 @@ class GraphIncompleteEventRehydrationService
         if ($ownerEmail !== null && trim($ownerEmail) !== '') {
             $account = $this->calendarAccountReferenceResolver->resolveReference(
                 reference: $ownerEmail,
-                sourceSystem: 'calendar_global',
-                bootstrapByOwnerEmail: false,
+                sourceSystem: 'admin_panel',
                 requireExistingUuid: false,
             );
 

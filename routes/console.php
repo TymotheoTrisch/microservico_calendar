@@ -28,9 +28,11 @@ Artisan::command('sync:incremental-all', function (): void {
 Artisan::command('sync:classify-obsolete-failed-jobs
     {--dry-run : Report obsolete failed jobs without writing}
     {--apply : Mark obsolete failed jobs as superseded and normalize expired delta errors}
+    {--disable-invalid-accounts : Disable sync for accounts that Microsoft Graph reports as invalid or mailbox-disabled}
     {--limit=1000 : Maximum jobs to update per execution}', function (): int {
     $apply = (bool) $this->option('apply');
     $dryRun = (bool) $this->option('dry-run');
+    $disableInvalidAccounts = (bool) $this->option('disable-invalid-accounts');
 
     if ($apply === $dryRun) {
         $this->error('Inform exactly one of --dry-run or --apply.');
@@ -92,6 +94,72 @@ Artisan::command('sync:classify-obsolete-failed-jobs
             ]);
     }
 
+    $invalidGraphAccountQuery = DB::table('sync_jobs')
+        ->where('status', 'failed')
+        ->whereIn('job_type', ['sync_incremental_account', 'sync_full_account'])
+        ->where('error_code', 'GRAPH_PERMANENT_ERROR')
+        ->where(function ($query): void {
+            $query->where('error_message', 'like', '%ErrorInvalidUser%')
+                ->orWhere('error_message', 'like', '%MailboxNotEnabledForRESTAPI%')
+                ->orWhere('error_message', 'like', '%requested user%is invalid%')
+                ->orWhere('error_message', 'like', '%mailbox is either inactive, soft-deleted%');
+        });
+
+    $invalidGraphAccountCount = (clone $invalidGraphAccountQuery)->count();
+    $invalidGraphAccountIds = (clone $invalidGraphAccountQuery)
+        ->whereNotNull('calendar_account_id')
+        ->distinct()
+        ->pluck('calendar_account_id')
+        ->all();
+
+    $latestInvalidGraphJobIds = [];
+    foreach ($invalidGraphAccountIds as $accountId) {
+        $latestId = (clone $invalidGraphAccountQuery)
+            ->where('calendar_account_id', $accountId)
+            ->orderByDesc('updated_at')
+            ->orderByDesc('created_at')
+            ->value('id');
+
+        if ($latestId !== null) {
+            $latestInvalidGraphJobIds[] = $latestId;
+        }
+    }
+
+    $invalidGraphObsoleteIds = (clone $invalidGraphAccountQuery)
+        ->whereNotIn('id', $latestInvalidGraphJobIds)
+        ->orderBy('updated_at')
+        ->limit($limit)
+        ->pluck('id')
+        ->all();
+
+    if ($apply && $invalidGraphObsoleteIds !== []) {
+        DB::table('sync_jobs')
+            ->whereIn('id', $invalidGraphObsoleteIds)
+            ->update([
+                'status' => 'superseded',
+                'error_code' => 'GRAPH_INVALID_ACCOUNT',
+                'error_message' => DB::raw("coalesce(error_message, 'Microsoft Graph reported that this account is invalid or mailbox-disabled; obsolete failure superseded by the latest account failure.')"),
+                'updated_at' => now(),
+            ]);
+    }
+
+    $invalidAccountsDisabled = 0;
+    if ($apply && $disableInvalidAccounts && $invalidGraphAccountIds !== []) {
+        $invalidAccountsDisabled = DB::table('calendar_accounts')
+            ->whereIn('id', $invalidGraphAccountIds)
+            ->where('sync_enabled', true)
+            ->update([
+                'sync_enabled' => false,
+                'requires_resync' => false,
+                'checkpoint_status' => 'invalid_account',
+                'sync_mode' => 'sync_incremental_account',
+                'last_failed_sync_at' => now(),
+                'last_sync_error_code' => 'GRAPH_INVALID_ACCOUNT',
+                'last_sync_error_message' => 'Microsoft Graph reported that this account is invalid or mailbox-disabled. Sync was disabled until the account is corrected.',
+                'updated_at' => now(),
+            ]);
+    }
+
     $checkpointsInvalidated = 0;
     if ($apply && $accountIds !== []) {
         DB::table('calendar_accounts')
@@ -138,6 +206,13 @@ Artisan::command('sync:classify-obsolete-failed-jobs
         'latest_failed_jobs_preserved' => count($latestIds),
         'obsolete_jobs_matched' => count($obsoleteIds),
         'obsolete_jobs_marked_superseded' => $apply ? count($obsoleteIds) : 0,
+        'invalid_graph_account_failed_jobs' => $invalidGraphAccountCount,
+        'invalid_graph_accounts' => count($invalidGraphAccountIds),
+        'latest_invalid_graph_failed_jobs_preserved' => count($latestInvalidGraphJobIds),
+        'invalid_graph_obsolete_jobs_matched' => count($invalidGraphObsoleteIds),
+        'invalid_graph_obsolete_jobs_marked_superseded' => $apply ? count($invalidGraphObsoleteIds) : 0,
+        'invalid_graph_accounts_sync_disabled' => $invalidAccountsDisabled,
+        'disable_invalid_accounts' => $disableInvalidAccounts,
         'limit' => $limit,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
@@ -332,6 +407,7 @@ Artisan::command('graph:rehydrate-incomplete-events
     {--to= : Exclusive range end date/time}
     {--dry-run : Report changes without writing}
     {--apply : Persist repaired events}
+    {--include-complete : Compare all linked events with Microsoft Graph, including complete events}
     {--limit=100 : Maximum events to scan}', function (): int {
     $apply = (bool) $this->option('apply');
     $dryRun = (bool) $this->option('dry-run');
@@ -351,6 +427,7 @@ Artisan::command('graph:rehydrate-incomplete-events
         to: $this->option('to') !== null ? (string) $this->option('to') : null,
         apply: $apply,
         limit: (int) $this->option('limit'),
+        includeComplete: (bool) $this->option('include-complete'),
     );
 
     $this->line(json_encode([

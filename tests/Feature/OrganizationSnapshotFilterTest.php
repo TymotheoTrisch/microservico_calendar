@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -264,6 +265,8 @@ class OrganizationSnapshotFilterTest extends TestCase
     private function createCalendarGlobalEvent(string $ownerEmail, ?array $organization = null): array
     {
         Queue::fake();
+        $this->createCalendarAccount($ownerEmail, $organization);
+
         $payload = [
             'owner_email' => $ownerEmail,
             'event_type' => 'personal_event',
@@ -292,5 +295,56 @@ class OrganizationSnapshotFilterTest extends TestCase
             'id' => $response->json('data.id'),
             'calendar_account_id' => $response->json('data.calendar_account_id'),
         ];
+    }
+
+    /**
+     * @param  array<string, string>|null  $organization
+     */
+    private function createCalendarAccount(string $ownerEmail, ?array $organization = null): void
+    {
+        $ownerEmail = mb_strtolower($ownerEmail);
+
+        if (DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->exists()) {
+            return;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => 'provider-'.$accountId,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => $this->normalizeOrganizationCode($organization['team_code'] ?? null),
+            'team_name' => $organization['team_name'] ?? null,
+            'sector_code' => $this->normalizeOrganizationCode($organization['sector_code'] ?? null),
+            'sector_name' => $organization['sector_name'] ?? null,
+            'leader_email' => $organization['leader_email'] ?? 'leader@example.test',
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'payload_override',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'global_read_write')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
+    }
+
+    private function normalizeOrganizationCode(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $normalized = mb_strtolower(trim($value));
+
+        return $normalized !== '' ? $normalized : null;
     }
 }

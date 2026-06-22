@@ -36,13 +36,16 @@ detalhado de implementacao permanece no Git e nos pull requests.
 
 ## Painel administrativo
 
-Prioridades detalhadas em
-[`architecture/admin-panel.md`](architecture/admin-panel.md):
+O plano detalhado e a ordem de execucao oficial estao em
+[`architecture/admin-panel.md`](architecture/admin-panel.md). Este backlog nao
+substitui esse documento; ele lista apenas os proximos itens ainda abertos.
 
-1. Remover sincronizacao de roles do caminho de login e refresh.
-2. Aplicar rate limit nos endpoints de autenticacao administrativa.
-3. Eliminar consultas N+1 nas telas de contas, eventos e reconciliacao.
-4. Centralizar o refresh de sessao e reduzir a exposicao do token no browser.
-5. Tornar menu e rotas conscientes de permissao.
-6. Reduzir o bundle com carregamento sob demanda.
-7. Adicionar testes frontend e smoke E2E desktop/mobile.
+1. Finalizar Fase 2 do painel com medicao de latencia usando massa real de
+   contas, eventos e findings.
+2. Definir budget formal de tempo de resposta para rotas administrativas
+   criticas.
+3. Validar em homologacao/producao os atributos reais do cookie administrativo
+   (`HttpOnly`, `Secure`, `SameSite`, path e dominio) atras do proxy HTTPS.
+4. Continuar a divisao de paginas grandes do admin em features testaveis,
+   priorizando detalhe de evento e reconciliacao.
+5. Adicionar smoke E2E desktop/mobile autenticado e validacao visual.

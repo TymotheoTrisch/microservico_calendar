@@ -70,6 +70,7 @@ class OperationalActorRevalidationService
                 'consumer_id' => (string) $consumer->consumer_id,
                 'calendar_account_id' => (string) $account->id,
                 'owner_email' => (string) $account->owner_email,
+                'display_name' => $account->display_name !== null ? (string) $account->display_name : null,
                 'calendar_access_profile' => (string) $profile->code,
             ]),
         );

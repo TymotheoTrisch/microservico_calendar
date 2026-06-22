@@ -25,7 +25,7 @@ class OperationalActorToAuthenticatedConsumerAdapter
         }
 
         $operations = match ($actor->subjectType) {
-            'trusted_service' => $this->readOperations($actor),
+            'trusted_service' => $actor->operations !== [] ? $actor->operations : ['__none__'],
             'test_consumer' => $actor->operations,
             default => $actor->operations !== [] ? $actor->operations : ['__none__'],
         };
@@ -116,16 +116,6 @@ class OperationalActorToAuthenticatedConsumerAdapter
             ),
             entraAppId: (string) $consumer->entra_app_id,
         );
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function readOperations(OperationalActor $actor): array
-    {
-        $operations = array_values(array_intersect($actor->operations, ['events.read', 'sync.read', 'telemetry.read']));
-
-        return $operations !== [] ? $operations : ['__none__'];
     }
 
     /**

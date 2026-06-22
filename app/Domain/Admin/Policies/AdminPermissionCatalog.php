@@ -22,7 +22,6 @@ final class AdminPermissionCatalog
     public const SYNC_EXECUTE = 'admin.sync.execute';
     public const TOKENS_MANAGE = 'admin.tokens.manage';
     public const CONSUMERS_MANAGE = 'admin.consumers.manage';
-    public const USERS_MANAGE = 'admin.users.manage';
     public const ROLES_MANAGE = 'admin.roles.manage';
     public const CALENDAR_ACCESS_MANAGE = 'admin.calendar_access.manage';
     public const SESSIONS_MANAGE = 'admin.sessions.manage';
@@ -52,7 +51,6 @@ final class AdminPermissionCatalog
             self::SYNC_EXECUTE,
             self::TOKENS_MANAGE,
             self::CONSUMERS_MANAGE,
-            self::USERS_MANAGE,
             self::ROLES_MANAGE,
             self::CALENDAR_ACCESS_MANAGE,
             self::SESSIONS_MANAGE,
@@ -114,7 +112,6 @@ final class AdminPermissionCatalog
                     self::DASHBOARD_READ,
                     self::AUDIT_READ,
                     self::SECURITY_READ,
-                    self::USERS_MANAGE,
                     self::ROLES_MANAGE,
                     self::CALENDAR_ACCESS_MANAGE,
                     self::SESSIONS_MANAGE,

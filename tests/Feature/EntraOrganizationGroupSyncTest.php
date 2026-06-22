@@ -342,7 +342,7 @@ class EntraOrganizationGroupSyncTest extends TestCase
         ]);
     }
 
-    public function test_events_get_with_unknown_owner_email_returns_empty_without_bootstrap_or_graph(): void
+    public function test_events_get_with_unknown_owner_email_returns_not_found_without_bootstrap_or_graph(): void
     {
         Queue::fake();
         $this->groupProvider->requestedUsers = [];
@@ -352,13 +352,15 @@ class EntraOrganizationGroupSyncTest extends TestCase
             ->getJson('/api/events?owner_email=inexistente@secullum.com.br');
 
         $response
-            ->assertOk()
-            ->assertJsonPath('data.items', []);
+            ->assertNotFound()
+            ->assertJsonPath('error_code', 'CALENDAR_ACCOUNT_NOT_FOUND')
+            ->assertJsonPath('details.filter', 'owner_email')
+            ->assertJsonPath('details.value', 'inexistente@secullum.com.br');
         $this->assertDatabaseCount('calendar_accounts', 0);
         $this->assertSame([], $this->groupProvider->requestedUsers);
     }
 
-    public function test_calendar_view_get_with_unknown_owner_email_returns_empty_without_bootstrap_or_graph(): void
+    public function test_calendar_view_get_with_unknown_owner_email_returns_not_found_without_bootstrap_or_graph(): void
     {
         Queue::fake();
         $this->groupProvider->requestedUsers = [];
@@ -368,8 +370,48 @@ class EntraOrganizationGroupSyncTest extends TestCase
             ->getJson('/api/calendar-view?starts_at=2026-04-08T00:00:00-03:00&ends_at=2026-04-09T00:00:00-03:00&owner_email=inexistente@secullum.com.br');
 
         $response
-            ->assertOk()
-            ->assertJsonPath('data.items', []);
+            ->assertNotFound()
+            ->assertJsonPath('error_code', 'CALENDAR_ACCOUNT_NOT_FOUND')
+            ->assertJsonPath('details.filter', 'owner_email');
+        $this->assertDatabaseCount('calendar_accounts', 0);
+        $this->assertSame([], $this->groupProvider->requestedUsers);
+    }
+
+    public function test_get_search_routes_return_not_found_for_unknown_organization_filters(): void
+    {
+        Queue::fake();
+        $this->groupProvider->requestedUsers = [];
+
+        $this
+            ->withHeaders($this->calendarGlobalHeaders())
+            ->getJson('/api/events?team_code=unknown-team')
+            ->assertNotFound()
+            ->assertJsonPath('error_code', 'TEAM_NOT_FOUND')
+            ->assertJsonPath('details.filter', 'team_code')
+            ->assertJsonPath('details.value', 'unknown-team');
+
+        $this
+            ->withHeaders($this->calendarGlobalHeaders())
+            ->getJson('/api/calendar-view?starts_at=2026-04-08T00:00:00-03:00&ends_at=2026-04-09T00:00:00-03:00&sector_code=unknown-sector')
+            ->assertNotFound()
+            ->assertJsonPath('error_code', 'SECTOR_NOT_FOUND')
+            ->assertJsonPath('details.filter', 'sector_code')
+            ->assertJsonPath('details.value', 'unknown-sector');
+
+        $this
+            ->withHeaders($this->calendarGlobalHeaders())
+            ->getJson('/api/sync-status?owner_email=inexistente@secullum.com.br')
+            ->assertNotFound()
+            ->assertJsonPath('error_code', 'CALENDAR_ACCOUNT_NOT_FOUND')
+            ->assertJsonPath('details.filter', 'owner_email');
+
+        $this
+            ->withHeaders($this->calendarGlobalHeaders())
+            ->getJson('/api/events?calendar_account_id=00000000-0000-4000-8000-000000000099')
+            ->assertNotFound()
+            ->assertJsonPath('error_code', 'CALENDAR_ACCOUNT_NOT_FOUND')
+            ->assertJsonPath('details.filter', 'calendar_account_id');
+
         $this->assertDatabaseCount('calendar_accounts', 0);
         $this->assertSame([], $this->groupProvider->requestedUsers);
     }
@@ -432,6 +474,8 @@ class EntraOrganizationGroupSyncTest extends TestCase
      */
     private function createCalendarGlobalEvent(string $ownerEmail, ?array $organization = null): array
     {
+        $this->createCalendarAccount($ownerEmail, $organization);
+
         $payload = [
             'owner_email' => $ownerEmail,
             'event_type' => 'personal_event',
@@ -455,10 +499,97 @@ class EntraOrganizationGroupSyncTest extends TestCase
 
         $response->assertCreated();
 
+        if ($organization !== null) {
+            $this->applyOrganizationSnapshot($ownerEmail, $organization);
+        }
+
         return [
             'id' => $response->json('data.id'),
             'calendar_account_id' => $response->json('data.calendar_account_id'),
         ];
+    }
+
+    /**
+     * @param  array<string, string>|null  $organization
+     */
+    private function createCalendarAccount(string $ownerEmail, ?array $organization = null): void
+    {
+        $ownerEmail = mb_strtolower($ownerEmail);
+
+        if (DB::table('calendar_accounts')->where('owner_email', $ownerEmail)->exists()) {
+            return;
+        }
+
+        if ($organization === null) {
+            app(\App\Application\Services\CalendarAccountProvisioningService::class)->createByOwnerEmail(
+                ownerEmail: $ownerEmail,
+                sourceSystem: 'calendar_global',
+                calendarAccessProfileCode: 'global_read_write',
+                syncEnabled: true,
+                panelAccessEnabled: false,
+            );
+
+            return;
+        }
+
+        $accountId = (string) Str::uuid();
+
+        DB::table('calendar_accounts')->insert([
+            'id' => $accountId,
+            'source_system' => 'calendar_global',
+            'provider' => 'microsoft_graph',
+            'provider_account_id' => $ownerEmail,
+            'provider_calendar_id' => 'calendar-'.$accountId,
+            'owner_email' => $ownerEmail,
+            'team_code' => $this->normalizeOrganizationCode($organization['team_code'] ?? null),
+            'team_name' => $organization['team_name'] ?? null,
+            'sector_code' => $this->normalizeOrganizationCode($organization['sector_code'] ?? null),
+            'sector_name' => $organization['sector_name'] ?? null,
+            'leader_email' => $organization['leader_email'] ?? null,
+            'external_identifiers' => null,
+            'organization_resolution_status' => 'resolved',
+            'organization_resolution_source' => 'payload_override',
+            'organization_resolved_at' => now(),
+            'sync_enabled' => true,
+            'panel_access_enabled' => false,
+            'panel_access_status' => 'active',
+            'calendar_access_profile_id' => DB::table('admin_calendar_access_profiles')->where('code', 'global_read_write')->value('id'),
+            'last_synced_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+            'deleted_at' => null,
+        ]);
+    }
+
+    private function normalizeOrganizationCode(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $normalized = mb_strtolower(trim($value));
+
+        return $normalized !== '' ? $normalized : null;
+    }
+
+    /**
+     * @param  array<string, string>  $organization
+     */
+    private function applyOrganizationSnapshot(string $ownerEmail, array $organization): void
+    {
+        DB::table('calendar_accounts')
+            ->where('owner_email', mb_strtolower($ownerEmail))
+            ->update([
+                'team_code' => $this->normalizeOrganizationCode($organization['team_code'] ?? null),
+                'team_name' => $organization['team_name'] ?? null,
+                'sector_code' => $this->normalizeOrganizationCode($organization['sector_code'] ?? null),
+                'sector_name' => $organization['sector_name'] ?? null,
+                'leader_email' => $organization['leader_email'] ?? null,
+                'organization_resolution_status' => 'resolved',
+                'organization_resolution_source' => 'payload_override',
+                'organization_resolved_at' => now(),
+                'updated_at' => now(),
+            ]);
     }
 
     /**
