@@ -92,7 +92,7 @@ Observacao:
 
 ### Home office
 
-Quando o sistema interno cria, atualiza ou remove um evento `home_office`, o microservico:
+Quando o sistema interno cria, atualiza ou remove um evento generico com `source_system=home_office`, o microservico:
 
 1. garante a categoria `Home Office` na mailbox do colaborador;
 2. publica o evento no Graph;

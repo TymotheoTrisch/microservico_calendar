@@ -110,7 +110,7 @@ Exemplo de `POST /api/events`:
 
 O que validar:
 
-- resposta `200` sem `event_type` e com `source_system=calendar_global`
+- resposta `200` com `source_system=calendar_global` e campos genericos do evento
 - `publication` pode vir `null` imediatamente, porque a publicacao e assincrona
 - `GET /api/events/{eventId}` deve refletir o evento criado
 - `GET /api/sync-status` deve mostrar o job correspondente ou, se necessario, permitir diagnostico de falha
