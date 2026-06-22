@@ -155,7 +155,25 @@ docker compose --env-file .env.calendar-global.production -f docker-compose.cale
 docker compose --env-file .env.calendar-global.production -f docker-compose.calendar-global.prod.yml up -d --build
 ```
 
-4. rode migracoes:
+4. antes de migrar, confirme backup e restore:
+
+```powershell
+New-Item -ItemType Directory -Force .\backups
+docker compose --env-file .env.calendar-global.production -f docker-compose.calendar-global.prod.yml exec -T postgres sh -lc 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/calendar-before-deploy.dump'
+docker compose --env-file .env.calendar-global.production -f docker-compose.calendar-global.prod.yml cp postgres:/tmp/calendar-before-deploy.dump .\backups\calendar-before-deploy.dump
+```
+
+Valide que o arquivo foi copiado para fora do volume Docker e que existe um procedimento de restore testado para o mesmo dump antes de seguir em banco com dados reais.
+
+5. revise migracoes pendentes:
+
+```powershell
+docker compose --env-file .env.calendar-global.production -f docker-compose.calendar-global.prod.yml exec app php artisan migrate --pretend
+```
+
+Migracoes de indices JSON em tabelas grandes usam `CREATE INDEX CONCURRENTLY` e rodam fora de transacao, mas ainda podem consumir I/O e aumentar custo de escrita durante a criacao. Em banco ja populado, execute fora do horario critico e monitore `sync_jobs`, `audit_logs` e `integration_errors`.
+
+6. rode migracoes:
 
 ```powershell
 docker compose --env-file .env.calendar-global.production -f docker-compose.calendar-global.prod.yml exec app php artisan migrate --force
@@ -259,6 +277,12 @@ docker compose --env-file .env.calendar-global.production -f docker-compose.cale
 ```
 
 Se a mudanca incluiu migration destrutiva, o rollback de banco precisa ser planejado separadamente antes da volta do codigo.
+
+## Backup e restore
+
+Antes de cada deploy com migracoes, mantenha um dump externo ao servidor Docker e registre o caminho do pacote de aplicacao que sera usado em caso de volta. O rollback de codigo nao desfaz mudanca de schema automaticamente.
+
+Restore deve ser validado em ambiente descartavel antes do primeiro uso em producao. Para restaurar, pare `app`, `worker` e `scheduler`, recrie o banco alvo conforme a politica local e aplique o dump com `pg_restore` usando as credenciais do `.env.calendar-global.production`.
 
 ## Limitacoes remanescentes
 
