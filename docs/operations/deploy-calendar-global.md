@@ -108,7 +108,6 @@ Importantes para operacao:
 - `events.forward`
 - `sync.read`
 - `sync.admin`
-- `holidays.reconcile`
 - `capabilities.organization_override=true`
 
 ### Gerar segredos fortes

@@ -7,7 +7,7 @@ O `home_office` usa este microservico no modo transacional.
 Responsabilidades principais:
 
 - identificar o colaborador por `owner_email`
-- criar eventos `home_office`
+- criar eventos genericos com `source_system=home_office`
 - atualizar eventos existentes quando a escala mudar
 - remover eventos cancelados
 - consultar leitura local quando precisar confirmar o estado persistido
@@ -74,19 +74,12 @@ Estado atual validado: `/api/auth/token` ja emite token local para `trusted_appl
 
 O colaborador alvo nao precisa autenticar, autorizar ou ter sessao ativa.
 
-## Categorias controladas no calendario
+## Publicacao no calendario
 
-O microservico publica e reconhece categorias especificas no Microsoft Graph:
-
-- `Home Office`: categoria obrigatoria para eventos de home office
-- `Holiday`: categoria usada para feriados publicados pelo servico
-- `No Home Office / Leave`: categoria usada para bloqueios como ausencia, atestado, ferias ou dia sem home office
-
-Regra importante para o fluxo de home office:
-
-- ao ler eventos vindos do calendario, o servico so classifica um item como `home_office` se a categoria `Home Office` estiver presente
-- descobrir um evento com titulo parecido nao basta para o sistema de home office considera-lo como home office
-- se a categoria `Home Office` nao existir no calendario do colaborador, o microservico a cria antes de publicar o evento
+O microservico publica eventos no Microsoft Graph quando o payload indicar
+`metadata.graph_publication_profile=default` e houver conta vinculada. O
+comportamento de calendario vem de campos como `show_as`, `is_all_day`, periodo,
+participantes e metadados, nao de um tipo funcional fixo.
 
 ### Atualizacao
 
@@ -119,12 +112,15 @@ Exemplo:
 ```json
 {
   "owner_email": "employee@example.com",
-  "event_type": "home_office",
   "title": "Home office day",
   "starts_at": "2026-04-01T09:00:00+00:00",
   "ends_at": "2026-04-01T18:00:00+00:00",
   "timezone": "UTC",
-  "is_all_day": false,
+  "is_all_day": true,
+  "show_as": "free",
+  "metadata": {
+    "graph_publication_profile": "default"
+  },
   "organization": {
     "team_code": "TEAM-A",
     "team_name": "Team Alpha",
@@ -188,16 +184,17 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{
     "owner_email": "employee@example.com",
-    "event_type": "home_office",
     "title": "Home office day",
     "description": "Wednesday remote work",
     "starts_at": "2026-04-01T09:00:00+00:00",
     "ends_at": "2026-04-01T18:00:00+00:00",
     "timezone": "UTC",
-    "is_all_day": false,
+    "is_all_day": true,
+    "show_as": "free",
     "idempotency_key": "home-office-employee@example.com-2026-04-01",
     "metadata": {
       "actor_email": "leader@example.com",
+      "graph_publication_profile": "default",
       "leader_email": "leader@example.com",
       "source_request_id": "home-office-request-123",
       "schedule_id": "schedule-2026-04"

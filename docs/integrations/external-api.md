@@ -464,7 +464,6 @@ sao:
 | `id` | UUID canonico local |
 | `calendar_account_id`, `owner_email` | Conta proprietaria |
 | `team_code`, `team_name`, `sector_code`, `sector_name`, `leader_email` | Snapshot organizacional |
-| `event_type` | `personal_event`, `home_office`, `holiday` ou `blackout_period` |
 | `authority`, `source_system` | Autoridade e origem registradas |
 | `title`, `description`, `description_format` | Conteudo |
 | `starts_at`, `ends_at`, `timezone`, `is_all_day` | Periodo |
@@ -486,7 +485,7 @@ acompanhar a conclusao.
 `POST /api/events` exige:
 
 - `owner_email` ou `calendar_account_id`;
-- `event_type`, `title`, `starts_at`, `ends_at`, `timezone` e `is_all_day`.
+- `title`, `starts_at`, `ends_at`, `timezone` e `is_all_day`.
 
 Campos opcionais:
 
@@ -508,14 +507,17 @@ Exemplo completo:
 ```json
 {
   "owner_email": "usuario@empresa.com",
-  "event_type": "personal_event",
   "title": "Reuniao de projeto",
   "description": "Alinhamento semanal",
   "starts_at": "2026-06-12T13:00:00-03:00",
   "ends_at": "2026-06-12T14:00:00-03:00",
   "timezone": "America/Sao_Paulo",
   "is_all_day": false,
+  "show_as": "busy",
   "idempotency_key": "sistema-externo-123",
+  "metadata": {
+    "graph_publication_profile": "default"
+  },
   "attendees": [
     {
       "email": "convidado@empresa.com",
@@ -541,7 +543,7 @@ Requer scope/operation `events.read`.
 
 Query opcional:
 
-- `event_type`, `status`;
+- `status`;
 - `calendar_account_id` ou `owner_email`;
 - `team_code`, `sector_code`;
 - `starts_at`, `ends_at`.
@@ -560,7 +562,7 @@ Resposta `200`:
       {
         "id": "00000000-0000-4000-8000-000000000000",
         "owner_email": "usuario@empresa.com",
-        "event_type": "personal_event",
+        "source_system": "external_partner",
         "title": "Reuniao de projeto",
         "starts_at": "2026-06-12T13:00:00-03:00",
         "ends_at": "2026-06-12T14:00:00-03:00",

@@ -2,7 +2,7 @@
 
 ## Objetivo atual
 
-Manter a fundacao tecnica do microservico Laravel, o nucleo canonico de dominio/persistencia, a integracao real com Microsoft Graph para `home_office`, `holiday` e `blackout_period`, e a leitura consolidada local via read model com sync full/incremental.
+Manter a fundacao tecnica do microservico Laravel, o nucleo canonico de dominio/persistencia, a integracao real com Microsoft Graph por eventos genericos, e a leitura consolidada local via read model com sync full/incremental.
 
 ## Camadas principais
 
@@ -11,7 +11,7 @@ Manter a fundacao tecnica do microservico Laravel, o nucleo canonico de dominio/
 - `app/Application`
   Define contratos, DTOs e orquestracao de casos de uso.
 - `app/Domain`
-  Regras centrais puras (entidades e politica de autoridade por tipo de evento).
+  Regras centrais puras, entidades e invariantes do modelo canonico.
 - `app/Infrastructure`
   Persistencia Eloquent, repositorios concretos, readiness, logging, seguranca e controle tecnico.
 - `app/Integrations/MicrosoftGraph`
@@ -31,11 +31,11 @@ Manter a fundacao tecnica do microservico Laravel, o nucleo canonico de dominio/
   scope, operation e grant.
 - Rate limit interno por consumidor/rota com Redis.
 - Logs estruturados em JSON com campos minimos de rastreabilidade e sanitizacao de dados sensiveis.
-- Modelo canonico interno para `CalendarEvent` com UUID, tipo, autoridade, origem, estado e metadados.
+- Modelo canonico interno para `CalendarEvent` com UUID, autoridade, origem, estado e metadados.
 - Integracao Graph encapsulada por contrato (`GraphEventProviderInterface`), sem chamada direta em controllers/handlers.
-- Escrita no Graph assincrona via fila para `home_office` e `blackout_period`.
+- Escrita no Graph assincrona via fila usando perfil generico de publicacao.
 - Full sync inicial + incremental por conta com checkpoint persistido em `sync_checkpoints`.
-- Reconciliacao de `holiday` por conta com tres cenarios: somente Graph, somente sistema e ambos (prevalece Graph).
+- Reconciliacao por conta baseada em eventos canonicos, links de provider e jobs de sync.
 - Read model local denormalizado (`calendar_event_read_models`) para consultas consolidadas.
 - Endpoints administrativos de sync protegidos por `operational.auth`, escopo
   `sync.admin` e operacoes `sync.*` explicitas para `calendar_global` e

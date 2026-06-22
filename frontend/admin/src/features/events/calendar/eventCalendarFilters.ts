@@ -74,7 +74,6 @@ function calendarSearchText(event: CalendarEvent): string {
     event.calendar_account_id,
     event.source_system,
     event.status,
-    event.event_type,
     event.team_name,
     event.team_code,
     event.sector_name,

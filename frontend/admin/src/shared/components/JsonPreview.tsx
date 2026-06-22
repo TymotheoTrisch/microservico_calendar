@@ -116,7 +116,6 @@ function fieldLabel(key: string): string {
     event_id: 'Evento',
     owner_email: 'Responsável',
     source_system: 'Origem',
-    event_type: 'Tipo de evento',
     starts_at: 'Início',
     ends_at: 'Fim',
     timezone: 'Fuso horário',

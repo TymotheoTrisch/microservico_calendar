@@ -4,43 +4,21 @@
 
 O microservico trabalha com um modelo canonico proprio para desacoplar consumidores internos do Microsoft Graph e permitir regras consistentes de autoridade, idempotencia, sincronizacao e leitura consolidada.
 
-## Tipos de evento
+## Modelo generico de evento
 
-### `home_office`
+O modelo final nao possui tipo funcional de evento. O comportamento de calendario
+e expresso por campos canonicos e metadados genericos:
 
-- origem tipica: sistema de Home Office
-- autoridade: `internal_system`
-- comportamento: persistido localmente e publicado de forma assincrona no Graph
-
-### `holiday`
-
-- origem tipica: Microsoft Graph ou reconciliacao de feriado
-- autoridade: `microsoft_graph_precedence`
-- comportamento: pode ser sobrescrito pelo Graph e tambem pode ser publicado para o Graph quando existir localmente sem link externo
-
-### `blackout_period`
-
-- origem tipica: sistema interno
-- autoridade: `internal_optional_publication`
-- comportamento: publicacao no Graph depende de `sync_enabled` da conta
-
-### `personal_event`
-
-- origem tipica: Microsoft Graph
-- autoridade: `external_source`
-- comportamento: mantido principalmente via sync do Graph para a base local
-
-## Politica de autoridade
-
-| Event type | Authority | Pode ser sobrescrito pelo Graph | Deve ser publicado do interno para o Graph |
-| --- | --- | --- | --- |
-| `home_office` | `internal_system` | nao | sim |
-| `holiday` | `microsoft_graph_precedence` | sim | sim |
-| `blackout_period` | `internal_optional_publication` | nao | sim, se `sync_enabled=true` |
-| `personal_event` | `external_source` | sim | nao |
-
-Essa politica e implementada em
-[EventAuthorityPolicy.php](../../app/Domain/CalendarEvent/Policies/EventAuthorityPolicy.php).
+- `source_system`: origem contratual/auditoria do evento, sem funcionar como
+  fronteira primaria de permissao.
+- `show_as`: disponibilidade exibida/publicada.
+- `is_all_day`: define eventos de dia inteiro.
+- `title` e `description`: semantica visivel do evento.
+- `metadata`: contexto adicional do consumidor.
+- `metadata.graph_publication_profile`: perfil de publicacao no Microsoft Graph,
+  quando aplicavel.
+- `event_links`: vinculo tecnico com o provider externo.
+- grants, scopes e operations: autorizacao efetiva.
 
 ## Entidades e tabelas principais
 
@@ -73,7 +51,6 @@ Campos importantes:
 - `id`
 - `calendar_account_id`
 - `owner_email`
-- `event_type`
 - `authority`
 - `source_system`
 - `title`
@@ -103,7 +80,6 @@ Campos de interesse:
 - `leader_email`
 - `organization_resolution_status`
 - `source_system`
-- `event_type`
 - `status`
 
 ### `event_links`
@@ -162,10 +138,9 @@ Uso principal:
 ### Entrada via Graph
 
 1. O sync busca eventos delta do Graph.
-2. O servico classifica o evento externo.
-3. A politica de autoridade decide se o evento pode sobrescrever o registro local.
-4. O evento e persistido e projetado no read model.
-5. `event_links` e `sync_checkpoints` sao atualizados.
+2. O servico mapeia o payload Graph para o modelo canonico generico.
+3. O evento e persistido e projetado no read model.
+4. `event_links` e `sync_checkpoints` sao atualizados.
 
 ## Idempotencia
 

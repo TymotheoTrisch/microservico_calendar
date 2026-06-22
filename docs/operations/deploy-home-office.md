@@ -113,7 +113,6 @@ Nao inclua por padrao:
 - `events.respond`
 - `events.cancel`
 - `events.forward`
-- `holidays.reconcile`
 
 ### Gerar segredos fortes
 
