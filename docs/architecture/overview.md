@@ -32,7 +32,7 @@ O servico centraliza essa complexidade em um ponto unico e testavel.
 
 ### `home_office`
 
-Usa o servico para publicar e manter eventos internos do tipo `home_office`, com `owner_email` como chave externa principal do colaborador.
+Usa o servico para publicar e manter eventos genericos com `source_system=home_office`, com `owner_email` como chave externa principal do colaborador.
 
 ### `calendar_global`
 

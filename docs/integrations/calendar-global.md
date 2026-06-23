@@ -57,7 +57,7 @@ As permissoes de lideres/operadores seguem o mesmo modelo do Home Office. O Cale
 
 ### 1. Criar evento
 
-Use `POST /api/events` com `event_type=personal_event` e `X-Source-System=calendar_global`.
+Use `POST /api/events` com `X-Source-System=calendar_global` e os campos genericos do evento.
 
 Quando usar: criar reunioes operacionais, eventos compartilhados, agendas globais e convites que precisam existir no Graph.
 
@@ -73,7 +73,7 @@ Use `PATCH /api/events/{eventId}`.
 
 Quando usar: alterar horario, descricao, participantes, local, reuniao online, recorrencia ou outros campos enriquecidos.
 
-No modelo alvo, o consumidor autenticado pode atualizar eventos conforme grants/permissoes do microservico. O `source_system` do evento continua relevante para semantica funcional e publicacao, mas nao deve ser usado como a fronteira principal de permissao do lider.
+No modelo alvo, o consumidor autenticado pode atualizar eventos conforme grants/permissoes do microservico. O `source_system` do evento continua relevante para contexto/auditoria e publicacao, mas nao deve ser usado como a fronteira principal de permissao do lider.
 Para evitar divergencia entre banco local e Outlook, o PATCH de Calendar Global exige
 um `event_link` Microsoft Graph ativo antes de persistir a alteracao. Se a API retornar
 erro informando vinculo ausente/deletado, consulte `publication_diagnostics` em
@@ -85,7 +85,7 @@ Use `DELETE /api/events/{eventId}`.
 
 Quando usar: remover um evento do dominio interno e do Graph sem manter o item na listagem ativa.
 
-No modelo alvo, o consumidor autenticado pode excluir eventos conforme grants/permissoes do microservico. O `source_system` do evento continua relevante para semantica funcional e publicacao, mas nao deve ser usado como a fronteira principal de permissao do lider.
+No modelo alvo, o consumidor autenticado pode excluir eventos conforme grants/permissoes do microservico. O `source_system` do evento continua relevante para contexto/auditoria e publicacao, mas nao deve ser usado como a fronteira principal de permissao do lider.
 
 ### 4. Responder convite
 
@@ -156,11 +156,9 @@ docker compose exec app php artisan graph:sync-organization-groups
 
 Esse comando nao depende de IDs fixos por equipe/setor e usa a mesma resolucao dinamica da rotina automatica.
 
-## Regra pratica sobre `event_type`
+## Regra pratica sobre origem e comportamento
 
-`X-Source-System=calendar_global` indica quem chama a API. `event_type` indica a natureza funcional do evento; para eventos comuns do Calendar Global use `personal_event`.
-
-Nao use `calendar_global` nem valores de consumidor como `event_type`; o fluxo do calendario global e definido por `X-Source-System=calendar_global`.
+`X-Source-System=calendar_global` indica quem chama a API e compoe o contexto de auditoria. O comportamento do evento deve vir de campos genericos como `show_as`, `is_all_day`, participantes, recorrencia e `metadata.graph_publication_profile`.
 
 ## Como preencher os campos mais importantes
 
@@ -230,7 +228,6 @@ Exemplo base:
 ```json
 {
   "owner_email": "employee@example.com",
-"event_type": "personal_event",
   "title": "Reuniao global semanal",
   "description": "<p>Pauta semanal.</p>",
   "description_format": "html",
@@ -245,7 +242,10 @@ Exemplo base:
   "sensitivity": "normal",
   "show_as": "busy",
   "external_reference": "calendar-global-weekly-1",
-  "idempotency_key": "calendar-global-weekly-1"
+  "idempotency_key": "calendar-global-weekly-1",
+  "metadata": {
+    "graph_publication_profile": "default"
+  }
 }
 ```
 
@@ -419,7 +419,7 @@ POST /api/sync/accounts/{calendarAccountId}/incremental
 
 ## O que nao fazer
 
-- nao enviar `calendar_global` como `event_type`
+- nao enviar tipo funcional legado no payload
 - nao usar a mesma `idempotency_key` esperando comportamento de patch
 - nao depender de leitura online do Graph para montar a tela principal
 - nao expor token real em prints ou scripts versionados

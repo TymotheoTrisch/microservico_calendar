@@ -93,7 +93,6 @@ Exemplo:
 ```json
 {
   "owner_email": "employee@example.com",
-"event_type": "personal_event",
   "title": "Reuniao global semanal",
   "description": "<p>Pauta semanal.</p>",
   "description_format": "html",
@@ -143,7 +142,8 @@ Exemplo:
   "external_reference": "calendar-global-create-1",
   "idempotency_key": "calendar-global-create-1",
   "metadata": {
-    "source": "manual-test"
+    "source": "manual-test",
+    "graph_publication_profile": "default"
   }
 }
 ```
@@ -235,7 +235,6 @@ Exemplo resumido:
     "event": {
       "id": "22222222-2222-4222-8222-222222222222",
       "source_system": "calendar_global",
-      "event_type": "personal_event",
       "status": "active",
       "owner_email": "calendar.owner@example.test",
       "calendar_account_id": "11111111-1111-4111-8111-111111111111",

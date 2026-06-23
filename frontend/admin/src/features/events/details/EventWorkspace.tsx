@@ -4,7 +4,6 @@ import type { AdminEventDetail } from '../../../types/admin';
 import {
   failureSourceLabel,
   formatDate,
-  formatEventType,
   organizationName,
 } from './eventDetailsFormatters';
 import {
@@ -46,7 +45,6 @@ function CoreEventPanel({ detail }: { detail: AdminEventDetail }) {
           <dl className="grid gap-4 sm:grid-cols-2">
             <InfoField label="Título" value={String(event.title ?? '-')} wide />
             <InfoField label="Responsável" value={String(event.owner_email ?? 'sem owner')} />
-            <InfoField label="Tipo" value={formatEventType(String(event.event_type ?? ''))} />
             <InfoField label="Início" value={formatDate(event.starts_at)} />
             <InfoField label="Fim" value={formatDate(event.ends_at)} />
             <InfoField label="Fuso horário" value={String(event.timezone ?? 'sem fuso horário')} />

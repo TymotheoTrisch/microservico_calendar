@@ -1250,7 +1250,6 @@ class AdminOperationsApiTest extends TestCase
             'sector_code' => $sectorCode,
             'sector_name' => 'Setor Suporte',
             'organization_resolution_status' => 'resolved',
-            'event_type' => 'meeting',
             'authority' => 'internal',
             'source_system' => 'calendar_global',
             'title' => 'Evento operacional',

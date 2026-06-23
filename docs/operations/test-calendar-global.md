@@ -41,7 +41,6 @@ Exemplo de `POST /api/events`:
 ```json
 {
   "owner_email": "employee@example.com",
-"event_type": "personal_event",
   "title": "Reuniao de operacao global",
   "description": "<p>Descricao rica enviada pelo calendario global.</p>",
   "description_format": "html",
@@ -103,14 +102,15 @@ Exemplo de `POST /api/events`:
   "external_reference": "calendar-global-manual-create-1",
   "idempotency_key": "calendar-global-manual-create-1",
   "metadata": {
-    "source": "manual-test"
+    "source": "manual-test",
+    "graph_publication_profile": "default"
   }
 }
 ```
 
 O que validar:
 
-- resposta `200` com `event_type=personal_event` e `source_system=calendar_global`
+- resposta `200` com `source_system=calendar_global` e campos genericos do evento
 - `publication` pode vir `null` imediatamente, porque a publicacao e assincrona
 - `GET /api/events/{eventId}` deve refletir o evento criado
 - `GET /api/sync-status` deve mostrar o job correspondente ou, se necessario, permitir diagnostico de falha

@@ -478,7 +478,6 @@ class EntraOrganizationGroupSyncTest extends TestCase
 
         $payload = [
             'owner_email' => $ownerEmail,
-            'event_type' => 'personal_event',
             'title' => 'Organization sync test',
             'description' => 'Organization sync test event',
             'starts_at' => '2026-04-08T10:00:00-03:00',

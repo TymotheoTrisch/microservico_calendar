@@ -5,7 +5,6 @@ import { StatusBadge } from '../../../shared/components/StatusBadge';
 import type { AdminEventDetail } from '../../../types/admin';
 import {
   formatDate,
-  formatEventType,
   scalarEntries,
   toRecord,
 } from './eventDetailsFormatters';
@@ -103,7 +102,6 @@ function EventCompleteDetail({ detail }: { detail: AdminEventDetail }) {
     'id',
     'title',
     'owner_email',
-    'event_type',
     'source_system',
     'status',
     'starts_at',
@@ -140,7 +138,6 @@ function EventCompleteDetail({ detail }: { detail: AdminEventDetail }) {
 
       <div className="grid gap-4 xl:grid-cols-2">
         <TechnicalGroup title="Agenda">
-          <TechnicalField label="Tipo" value={formatEventType(String(event.event_type ?? ''))} />
           <TechnicalField label="Dia inteiro" value={event.is_all_day} />
           <TechnicalField label="Fuso horário" value={event.timezone} />
           <TechnicalField label="Excluído em" value={event.deleted_at} />

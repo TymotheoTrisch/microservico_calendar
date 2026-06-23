@@ -33,7 +33,6 @@ class CalendarGlobalGraphSyncOperationService
         private readonly SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         private readonly GraphEventProviderInterface $graphEventProvider,
         private readonly GraphEventActionProviderInterface $graphEventActionProvider,
-        private readonly GraphEventCategoryService $graphEventCategoryService,
         private readonly MicrosoftGraphEventMapper $graphEventMapper,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
         private readonly AuditLogRepositoryInterface $auditLogRepository,
@@ -54,11 +53,6 @@ class CalendarGlobalGraphSyncOperationService
             $this->syncJobWriteRepository->markProcessing($syncJobId);
             $event = $this->requireEvent($eventId);
             $account = $this->requireCalendarAccount($event, $syncJob->payload);
-            $this->graphEventCategoryService->ensureCategoryExistsForEventType(
-                account: $account,
-                eventType: $event->eventType,
-                sourceSystem: $sourceSystem,
-            );
             $existingLink = $this->eventLinkRepository->findByEventAndProvider($event->id, 'microsoft_graph');
 
             if ($existingLink !== null && in_array($existingLink->linkStatus, ['linked', 'updated'], true)) {
@@ -103,11 +97,6 @@ class CalendarGlobalGraphSyncOperationService
             $this->syncJobWriteRepository->markProcessing($syncJobId);
             $event = $this->requireEvent($eventId);
             $account = $this->requireCalendarAccount($event, $syncJob->payload);
-            $this->graphEventCategoryService->ensureCategoryExistsForEventType(
-                account: $account,
-                eventType: $event->eventType,
-                sourceSystem: $sourceSystem,
-            );
             $existingLink = $this->eventLinkRepository->findByEventAndProvider($event->id, 'microsoft_graph');
 
             if ($existingLink === null || $existingLink->linkStatus === 'deleted') {
@@ -491,7 +480,6 @@ class CalendarGlobalGraphSyncOperationService
             sectorName: $event->sectorName,
             leaderEmail: $event->leaderEmail,
             organizationResolutionStatus: $event->organizationResolutionStatus,
-            eventType: $event->eventType,
             authority: $event->authority,
             sourceSystem: $event->sourceSystem,
             title: $event->title,
@@ -524,7 +512,6 @@ class CalendarGlobalGraphSyncOperationService
             sectorName: $event->sectorName,
             leaderEmail: $event->leaderEmail,
             organizationResolutionStatus: $event->organizationResolutionStatus,
-            eventType: $event->eventType,
             authority: $event->authority,
             sourceSystem: $event->sourceSystem,
             title: $event->title,

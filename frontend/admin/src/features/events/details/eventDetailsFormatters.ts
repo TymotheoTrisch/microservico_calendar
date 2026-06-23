@@ -128,7 +128,6 @@ export function fieldLabel(key: string): string {
     calendar_account_id: 'Conta Outlook',
     owner_email: 'Responsável',
     source_system: 'Origem',
-    event_type: 'Tipo de evento',
     starts_at: 'Início',
     ends_at: 'Fim',
     timezone: 'Fuso horário',
@@ -212,9 +211,6 @@ export function translateValue(key: string, value: unknown): string {
     microsoft_graph: 'Microsoft Graph',
     calendar_global: 'Calendar Global',
     home_office: 'Home Office',
-    personal_event: 'Evento pessoal',
-    blackout_period: 'Bloqueio',
-    holiday: 'Feriado',
     internal_optional_publication: 'Publicação interna opcional',
     external_source: 'Fonte externa',
     resolved: 'Resolvido',
@@ -236,17 +232,6 @@ export function translateValue(key: string, value: unknown): string {
 
 export function organizationName(name: unknown, fallback: string): string {
   return typeof name === 'string' && name !== '' ? name : fallback;
-}
-
-export function formatEventType(value: string): string {
-  const labels: Record<string, string> = {
-    home_office: 'Home Office',
-    personal_event: 'Evento pessoal',
-    blackout_period: 'Bloqueio',
-    holiday: 'Feriado',
-  };
-
-  return labels[value] ?? value;
 }
 
 export function translateRecommendedAction(value: string): string {

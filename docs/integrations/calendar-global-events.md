@@ -280,7 +280,7 @@ O fluxo interno segue a mesma arquitetura em camadas para todas as operacoes nov
 
 Fluxo diario recomendado:
 
-1. Criar evento com `POST /api/events` usando `event_type=personal_event` e `X-Source-System=calendar_global`.
+1. Criar evento com `POST /api/events` usando `X-Source-System=calendar_global` e campos genericos como `show_as`, `is_all_day` e `metadata.graph_publication_profile`.
 2. Acompanhar a vinculacao com o Graph pelo bloco `publication` em `GET /api/events/{eventId}` ou `GET /api/events`.
 3. Atualizar detalhes com `PATCH /api/events/{eventId}` quando houver mudanca de horario, participantes, local, reuniao online ou recorrencia.
 4. Excluir com `DELETE /api/events/{eventId}` quando o evento deixar de existir internamente.

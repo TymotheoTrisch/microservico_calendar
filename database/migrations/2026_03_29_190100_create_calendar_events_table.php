@@ -11,7 +11,6 @@ return new class extends Migration
         Schema::create('calendar_events', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('calendar_account_id')->nullable()->constrained('calendar_accounts')->nullOnDelete();
-            $table->string('event_type', 50);
             $table->string('authority', 80);
             $table->string('source_system', 100);
             $table->string('title', 255);
@@ -29,7 +28,6 @@ return new class extends Migration
 
             $table->unique(['source_system', 'idempotency_key'], 'calendar_events_source_idempotency_unique');
             $table->index(['calendar_account_id', 'starts_at', 'ends_at'], 'calendar_events_account_time_index');
-            $table->index(['event_type', 'status'], 'calendar_events_type_status_index');
             $table->index(['source_system', 'starts_at'], 'calendar_events_source_start_index');
         });
     }

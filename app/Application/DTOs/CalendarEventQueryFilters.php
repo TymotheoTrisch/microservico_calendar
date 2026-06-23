@@ -3,7 +3,6 @@
 namespace App\Application\DTOs;
 
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 
 final readonly class CalendarEventQueryFilters
@@ -16,7 +15,6 @@ final readonly class CalendarEventQueryFilters
      */
     public function __construct(
         public ?string $sourceSystem = null,
-        public ?EventType $eventType = null,
         public ?CalendarEventStatus $status = null,
         public ?string $calendarAccountId = null,
         public ?string $ownerEmail = null,

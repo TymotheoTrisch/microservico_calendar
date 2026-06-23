@@ -45,7 +45,6 @@ final class EventTelemetryReadModelBuilder
         $eventPayload = [
             'id' => $canonical->id,
             'source_system' => $canonical->sourceSystem,
-            'event_type' => $canonical->eventType,
             'status' => $canonical->status,
             'owner_email' => $canonical->ownerEmail,
             'calendar_account_id' => $canonical->calendarAccountId,

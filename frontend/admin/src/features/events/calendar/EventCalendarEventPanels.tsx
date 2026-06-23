@@ -1,7 +1,7 @@
 import { Clock, Database, Expand, Mail, User, X } from 'lucide-react';
 import { formatOperationalDateTime } from '../../../shared/formatters/dateTime';
 import { sourceSystemLabel, useSourceSystemOptions } from '../../../shared/hooks/useSourceSystemOptions';
-import { displayEventTitle, eventAccountLabel, eventOwnerLabel, eventTimeRange, eventTypeLabel, statusLabel } from './eventCalendarFormatters';
+import { displayEventTitle, eventAccountLabel, eventOwnerLabel, eventTimeRange, statusLabel } from './eventCalendarFormatters';
 import type { CalendarEvent } from './eventCalendarTypes';
 import { ModalField, PreviewLine, TextBlock } from './EventCalendarControls';
 
@@ -91,7 +91,7 @@ export function EventModal({ event, onClose }: { event: CalendarEvent; onClose: 
               <TextBlock label="Operação Graph" value={statusLabel(String(event.publication_diagnostics.operation_state ?? ''))} />
               <TextBlock label="Código da operação" value={event.publication_diagnostics.error_code ?? '-'} />
               <TextBlock label="Permite nova tentativa" value={event.publication_diagnostics.retryable == null ? '-' : event.publication_diagnostics.retryable ? 'Sim' : 'Não'} />
-              <TextBlock label="Tipo" value={eventTypeLabel(event.event_type)} />
+              <TextBlock label="Dia inteiro" value={event.is_all_day ? 'Sim' : 'Não'} />
             </div>
           </aside>
         </div>

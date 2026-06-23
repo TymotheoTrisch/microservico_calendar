@@ -28,7 +28,6 @@ class CanonicalCalendarEventResource extends JsonResource
             'sector_name' => $this->sectorName,
             'leader_email' => $this->leaderEmail,
             'organization_resolution_status' => $this->organizationResolutionStatus,
-            'event_type' => $this->eventType,
             'authority' => $this->authority,
             'source_system' => $this->sourceSystem,
             'title' => $this->title,

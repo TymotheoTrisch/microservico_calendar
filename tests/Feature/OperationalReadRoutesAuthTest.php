@@ -215,7 +215,6 @@ class OperationalReadRoutesAuthTest extends TestCase
             ->postJson('/api/events', [
                 'calendar_account_id' => $accountId,
                 'owner_email' => 'external.owner@example.test',
-                'event_type' => 'home_office',
                 'title' => 'External partner presence',
                 'starts_at' => '2026-04-08T10:00:00Z',
                 'ends_at' => '2026-04-08T18:00:00Z',
@@ -225,17 +224,15 @@ class OperationalReadRoutesAuthTest extends TestCase
             ])
             ->assertCreated()
             ->assertJsonPath('data.source_system', 'external_partner')
-            ->assertJsonPath('data.event_type', 'home_office')
             ->assertJsonPath('data.show_as', 'free');
 
         $this->assertDatabaseHas('calendar_events', [
             'id' => $response->json('data.id'),
             'source_system' => 'external_partner',
-            'event_type' => 'home_office',
             'show_as' => 'free',
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_home_office_create',
+            'job_type' => 'graph_calendar_global_create',
             'source_system' => 'external_partner',
             'payload->event_id' => $response->json('data.id'),
         ]);
@@ -250,7 +247,6 @@ class OperationalReadRoutesAuthTest extends TestCase
             ->postJson('/api/events', [
                 'calendar_account_id' => $accountId,
                 'owner_email' => 'leader@example.test',
-                'event_type' => 'personal_event',
                 'title' => 'Operational migrated write route',
                 'starts_at' => '2026-04-08T10:00:00Z',
                 'ends_at' => '2026-04-08T11:00:00Z',
@@ -326,7 +322,6 @@ class OperationalReadRoutesAuthTest extends TestCase
             'sector_name' => 'Sector '.$sectorCode,
             'leader_email' => null,
             'organization_resolution_status' => 'resolved',
-            'event_type' => 'personal_event',
             'authority' => 'internal_optional_publication',
             'source_system' => $sourceSystem,
             'title' => 'Operational read '.$ownerEmail,
@@ -374,7 +369,6 @@ class OperationalReadRoutesAuthTest extends TestCase
             'sector_name' => 'Sector '.$sectorCode,
             'leader_email' => null,
             'organization_resolution_status' => 'resolved',
-            'event_type' => 'personal_event',
             'authority' => 'internal_optional_publication',
             'source_system' => $sourceSystem,
             'title' => 'Operational read '.$ownerEmail,

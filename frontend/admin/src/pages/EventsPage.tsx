@@ -175,7 +175,7 @@ function paramsFromFilters(filters: AdminEventListFilters): URLSearchParams {
 }
 
 function eventSortFromUrl(value: string | null): AdminEventListFilters['sort'] {
-  const allowed = ['title', 'owner_email', 'starts_at', 'source_system', 'status', 'event_type', 'publication_state', 'team_name'] as const;
+  const allowed = ['title', 'owner_email', 'starts_at', 'source_system', 'status', 'publication_state', 'team_name'] as const;
 
   return allowed.find((item) => item === value) ?? undefined;
 }

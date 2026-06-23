@@ -6,7 +6,6 @@ use App\Http\Requests\Events\Concerns\ValidatesCalendarEventInput;
 use App\Http\Requests\Events\Concerns\ValidatesEventRecurrence;
 use App\Application\DTOs\CreateCalendarEventInput;
 use App\Application\DTOs\OrganizationContextInput;
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -28,6 +27,7 @@ class CreateCalendarEventRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'event_type' => ['prohibited'],
             'calendar_account_id' => [
                 'nullable',
                 'uuid',
@@ -38,7 +38,6 @@ class CreateCalendarEventRequest extends FormRequest
                 'email',
                 'max:190',
             ],
-            'event_type' => ['required', 'string', Rule::in(array_column(EventType::cases(), 'value'))],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'starts_at' => ['required', 'date'],
@@ -96,7 +95,6 @@ class CreateCalendarEventRequest extends FormRequest
             calendarAccountId: $validated['calendar_account_id'] ?? null,
             ownerEmail: $validated['owner_email'] ?? null,
             organization: $this->toOrganizationContext($validated['organization'] ?? null),
-            eventType: EventType::from($validated['event_type']),
             title: $validated['title'],
             description: $validated['description'] ?? null,
             startsAt: new DateTimeImmutable($validated['starts_at']),

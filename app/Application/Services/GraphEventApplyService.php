@@ -7,7 +7,6 @@ use App\Application\Contracts\EventLinkRepositoryInterface;
 use App\Domain\CalendarAccount\Entities\CalendarAccount;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Entities\EventLink;
-use App\Domain\CalendarEvent\Policies\EventAuthorityPolicy;
 use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
 
 class GraphEventApplyService
@@ -15,7 +14,6 @@ class GraphEventApplyService
     public function __construct(
         private readonly CalendarEventRepositoryInterface $calendarEventRepository,
         private readonly EventLinkRepositoryInterface $eventLinkRepository,
-        private readonly EventAuthorityPolicy $eventAuthorityPolicy,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
         private readonly GraphSyncAuditWriter $auditWriter,
         private readonly GraphEventImportMapper $eventImportMapper,
@@ -39,7 +37,6 @@ class GraphEventApplyService
                 $metadata = [
                     'provider_event_id' => $graphEvent->providerEventId,
                     'matched_source_system' => $ambiguousEvent->sourceSystem,
-                    'matched_event_type' => $ambiguousEvent->eventType->value,
                 ];
                 $this->auditWriter->write(
                     sourceSystem: $sourceSystem,
@@ -79,32 +76,6 @@ class GraphEventApplyService
                 action: 'ignored',
                 calendarEventId: $existingLink?->calendarEventId,
                 skipReason: 'deleted_internal_event',
-                auditMetadata: $metadata,
-            );
-        }
-
-        if ($existingEvent !== null && ! $this->eventAuthorityPolicy->canBeOverwrittenByGraph(
-            $existingEvent->eventType,
-            $existingEvent->sourceSystem,
-        )) {
-            $metadata = [
-                'provider_event_id' => $graphEvent->providerEventId,
-                'event_type' => $existingEvent->eventType->value,
-            ];
-            $this->auditWriter->write(
-                sourceSystem: $sourceSystem,
-                operationType: 'graph_delta_ignored_internal_authority',
-                entityType: 'calendar_event',
-                entityId: $existingEvent->id,
-                status: 'ignored',
-                metadata: $metadata,
-            );
-
-            return new GraphEventApplyResult(
-                processedCount: 0,
-                action: 'ignored',
-                calendarEventId: $existingEvent->id,
-                skipReason: 'internal_authority',
                 auditMetadata: $metadata,
             );
         }

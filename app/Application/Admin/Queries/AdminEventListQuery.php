@@ -68,7 +68,6 @@ final class AdminEventListQuery
             'owner_email',
             'calendar_account_id',
             'source_system',
-            'event_type',
             'status',
             'team_code',
             'sector_code',

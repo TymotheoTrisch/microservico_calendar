@@ -97,24 +97,6 @@ return [
         'retry_base_ms' => (int) env('MICROSOFT_GRAPH_RETRY_BASE_MS', 250),
         'rate_limit_per_minute' => (int) env('MICROSOFT_GRAPH_RATE_LIMIT_PER_MINUTE', 60),
         'windows_timezone_map' => json_decode((string) env('MICROSOFT_GRAPH_WINDOWS_TIMEZONE_MAP', '[]'), true) ?: [],
-        'categories' => [
-            'home_office' => [
-                'display_name' => 'Home Office',
-                'color' => 'preset9',
-            ],
-            'holiday' => [
-                'display_name' => 'Holiday',
-                'color' => 'preset1',
-            ],
-            'blackout_period' => [
-                'display_name' => 'No Home Office / Leave',
-                'color' => 'preset4',
-            ],
-            'calendar_global' => [
-                'display_name' => 'Calendar Global',
-                'color' => 'preset7',
-            ],
-        ],
     ],
 
     'sync' => [

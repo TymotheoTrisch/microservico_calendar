@@ -87,7 +87,6 @@ class DeleteCalendarEventHandler
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
             metadata: [
-                'event_type' => $event->eventType->value,
                 ...$this->operationalAuditMetadata('events.delete', $event->calendarAccountId, $event->ownerEmail),
             ],
         );
@@ -110,7 +109,6 @@ class DeleteCalendarEventHandler
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
             provider: 'microsoft_graph',
             metadata: [
-                'event_type' => $event->eventType->value,
                 'sync_job_id' => $syncJob?->id,
                 'link_status' => 'linked',
                 ...$this->operationalAuditMetadata('events.delete', $event->calendarAccountId, $event->ownerEmail),
@@ -147,7 +145,6 @@ class DeleteCalendarEventHandler
             status: 'completed',
             durationMs: (int) ((hrtime(true) - $startedAt) / 1_000_000),
             metadata: [
-                'event_type' => $event->eventType->value,
                 ...$metadata,
                 ...$this->operationalAuditMetadata('events.delete', $event->calendarAccountId, $event->ownerEmail),
             ],

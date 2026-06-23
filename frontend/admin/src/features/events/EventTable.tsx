@@ -65,7 +65,6 @@ export function EventTable({ data, sort, direction, onPageChange, onPerPageChang
           ) },
           { key: 'source', header: 'Origem', sortKey: 'source_system', render: (event) => <SourceSystemBadge value={event.source_system} /> },
           { key: 'status', header: 'Status', sortKey: 'status', render: (event) => <EventStatusBadge value={event.status} /> },
-          { key: 'event_type', header: 'Tipo', sortKey: 'event_type', render: (event) => <span className="text-sm text-ink">{formatEventType(event.event_type)}</span> },
           { key: 'publication', header: 'Publicação', sortKey: 'publication_state', render: (event) => <PublicationStateBadge value={event.publication_diagnostics.state} /> },
           { key: 'organization', header: 'Organização', sortKey: 'team_name', render: (event) => (
                 <div>
@@ -99,15 +98,4 @@ function organizationLabel(name: string | null, code: string | null, fallback: s
   }
 
   return name ?? code ?? fallback;
-}
-
-function formatEventType(value: string): string {
-  const labels: Record<string, string> = {
-    home_office: 'Home Office',
-    personal_event: 'Evento pessoal',
-    blackout_period: 'Bloqueio',
-    holiday: 'Feriado',
-  };
-
-  return labels[value] ?? value;
 }

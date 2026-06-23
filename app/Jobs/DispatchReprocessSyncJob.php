@@ -3,10 +3,8 @@
 namespace App\Jobs;
 
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
-use App\Application\Services\BlackoutPeriodGraphSyncOperationService;
 use App\Application\Services\CalendarAccountGraphSyncExecutionService;
 use App\Application\Services\CalendarGlobalGraphSyncOperationService;
-use App\Application\Services\HomeOfficeGraphSyncOperationService;
 use App\Application\Services\SyncJobFailureRecorderService;
 use App\Support\Enums\SyncJobType;
 use Illuminate\Bus\Queueable;
@@ -38,8 +36,6 @@ class DispatchReprocessSyncJob implements ShouldQueue
     public function handle(
         SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         CalendarAccountGraphSyncExecutionService $executionService,
-        HomeOfficeGraphSyncOperationService $homeOfficeGraphSyncOperationService,
-        BlackoutPeriodGraphSyncOperationService $blackoutPeriodGraphSyncOperationService,
         CalendarGlobalGraphSyncOperationService $calendarGlobalGraphSyncOperationService,
         SyncJobFailureRecorderService $failureRecorderService,
     ): void {
@@ -98,42 +94,6 @@ class DispatchReprocessSyncJob implements ShouldQueue
                     'REPROCESS_INVALID_PAYLOAD',
                     'Cannot determine event for reprocess.',
                 );
-
-                return;
-            }
-
-            if ($targetSyncJob->jobType === 'graph_home_office_create') {
-                $homeOfficeGraphSyncOperationService->executeCreate($eventId, $this->newSyncJobId, $this->sourceSystem);
-
-                return;
-            }
-
-            if ($targetSyncJob->jobType === 'graph_home_office_update') {
-                $homeOfficeGraphSyncOperationService->executeUpdate($eventId, $this->newSyncJobId, $this->sourceSystem);
-
-                return;
-            }
-
-            if ($targetSyncJob->jobType === 'graph_home_office_delete') {
-                $homeOfficeGraphSyncOperationService->executeDelete($eventId, $this->newSyncJobId, $this->sourceSystem);
-
-                return;
-            }
-
-            if ($targetSyncJob->jobType === 'graph_blackout_period_create') {
-                $blackoutPeriodGraphSyncOperationService->executeCreate($eventId, $this->newSyncJobId, $this->sourceSystem);
-
-                return;
-            }
-
-            if ($targetSyncJob->jobType === 'graph_blackout_period_update') {
-                $blackoutPeriodGraphSyncOperationService->executeUpdate($eventId, $this->newSyncJobId, $this->sourceSystem);
-
-                return;
-            }
-
-            if ($targetSyncJob->jobType === 'graph_blackout_period_delete') {
-                $blackoutPeriodGraphSyncOperationService->executeDelete($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }

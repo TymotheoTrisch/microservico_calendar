@@ -19,7 +19,6 @@ final class AdminEventSortApplier
             'owner_email' => $query->orderBy('owner_email', $direction),
             'source_system' => $query->orderBy('source_system', $direction),
             'status' => $query->orderBy('status', $direction),
-            'event_type' => $query->orderBy('event_type', $direction),
             'team_name' => $this->applyOrganizationSort($query, $direction),
             'publication_state' => $query
                 ->orderByRaw($this->publication->sortExpression().' '.$direction),

@@ -355,7 +355,6 @@ Ordenacao server-side:
 - `starts_at`;
 - `source_system`;
 - `status`;
-- `event_type`;
 - `publication_state`;
 - `team_name`.
 

@@ -5,7 +5,6 @@ namespace App\Http\Requests\Events;
 use App\Application\DTOs\CalendarEventQueryFilters;
 use App\Application\Services\CalendarAccountReferenceResolver;
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -23,7 +22,7 @@ class ListCalendarEventsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'event_type' => ['sometimes', 'string', Rule::in(array_column(EventType::cases(), 'value'))],
+            'event_type' => ['prohibited'],
             'status' => ['sometimes', 'string', Rule::in(array_column(CalendarEventStatus::cases(), 'value'))],
             'calendar_account_id' => ['sometimes', 'uuid'],
             'owner_email' => ['sometimes', 'email', 'max:190'],
@@ -50,9 +49,6 @@ class ListCalendarEventsRequest extends FormRequest
             : null;
 
         return new CalendarEventQueryFilters(
-            eventType: array_key_exists('event_type', $validated)
-                ? EventType::from($validated['event_type'])
-                : null,
             status: array_key_exists('status', $validated)
                 ? CalendarEventStatus::from($validated['status'])
                 : null,

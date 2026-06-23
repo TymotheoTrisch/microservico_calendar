@@ -13,7 +13,6 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
-use ValueError;
 
 class ApiErrorResponse
 {
@@ -107,19 +106,6 @@ class ApiErrorResponse
             );
         }
 
-        if (self::isCalendarEventTypeIntegrityError($throwable)) {
-            return self::make(
-                request: $request,
-                message: 'Persisted calendar event data contains an event_type that is not supported by the current API contract.',
-                errorCode: 'DATA_INTEGRITY_ERROR',
-                status: 500,
-                details: [
-                    'reason' => 'invalid_calendar_event_type',
-                    'hint' => 'Run data reconciliation and check /api/health/ready for calendar_event_data_integrity.',
-                ],
-            );
-        }
-
         if ($throwable instanceof HttpExceptionInterface) {
             return self::make(
                 request: $request,
@@ -136,12 +122,6 @@ class ApiErrorResponse
             status: 500,
             details: self::unexpectedDetails($throwable),
         );
-    }
-
-    private static function isCalendarEventTypeIntegrityError(Throwable $throwable): bool
-    {
-        return $throwable instanceof ValueError
-            && str_contains($throwable->getMessage(), 'not a valid backing value for enum App\Domain\CalendarEvent\Enums\EventType');
     }
 
     /**

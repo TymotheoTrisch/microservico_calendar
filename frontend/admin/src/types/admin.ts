@@ -53,7 +53,7 @@ export type AdminEventListFilters = {
   include_deleted?: boolean;
   page?: number;
   per_page?: number;
-  sort?: 'title' | 'owner_email' | 'starts_at' | 'source_system' | 'status' | 'event_type' | 'publication_state' | 'team_name';
+  sort?: 'title' | 'owner_email' | 'starts_at' | 'source_system' | 'status' | 'publication_state' | 'team_name';
   direction?: 'asc' | 'desc';
 };
 
@@ -62,11 +62,11 @@ export type AdminEventListItem = {
   owner_email: string | null;
   calendar_account_id: string | null;
   source_system: string;
-  event_type: string;
   title: string;
   starts_at: string;
   ends_at: string;
   timezone: string;
+  is_all_day: boolean;
   status: string;
   deleted_at: string | null;
   team_code: string | null;

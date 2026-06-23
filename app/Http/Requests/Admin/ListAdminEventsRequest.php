@@ -18,10 +18,10 @@ final class ListAdminEventsRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'event_type' => ['prohibited'],
             'owner_email' => ['sometimes', 'email', 'max:190'],
             'calendar_account_id' => ['sometimes', 'uuid'],
             'source_system' => ['sometimes', 'string', 'max:100'],
-            'event_type' => ['sometimes', 'string', 'max:50'],
             'status' => ['sometimes', 'string', 'max:50'],
             'publication_state' => ['sometimes', 'string', 'max:80'],
             'operation_state' => ['sometimes', 'string', 'max:80'],
@@ -38,7 +38,7 @@ final class ListAdminEventsRequest extends FormRequest
             'search' => ['sometimes', 'string', 'max:190'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
-            'sort' => ['sometimes', Rule::in(['title', 'owner_email', 'starts_at', 'source_system', 'status', 'event_type', 'publication_state', 'team_name'])],
+            'sort' => ['sometimes', Rule::in(['title', 'owner_email', 'starts_at', 'source_system', 'status', 'publication_state', 'team_name'])],
             'direction' => ['sometimes', Rule::in(['asc', 'desc'])],
         ];
     }

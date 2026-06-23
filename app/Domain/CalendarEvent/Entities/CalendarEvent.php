@@ -4,7 +4,6 @@ namespace App\Domain\CalendarEvent\Entities;
 
 use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
 use App\Domain\CalendarEvent\Enums\EventAuthority;
-use App\Domain\CalendarEvent\Enums\EventType;
 use DateTimeImmutable;
 
 final readonly class CalendarEvent
@@ -24,7 +23,6 @@ final readonly class CalendarEvent
         public ?string $sectorName,
         public ?string $leaderEmail,
         public ?string $organizationResolutionStatus,
-        public EventType $eventType,
         public EventAuthority $authority,
         public string $sourceSystem,
         public string $title,

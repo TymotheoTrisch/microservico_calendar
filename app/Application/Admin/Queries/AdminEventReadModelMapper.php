@@ -30,7 +30,6 @@ final class AdminEventReadModelMapper
             'owner_email' => $event->ownerEmail,
             'calendar_account_id' => $event->calendarAccountId,
             'source_system' => $event->sourceSystem,
-            'event_type' => $event->eventType,
             'title' => $event->title,
             'starts_at' => $event->startsAt,
             'ends_at' => $event->endsAt,

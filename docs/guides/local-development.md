@@ -67,7 +67,7 @@ INTERNAL_AUTH_CONSUMERS_JSON=<json-com-home_office-e-calendar_global>
 Consumidores esperados no JSON:
 
 - `home_office`: `events.read`, `events.write`
-- `calendar_global`: `events.read`, `events.write`, `events.respond`, `events.cancel`, `events.forward`, `sync.read`, `sync.admin`, `holidays.reconcile`
+- `calendar_global`: `events.read`, `events.write`, `events.respond`, `events.cancel`, `events.forward`, `sync.read`, `sync.admin`
 
 ## Swagger E OpenAPI
 
@@ -143,7 +143,7 @@ Use sempre o host `postgres`, porque pgAdmin e PostgreSQL estao na mesma rede Do
 curl -X POST "http://localhost:48080/api/events" ^
   -H "Authorization: Bearer <JWT_ENTRA_HOME_OFFICE>" ^
   -H "X-Source-System: home_office" ^  -H "Content-Type: application/json" ^
-  -d "{\"owner_email\":\"employee@example.com\",\"event_type\":\"home_office\",\"title\":\"Home office manual\",\"starts_at\":\"2026-04-10T09:00:00-03:00\",\"ends_at\":\"2026-04-10T18:00:00-03:00\",\"timezone\":\"America/Sao_Paulo\",\"is_all_day\":false,\"idempotency_key\":\"manual-home-office-1\"}"
+  -d "{\"owner_email\":\"employee@example.com\",\"title\":\"Home office manual\",\"starts_at\":\"2026-04-10T00:00:00-03:00\",\"ends_at\":\"2026-04-11T00:00:00-03:00\",\"timezone\":\"America/Sao_Paulo\",\"is_all_day\":true,\"show_as\":\"free\",\"idempotency_key\":\"manual-home-office-1\",\"metadata\":{\"graph_publication_profile\":\"default\"}}"
 ```
 
 ### `calendar_global`
@@ -153,7 +153,7 @@ curl -X POST "http://localhost:48080/api/events" ^
   -H "Authorization: Bearer <JWT_ENTRA_CALENDAR_GLOBAL>" ^
   -H "X-Source-System: calendar_global" ^
   -H "Content-Type: application/json" ^
--d "{\"owner_email\":\"employee@example.com\",\"event_type\":\"personal_event\",\"title\":\"Reuniao manual\",\"starts_at\":\"2026-04-10T09:00:00-03:00\",\"ends_at\":\"2026-04-10T10:00:00-03:00\",\"timezone\":\"America/Sao_Paulo\",\"is_all_day\":false,\"external_reference\":\"manual-calendar-global-1\",\"idempotency_key\":\"manual-calendar-global-1\"}"
+-d "{\"owner_email\":\"employee@example.com\",\"title\":\"Reuniao manual\",\"starts_at\":\"2026-04-10T09:00:00-03:00\",\"ends_at\":\"2026-04-10T10:00:00-03:00\",\"timezone\":\"America/Sao_Paulo\",\"is_all_day\":false,\"show_as\":\"busy\",\"external_reference\":\"manual-calendar-global-1\",\"idempotency_key\":\"manual-calendar-global-1\",\"metadata\":{\"graph_publication_profile\":\"default\"}}"
 ```
 
 Consultar status operacional com `calendar_global`:
