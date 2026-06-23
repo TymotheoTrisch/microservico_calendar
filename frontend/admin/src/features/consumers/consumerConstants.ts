@@ -68,7 +68,7 @@ export const fieldHelp = {
   displayName: 'Nome amigável da identidade da integração. Aparece na coluna Identidade e em listas operacionais, mas não é fronteira de autorização.',
   sourceSystem: 'Contexto/origem que a integração envia em X-Source-System e em /api/auth/token. Deve bater com a sessão, mas não concede permissão sozinho.',
   consumerId: 'Identificador estável do consumer. É usado para governança e não deve mudar depois de criado.',
-  entraAppId: 'Identificador técnico auxiliar. Em fluxos legados pode ser o App ID do Entra; para consumers locais novos é gerado como local:<consumer_id>. Não identifica o usuário humano.',
+  entraAppId: 'Identificador técnico auxiliar. Em fluxos legados pode ser o App ID do Entra; para consumers locais novos deixe vazio para o backend gerar local:<uuid>. Não identifica o usuário humano.',
   enabled: 'Quando desligado, bloqueia emissão e uso de sessões operacionais deste consumer.',
   allowAllAccounts: 'Quando ligado, grants de conta/equipe/setor não limitam o alcance. Scopes e operações continuam sendo exigidos.',
   scopes: 'Capacidades amplas gravadas na sessão. Elas abrem grupos de rotas, mas não substituem operações nem grants.',

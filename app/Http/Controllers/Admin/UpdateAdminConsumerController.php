@@ -42,8 +42,9 @@ final class UpdateAdminConsumerController extends Controller
             'grants.*.grant_value' => ['required', 'string', 'max:190'],
         ]);
 
-        $result = DB::transaction(function () use ($consumer, $validated): ApiConsumerModel {
+        $result = DB::transaction(function () use ($consumer, $validated): array {
             $enabled = (bool) $validated['enabled'];
+            $sourceSystemChanged = (string) $consumer->getAttribute('source_system') !== trim((string) $validated['source_system']);
 
             $consumer->forceFill([
                 'display_name' => trim((string) $validated['display_name']),
@@ -59,16 +60,28 @@ final class UpdateAdminConsumerController extends Controller
             $this->replaceList('api_consumer_operations', (string) $consumer->id, 'operation', $validated['operations']);
             $this->replaceGrants((string) $consumer->id, $validated['grants']);
 
-            return $consumer->fresh(['scopes', 'operations', 'grants']);
-        });
+            $revokedSessionCount = $sourceSystemChanged
+                ? $this->revokeActiveSessions((string) $consumer->id)
+                : 0;
 
-        $this->audit->record($request, 'admin_consumer_updated', 'success', 'api_consumer', (string) $result->id, metadata: [
-            'consumer_id' => $result->consumer_id,
-            'source_system' => $result->source_system,
-            'enabled' => (bool) $result->enabled,
+            return [
+                'consumer' => $consumer->fresh(['scopes', 'operations', 'grants']),
+                'revoked_session_count' => $revokedSessionCount,
+                'source_system_changed' => $sourceSystemChanged,
+            ];
+        });
+        /** @var ApiConsumerModel $updatedConsumer */
+        $updatedConsumer = $result['consumer'];
+
+        $this->audit->record($request, 'admin_consumer_updated', 'success', 'api_consumer', (string) $updatedConsumer->id, metadata: [
+            'consumer_id' => $updatedConsumer->consumer_id,
+            'source_system' => $updatedConsumer->source_system,
+            'enabled' => (bool) $updatedConsumer->enabled,
+            'source_system_changed' => (bool) $result['source_system_changed'],
+            'revoked_session_count' => (int) $result['revoked_session_count'],
         ]);
 
-        return AdminApiResponse::data($request, ['consumer' => $this->serializeConsumer($result)]);
+        return AdminApiResponse::data($request, ['consumer' => $this->serializeConsumer($updatedConsumer)]);
     }
 
     private function nullableTrim(mixed $value): ?string
@@ -121,6 +134,18 @@ final class UpdateAdminConsumerController extends Controller
                 'created_at' => now(),
             ]);
         }
+    }
+
+    private function revokeActiveSessions(string $consumerId): int
+    {
+        return DB::table('auth_sessions')
+            ->where('api_consumer_id', $consumerId)
+            ->whereNull('revoked_at')
+            ->update([
+                'revoked_at' => now(),
+                'revoked_reason' => 'consumer_source_system_changed',
+                'updated_at' => now(),
+            ]);
     }
 
     /**
