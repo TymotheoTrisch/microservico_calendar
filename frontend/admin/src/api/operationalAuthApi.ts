@@ -31,7 +31,7 @@ export type OperationalUserTokenResult = z.infer<typeof operationalTokenResponse
 type ExchangeInput = {
   credentialId: string;
   clientSecret: string;
-  sourceSystem: 'home_office' | 'calendar_global';
+  sourceSystem: string;
   idToken: string;
   assertionUsername: string;
 };

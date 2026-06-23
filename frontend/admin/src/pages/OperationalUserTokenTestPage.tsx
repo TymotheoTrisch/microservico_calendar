@@ -1,14 +1,17 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Clipboard, ExternalLink, KeyRound, ShieldCheck } from 'lucide-react';
 import { acquireOperationalUserIdToken, isAdminEntraConfigured } from '../auth/msalClient';
+import { adminApi } from '../api/adminApi';
 import { exchangeOperationalUserToken, swaggerUrl, type OperationalUserTokenResult } from '../api/operationalAuthApi';
 import { PageHeader } from '../shared/components/PageHeader';
 import { ErrorState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
+import type { AdminConsumer } from '../types/admin';
 
 export function OperationalUserTokenTestPage() {
-  const [sourceSystem, setSourceSystem] = useState<'home_office' | 'calendar_global'>('calendar_global');
+  const [sourceSystem, setSourceSystem] = useState('');
   const [credentialId, setCredentialId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [result, setResult] = useState<OperationalUserTokenResult | null>(null);
@@ -16,6 +19,35 @@ export function OperationalUserTokenTestPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copied, setCopied] = useState(false);
   const entraConfigured = isAdminEntraConfigured();
+  const consumersQuery = useQuery({
+    queryKey: ['admin-consumers', 'operational-token-test'],
+    queryFn: () => adminApi.consumers({ page: 1, per_page: 100, status: 'enabled' }),
+    staleTime: 5 * 60 * 1000,
+  });
+  const consumerOptions = useMemo(() => {
+    const bySourceSystem = new Map<string, { value: string; label: string }>();
+
+    for (const consumer of consumersQuery.data?.items ?? []) {
+      if (typeof consumer.source_system !== 'string' || consumer.source_system.trim() === '') {
+        continue;
+      }
+
+      bySourceSystem.set(consumer.source_system, {
+        value: consumer.source_system,
+        label: consumerLabel(consumer),
+      });
+    }
+
+    return Array.from(bySourceSystem.values()).sort((left, right) => left.label.localeCompare(right.label, 'pt-BR', { numeric: true }));
+  }, [consumersQuery.data?.items]);
+
+  useEffect(() => {
+    if (sourceSystem !== '' && consumerOptions.some((option) => option.value === sourceSystem)) {
+      return;
+    }
+
+    setSourceSystem(consumerOptions[0]?.value ?? '');
+  }, [consumerOptions, sourceSystem]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,10 +123,17 @@ export function OperationalUserTokenTestPage() {
               <select
                 className="mt-1 h-10 w-full rounded-md border border-border bg-white px-3 text-sm"
                 value={sourceSystem}
-                onChange={(event) => setSourceSystem(event.target.value as typeof sourceSystem)}
+                onChange={(event) => setSourceSystem(event.target.value)}
+                disabled={consumersQuery.isLoading || consumerOptions.length === 0}
+                required
               >
-                <option value="calendar_global">Calendar Global</option>
-                <option value="home_office">Home Office</option>
+                {consumersQuery.isLoading ? <option value="">Carregando consumers...</option> : null}
+                {!consumersQuery.isLoading && consumerOptions.length === 0 ? <option value="">Nenhum consumer ativo encontrado</option> : null}
+                {consumerOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="block">
@@ -123,7 +162,7 @@ export function OperationalUserTokenTestPage() {
                 A aquisição Microsoft exige HTTPS ou localhost e configuração VITE_ADMIN_ENTRA_*.
               </p>
             ) : null}
-            <Button className="w-full" type="submit" disabled={isSubmitting || !entraConfigured}>
+            <Button className="w-full" type="submit" disabled={isSubmitting || !entraConfigured || consumersQuery.isLoading || sourceSystem === ''}>
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               {isSubmitting ? 'Autenticando e validando...' : 'Entrar com Microsoft e emitir token'}
             </Button>
@@ -141,6 +180,7 @@ export function OperationalUserTokenTestPage() {
 
         <div className="space-y-4">
           {error ? <ErrorState message={error} /> : null}
+          {consumersQuery.isError ? <ErrorState message={consumersQuery.error.message} /> : null}
           {result ? (
             <Card>
               <div className="flex items-center gap-2 text-emerald-700">
@@ -199,6 +239,18 @@ export function OperationalUserTokenTestPage() {
   );
 }
 
+function consumerLabel(consumer: AdminConsumer): string {
+  const name = text(consumer.display_name) || text(consumer.consumer_id) || text(consumer.source_system);
+  const source = text(consumer.source_system);
+  const id = text(consumer.consumer_id);
+
+  if (source && id && id !== source) {
+    return `${name} (${source})`;
+  }
+
+  return name;
+}
+
 function Info({ label, value }: { label: string; value: string }) {
   return (
     <div>
@@ -206,6 +258,10 @@ function Info({ label, value }: { label: string; value: string }) {
       <dd className="mt-1 break-words font-medium text-ink">{value}</dd>
     </div>
   );
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 async function copyText(value: string): Promise<void> {
