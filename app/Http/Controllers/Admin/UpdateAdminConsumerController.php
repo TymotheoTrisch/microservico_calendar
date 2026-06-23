@@ -60,8 +60,11 @@ final class UpdateAdminConsumerController extends Controller
             $this->replaceList('api_consumer_operations', (string) $consumer->id, 'operation', $validated['operations']);
             $this->replaceGrants((string) $consumer->id, $validated['grants']);
 
-            $revokedSessionCount = $sourceSystemChanged
-                ? $this->revokeActiveSessions((string) $consumer->id)
+            $revokedSessionReason = $sourceSystemChanged
+                ? 'consumer_source_system_changed'
+                : (! $enabled ? 'consumer_disabled' : null);
+            $revokedSessionCount = $revokedSessionReason !== null
+                ? $this->revokeActiveSessions((string) $consumer->id, $revokedSessionReason)
                 : 0;
 
             return [
@@ -136,14 +139,14 @@ final class UpdateAdminConsumerController extends Controller
         }
     }
 
-    private function revokeActiveSessions(string $consumerId): int
+    private function revokeActiveSessions(string $consumerId, string $reason): int
     {
         return DB::table('auth_sessions')
             ->where('api_consumer_id', $consumerId)
             ->whereNull('revoked_at')
             ->update([
                 'revoked_at' => now(),
-                'revoked_reason' => 'consumer_source_system_changed',
+                'revoked_reason' => $reason,
                 'updated_at' => now(),
             ]);
     }

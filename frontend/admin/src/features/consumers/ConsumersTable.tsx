@@ -1,4 +1,4 @@
-import { KeyRound, Pencil } from 'lucide-react';
+import { KeyRound, Pencil, Power } from 'lucide-react';
 import { Button } from '../../shared/components/ui/Button';
 import { DataTable } from '../../shared/components/DataTable';
 import { Pagination } from '../../shared/components/Pagination';
@@ -13,16 +13,20 @@ export function ConsumersTable({
   items,
   onEdit,
   onCredentials,
+  onStatusChange,
   onPage,
   onPerPage,
+  statusPending,
 }: {
   data: AdminCollectionPage<AdminConsumer>;
   filters: AdminListFilters;
   items: AdminConsumer[];
   onEdit: (id: string) => void;
   onCredentials: (id: string) => void;
+  onStatusChange: (consumer: AdminConsumer, enabled: boolean) => void;
   onPage: (page: number) => void;
   onPerPage: (perPage: number) => void;
+  statusPending: boolean;
 }) {
   return (
     <>
@@ -98,6 +102,16 @@ export function ConsumersTable({
                 <Button className="h-8 px-3" type="button" variant="secondary" onClick={() => onCredentials(item.id)}>
                   <KeyRound className="h-4 w-4" />
                   Credenciais
+                </Button>
+                <Button
+                  className="h-8 px-3"
+                  type="button"
+                  variant="secondary"
+                  disabled={statusPending}
+                  onClick={() => onStatusChange(item, !item.enabled)}
+                >
+                  <Power className="h-4 w-4" />
+                  {item.enabled ? 'Desativar' : 'Ativar'}
                 </Button>
               </div>
             ),

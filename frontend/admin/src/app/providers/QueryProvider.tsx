@@ -1,11 +1,19 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { type PropsWithChildren, useState } from 'react';
 import { AdminApiException } from '../../api/apiErrors';
+import { AdminApiErrorDialog } from '../../shared/components/AdminApiErrorDialog';
 
 export function QueryProvider({ children }: PropsWithChildren) {
+  const [apiError, setApiError] = useState<unknown | null>(null);
   const [client] = useState(
     () =>
       new QueryClient({
+        queryCache: new QueryCache({
+          onError: (error) => setApiError(error),
+        }),
+        mutationCache: new MutationCache({
+          onError: (error) => setApiError(error),
+        }),
         defaultOptions: {
           queries: {
             retry: (failureCount, error) => {
@@ -24,5 +32,10 @@ export function QueryProvider({ children }: PropsWithChildren) {
       }),
   );
 
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      {children}
+      {apiError ? <AdminApiErrorDialog error={apiError} onClose={() => setApiError(null)} /> : null}
+    </QueryClientProvider>
+  );
 }

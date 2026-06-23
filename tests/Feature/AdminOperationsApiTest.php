@@ -633,6 +633,81 @@ class AdminOperationsApiTest extends TestCase
         ]);
     }
 
+    public function test_disabling_consumer_revokes_active_operational_sessions(): void
+    {
+        $consumerId = (string) Str::uuid();
+        DB::table('api_consumers')->insert([
+            'id' => $consumerId,
+            'consumer_id' => 'external_system',
+            'display_name' => 'External System',
+            'entra_app_id' => 'external-app-id',
+            'source_system' => 'external_system',
+            'enabled' => true,
+            'allow_all_accounts' => true,
+            'description' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('api_consumer_scopes')->insert([
+            'id' => (string) Str::uuid(),
+            'consumer_id' => $consumerId,
+            'scope' => 'events.read',
+            'created_at' => now(),
+        ]);
+        DB::table('api_consumer_operations')->insert([
+            'id' => (string) Str::uuid(),
+            'consumer_id' => $consumerId,
+            'operation' => 'events.read',
+            'created_at' => now(),
+        ]);
+
+        $sessionId = (string) Str::uuid();
+        DB::table('auth_sessions')->insert([
+            'id' => $sessionId,
+            'token_hash' => hash('sha256', 'consumer-session-token'),
+            'subject_type' => 'trusted_service',
+            'subject_id' => $consumerId,
+            'api_consumer_id' => $consumerId,
+            'calendar_account_id' => null,
+            'source_system' => 'external_system',
+            'auth_mode' => 'trusted_application',
+            'permissions' => json_encode(['events.read']),
+            'scopes' => json_encode(['events.read']),
+            'actor_metadata' => json_encode(['consumer_id' => 'external_system', 'operations' => ['events.read']]),
+            'issued_at' => now(),
+            'expires_at' => now()->addHour(),
+            'refresh_expires_at' => now()->addHours(2),
+            'session_chain_id' => $sessionId,
+            'parent_session_id' => null,
+            'absolute_expires_at' => now()->addDay(),
+            'revoked_at' => null,
+            'revoked_reason' => null,
+            'last_seen_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withAdminSession($this->adminToken())
+            ->patchJson('/api/admin/consumers/'.$consumerId, [
+                'display_name' => 'External System',
+                'entra_app_id' => 'external-app-id',
+                'source_system' => 'external_system',
+                'enabled' => false,
+                'allow_all_accounts' => true,
+                'description' => null,
+                'scopes' => ['events.read'],
+                'operations' => ['events.read'],
+                'grants' => [],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.consumer.enabled', false);
+
+        $this->assertDatabaseHas('auth_sessions', [
+            'id' => $sessionId,
+            'revoked_reason' => 'consumer_disabled',
+        ]);
+    }
+
     public function test_consumers_can_be_filtered_by_access_mode(): void
     {
         $allAccountsId = (string) Str::uuid();
