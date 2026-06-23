@@ -24,7 +24,7 @@ Use `publication` para tela e decisao simples. Use `publication_diagnostics` par
 | `last_synced_at` | Ultimo momento conhecido de sincronizacao/publicacao bem-sucedida. |
 | `last_attempted_at` | Ultima tentativa de job relacionada ao evento. |
 | `job_id` | ID do ultimo `sync_job` relacionado ao evento quando nao ha link Graph suficiente para resolver sozinho. |
-| `job_type` | Tipo do job, por exemplo `graph_calendar_global_create`, `graph_calendar_global_update`, `graph_calendar_global_delete` ou `graph_calendar_global_cancel`. |
+| `job_type` | Tipo do job, por exemplo `graph_event_create`, `graph_event_update`, `graph_event_delete` ou `graph_event_cancel`. |
 | `error_code` | Codigo do erro persistido, por exemplo `GRAPH_PERMANENT_ERROR` ou `GRAPH_RATE_LIMITED`. |
 | `error_message` | Mensagem de erro sanitizada. Nao deve conter tokens, assinaturas, headers sensiveis ou stack trace bruto. |
 | `retryable` | Indica se o erro conhecido pode ser tentado novamente. |
@@ -47,7 +47,7 @@ Use `publication` para tela e decisao simples. Use `publication_diagnostics` par
 | `retryable` | Indica se o erro atual deve permitir nova tentativa. |
 | `sync_history_count` | Quantidade de jobs/historico local correlacionado ao evento. |
 | `operation_state` | Estado da ultima operacao acionavel: `pending`, `processing`, `failed`, `retrying` ou `null`. |
-| `operation_type` | Tipo do ultimo job Graph relacionado, por exemplo `graph_calendar_global_update`, `graph_calendar_global_cancel`, `graph_calendar_global_respond` ou `graph_calendar_global_forward`. |
+| `operation_type` | Tipo do ultimo job Graph relacionado, por exemplo `graph_event_update`, `graph_event_cancel`, `graph_event_respond` ou `graph_event_forward`. |
 | `operation_job_id` | ID do job da ultima operacao Graph relacionada. |
 | `operation_job_status` | Status bruto do job da ultima operacao: `pending`, `processing`, `completed`, `failed` ou `null`. |
 | `operation_last_attempted_at` | Horario da ultima tentativa da operacao. |
@@ -120,14 +120,14 @@ Em telas administrativas, `summary.has_failed_operation` representa falha ativa.
     "status": "pending",
     "provider_event_id": null,
     "job_id": "11111111-1111-4111-8111-111111111111",
-    "job_type": "graph_calendar_global_create"
+    "job_type": "graph_event_create"
   },
   "publication_diagnostics": {
     "state": "pending",
     "graph_link_status": "missing",
     "provider_event_id": null,
     "last_job_id": "11111111-1111-4111-8111-111111111111",
-    "last_job_type": "graph_calendar_global_create",
+    "last_job_type": "graph_event_create",
     "last_job_status": "pending",
     "flags": ["missing_graph_link"]
   }
@@ -150,7 +150,7 @@ Em telas administrativas, `summary.has_failed_operation` representa falha ativa.
     "provider_event_id": "AAMkAGExampleGraphEventId",
     "last_job_status": "completed",
     "operation_state": null,
-    "operation_type": "graph_calendar_global_create",
+    "operation_type": "graph_event_create",
     "operation_job_status": "completed",
     "sync_history_count": 1,
     "flags": []
@@ -167,7 +167,7 @@ Em telas administrativas, `summary.has_failed_operation` representa falha ativa.
     "graph_link_status": "linked",
     "provider_event_id": "AAMkAGExampleGraphEventId",
     "operation_state": "pending",
-    "operation_type": "graph_calendar_global_update",
+    "operation_type": "graph_event_update",
     "operation_job_status": "pending",
     "flags": ["pending_operation"]
   }
@@ -183,7 +183,7 @@ Em telas administrativas, `summary.has_failed_operation` representa falha ativa.
     "graph_link_status": "linked",
     "provider_event_id": "AAMkAGExampleGraphEventId",
     "operation_state": "failed",
-    "operation_type": "graph_calendar_global_cancel",
+    "operation_type": "graph_event_cancel",
     "operation_error_code": "GRAPH_PERMANENT_ERROR",
     "operation_error_message": "Microsoft Graph rejected the cancel request.",
     "operation_retryable": false,

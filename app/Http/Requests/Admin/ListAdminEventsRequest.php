@@ -18,7 +18,6 @@ final class ListAdminEventsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'event_type' => ['prohibited'],
             'owner_email' => ['sometimes', 'email', 'max:190'],
             'calendar_account_id' => ['sometimes', 'uuid'],
             'source_system' => ['sometimes', 'string', 'max:100'],

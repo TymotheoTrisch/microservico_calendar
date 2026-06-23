@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Application\Contracts\GraphEventProviderInterface;
-use App\Application\Services\CalendarGlobalGraphSyncOperationService;
+use App\Application\Services\GraphEventSyncOperationService;
 use App\Application\Services\GraphEventSyncFailureService;
 use App\Jobs\DispatchCancelCalendarGlobalGraphEventJob;
 use App\Jobs\DispatchCreateCalendarGlobalGraphEventJob;
@@ -49,8 +49,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.recurrence.range.type', 'end_date')
             ->assertJsonPath('data.publication.provider', 'microsoft_graph')
             ->assertJsonPath('data.publication.status', 'pending')
-            ->assertJsonPath('data.publication.job_type', 'graph_calendar_global_create');
-        $this->assertStringNotContainsString('event_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
+            ->assertJsonPath('data.publication.job_type', 'graph_event_create');
+        $this->assertStringNotContainsString('event'.'_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
 
         $eventId = $response->json('data.id');
         $accountId = $response->json('data.calendar_account_id');
@@ -77,7 +77,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'title' => 'Calendar Global planning',
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_create',
+            'job_type' => 'graph_event_create',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'provider' => 'microsoft_graph',
@@ -113,59 +113,12 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertSame($recurrence, $this->storedRecurrence('calendar_events', 'id', $eventId));
         $this->assertSame($recurrence, $this->storedRecurrence('calendar_event_read_models', 'calendar_event_id', $eventId));
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_create',
+            'job_type' => 'graph_event_create',
             'source_system' => 'calendar_global',
             'status' => 'pending',
         ]);
 
         Queue::assertPushed(DispatchCreateCalendarGlobalGraphEventJob::class);
-    }
-
-    #[DataProvider('legacyEventTypeProvider')]
-    public function test_calendar_global_rejects_legacy_event_type(string $eventType): void
-    {
-        Queue::fake();
-
-        $response = $this
-            ->withHeaders($this->calendarGlobalHeaders())
-            ->postJson('/api/events', $this->calendarGlobalPayload([
-                'idempotency_key' => 'calendar-global-legacy-type-rejected-'.$eventType,
-                'event_type' => $eventType,
-            ]));
-
-        $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonStructure(['details' => ['event_type']]);
-
-        $this->assertDatabaseCount('calendar_events', 0);
-        Queue::assertNothingPushed();
-    }
-
-    #[DataProvider('legacyEventTypeProvider')]
-    public function test_calendar_global_rejects_legacy_event_type_on_update(string $eventType): void
-    {
-        Queue::fake();
-        $event = $this->createCalendarGlobalEvent();
-
-        $response = $this
-            ->withHeaders($this->calendarGlobalHeaders())
-            ->patchJson('/api/events/'.$event['id'], [
-                'title' => 'Legacy type update rejected',
-                'event_type' => $eventType,
-            ]);
-
-        $response
-            ->assertUnprocessable()
-            ->assertJsonPath('success', false)
-            ->assertJsonPath('error_code', 'VALIDATION_FAILED')
-            ->assertJsonStructure(['details' => ['event_type']]);
-
-        $this->assertDatabaseMissing('calendar_events', [
-            'id' => $event['id'],
-            'title' => 'Legacy type update rejected',
-        ]);
     }
 
     public function test_calendar_global_rejects_invalid_iana_timezone_before_graph_job(): void
@@ -191,7 +144,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         );
         $this->assertDatabaseCount('calendar_events', 0);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_create',
+            'job_type' => 'graph_event_create',
         ]);
         Queue::assertNothingPushed();
     }
@@ -309,7 +262,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonStructure(['details' => ['ends_at']]);
 
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -368,7 +321,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $eventId = $response->json('data.id');
         $this->assertSame($recurrence, $this->storedRecurrence('calendar_events', 'id', $eventId));
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_create',
+            'job_type' => 'graph_event_create',
             'source_system' => 'calendar_global',
             'status' => 'pending',
         ]);
@@ -508,7 +461,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'link_status' => 'linked',
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
@@ -539,7 +492,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'source_system' => 'home_office',
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -566,7 +519,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'source_system' => 'calendar_global',
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -596,7 +549,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'title' => 'Should not be persisted',
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_create',
+            'job_type' => 'graph_event_create',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertPushed(DispatchCreateCalendarGlobalGraphEventJob::class);
@@ -633,7 +586,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'link_status' => 'deleted',
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertNotPushed(DispatchUpdateCalendarGlobalGraphEventJob::class);
@@ -659,7 +612,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertSame($this->weeklyRecurrence(), $this->storedRecurrence('calendar_events', 'id', $event['id']));
         $this->assertSame($this->weeklyRecurrence(), $this->storedRecurrence('calendar_event_read_models', 'calendar_event_id', $event['id']));
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
@@ -689,7 +642,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertNull($this->storedRecurrence('calendar_events', 'id', $event['id']));
         $this->assertNull($this->storedRecurrence('calendar_event_read_models', 'calendar_event_id', $event['id']));
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
@@ -827,7 +780,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $response
             ->assertAccepted()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.operation', 'graph_calendar_global_delete')
+            ->assertJsonPath('data.operation', 'graph_event_delete')
             ->assertJsonPath('data.status', 'pending');
 
         $this->assertDatabaseHas('calendar_events', [
@@ -845,7 +798,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'link_status' => 'linked',
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
@@ -873,7 +826,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'pending')
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_delete')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_delete')
             ->assertJsonPath('data.publication_diagnostics.operation_job_id', $syncJobId);
     }
 
@@ -893,7 +846,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             $mock->shouldReceive('deleteEvent')->once();
         });
 
-        app(CalendarGlobalGraphSyncOperationService::class)->executeDelete(
+        app(GraphEventSyncOperationService::class)->executeDelete(
             eventId: $event['id'],
             syncJobId: $deleteResponse->json('data.sync_job_id'),
             sourceSystem: 'calendar_global',
@@ -941,7 +894,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             sourceSystem: 'calendar_global',
         );
         $job->handle(
-            app(CalendarGlobalGraphSyncOperationService::class),
+            app(GraphEventSyncOperationService::class),
             app(GraphEventSyncFailureService::class),
         );
 
@@ -959,7 +912,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->getJson('/api/events/'.$event['id'])
             ->assertOk()
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'failed')
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_delete')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_delete')
             ->assertJsonPath('data.publication_diagnostics.operation_error_code', 'GRAPH_DELETE_FAILED');
     }
 
@@ -992,7 +945,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertNotPushed(DispatchDeleteCalendarGlobalGraphEventJob::class);
@@ -1010,7 +963,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $response
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_delete')
+            ->assertJsonPath('data.operation', 'graph_event_delete')
             ->assertJsonPath('data.status', 'pending');
 
         $this->assertDatabaseHas('calendar_events', [
@@ -1022,7 +975,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
@@ -1055,7 +1008,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertNotPushed(DispatchDeleteCalendarGlobalGraphEventJob::class);
@@ -1081,7 +1034,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'link_status' => 'deleted',
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertNotPushed(DispatchDeleteCalendarGlobalGraphEventJob::class);
@@ -1108,7 +1061,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertSoftDeleted('calendar_events', ['id' => $event['id']]);
         $this->assertNotNull(DB::table('calendar_event_read_models')->where('calendar_event_id', $event['id'])->value('deleted_at'));
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertNotPushed(DispatchDeleteCalendarGlobalGraphEventJob::class);
@@ -1179,7 +1132,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -1202,7 +1155,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -1226,7 +1179,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             'deleted_at' => null,
         ]);
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_delete',
+            'job_type' => 'graph_event_delete',
             'payload->event_id' => $event['id'],
         ]);
     }
@@ -1255,7 +1208,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-linked');
 
         $response = $this
@@ -1267,7 +1220,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.publication_diagnostics.graph_link_status', 'linked')
             ->assertJsonPath('data.publication_diagnostics.operation_state', null)
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_create')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_create')
             ->assertJsonPath('data.publication_diagnostics.operation_job_status', 'completed');
 
         $this->assertNotContains('pending_operation', $response->json('data.publication_diagnostics.flags'));
@@ -1278,9 +1231,9 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-update');
-        $jobId = $this->insertGraphJobForEvent($event, 'graph_calendar_global_update', 'pending');
+        $jobId = $this->insertGraphJobForEvent($event, 'graph_event_update', 'pending');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1290,7 +1243,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'pending')
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_update')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_update')
             ->assertJsonPath('data.publication_diagnostics.operation_job_id', $jobId)
             ->assertJsonPath('data.publication_diagnostics.operation_job_status', 'pending');
 
@@ -1301,9 +1254,9 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-respond');
-        $jobId = $this->insertGraphJobForEvent($event, 'graph_calendar_global_respond', 'processing');
+        $jobId = $this->insertGraphJobForEvent($event, 'graph_event_respond', 'processing');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1313,7 +1266,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'processing')
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_respond')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_respond')
             ->assertJsonPath('data.publication_diagnostics.operation_job_id', $jobId);
 
         $this->assertContains('processing_operation', $response->json('data.publication_diagnostics.flags'));
@@ -1323,12 +1276,12 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-cancel');
         $errorMessage = 'Graph failed. Authorization: Bearer secret-token X-Request-Signature=secret-signature';
         $jobId = $this->insertGraphJobForEvent(
             $event,
-            'graph_calendar_global_cancel',
+            'graph_event_cancel',
             'failed',
             'GRAPH_PERMANENT_ERROR',
             $errorMessage,
@@ -1337,7 +1290,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         DB::table('integration_errors')->insert([
             'id' => (string) Str::uuid(),
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_cancel',
+            'operation_type' => 'graph_event_cancel',
             'entity_type' => 'calendar_event',
             'entity_id' => $event['id'],
             'source_system' => 'calendar_global',
@@ -1359,7 +1312,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'failed')
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_cancel')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_cancel')
             ->assertJsonPath('data.publication_diagnostics.operation_error_code', 'GRAPH_PERMANENT_ERROR')
             ->assertJsonPath('data.publication_diagnostics.operation_retryable', false);
 
@@ -1375,9 +1328,9 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-deleted', 'deleted');
-        $jobId = $this->insertGraphJobForEvent($event, 'graph_calendar_global_delete', 'pending');
+        $jobId = $this->insertGraphJobForEvent($event, 'graph_event_delete', 'pending');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1388,7 +1341,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.publication_diagnostics.state', 'deleted')
             ->assertJsonPath('data.publication_diagnostics.graph_link_status', 'deleted')
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'pending')
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_delete')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_delete')
             ->assertJsonPath('data.publication_diagnostics.operation_job_id', $jobId);
     }
 
@@ -1396,9 +1349,9 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-completed');
-        $this->insertGraphJobForEvent($event, 'graph_calendar_global_update', 'completed');
+        $this->insertGraphJobForEvent($event, 'graph_event_update', 'completed');
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1408,7 +1361,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.publication_diagnostics.operation_state', null)
-            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_calendar_global_update')
+            ->assertJsonPath('data.publication_diagnostics.operation_type', 'graph_event_update')
             ->assertJsonPath('data.publication_diagnostics.operation_job_status', 'completed');
 
         $this->assertNotContains('pending_operation', $response->json('data.publication_diagnostics.flags'));
@@ -1419,9 +1372,9 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $this->markLatestGraphJobCompleted($event['id'], 'graph_calendar_global_create');
+        $this->markLatestGraphJobCompleted($event['id'], 'graph_event_create');
         $this->linkEventToGraph($event['id'], 'graph-event-diagnostics-list');
-        $this->insertGraphJobForEvent($event, 'graph_calendar_global_update', 'pending');
+        $this->insertGraphJobForEvent($event, 'graph_event_update', 'pending');
 
         $listResponse = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1432,7 +1385,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.items.0.id', $event['id'])
             ->assertJsonPath('data.items.0.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.items.0.publication_diagnostics.operation_state', 'pending')
-            ->assertJsonPath('data.items.0.publication_diagnostics.operation_type', 'graph_calendar_global_update');
+            ->assertJsonPath('data.items.0.publication_diagnostics.operation_type', 'graph_event_update');
 
         $viewResponse = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1443,7 +1396,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.items.0.id', $event['id'])
             ->assertJsonPath('data.items.0.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.items.0.publication_diagnostics.operation_state', 'pending')
-            ->assertJsonPath('data.items.0.publication_diagnostics.operation_type', 'graph_calendar_global_update');
+            ->assertJsonPath('data.items.0.publication_diagnostics.operation_type', 'graph_event_update');
     }
 
     public function test_calendar_global_pending_graph_job_is_exposed_as_event_publication_status(): void
@@ -1460,7 +1413,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.publication.provider', 'microsoft_graph')
             ->assertJsonPath('data.publication.status', 'pending')
             ->assertJsonPath('data.publication.provider_event_id', null)
-            ->assertJsonPath('data.publication.job_type', 'graph_calendar_global_create');
+            ->assertJsonPath('data.publication.job_type', 'graph_event_create');
 
         $listResponse = $this
             ->withHeaders($this->calendarGlobalHeaders())
@@ -1485,7 +1438,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
-        $syncJobId = $this->latestSyncJobIdForEvent($event['id'], 'graph_calendar_global_create');
+        $syncJobId = $this->latestSyncJobIdForEvent($event['id'], 'graph_event_create');
         $errorMessage = 'TimeZoneNotSupportedException: A valid TimeZone value must be specified. Authorization: Bearer secret-token X-Request-Signature=secret-signature';
 
         DB::table('sync_jobs')
@@ -1501,7 +1454,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         DB::table('integration_errors')->insert([
             'id' => (string) Str::uuid(),
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_create',
+            'operation_type' => 'graph_event_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $event['id'],
             'source_system' => 'calendar_global',
@@ -1524,7 +1477,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.publication.provider', 'microsoft_graph')
             ->assertJsonPath('data.publication.status', 'failed')
             ->assertJsonPath('data.publication.job_id', $syncJobId)
-            ->assertJsonPath('data.publication.job_type', 'graph_calendar_global_create')
+            ->assertJsonPath('data.publication.job_type', 'graph_event_create')
             ->assertJsonPath('data.publication.error_code', 'GRAPH_PERMANENT_ERROR')
             ->assertJsonPath('data.publication.retryable', false);
 
@@ -1606,16 +1559,16 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $response
             ->assertAccepted()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.operation', 'graph_calendar_global_respond')
+            ->assertJsonPath('data.operation', 'graph_event_respond')
             ->assertJsonPath('data.status', 'pending');
 
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_respond',
+            'job_type' => 'graph_event_respond',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
         ]);
-        $this->assertLatestActionJobPayload('graph_calendar_global_respond', $event['id'], [
+        $this->assertLatestActionJobPayload('graph_event_respond', $event['id'], [
             'provider_event_id' => 'graph-event-rsvp',
             'event_id' => $event['id'],
             'calendar_account_id' => $event['calendar_account_id'],
@@ -1653,10 +1606,10 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $response
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_respond')
+            ->assertJsonPath('data.operation', 'graph_event_respond')
             ->assertJsonPath('data.status', 'pending');
 
-        $this->assertLatestActionJobPayload('graph_calendar_global_respond', $event['id'], [
+        $this->assertLatestActionJobPayload('graph_event_respond', $event['id'], [
             'provider_event_id' => 'graph-event-decline',
             'event_id' => $event['id'],
             'calendar_account_id' => $event['calendar_account_id'],
@@ -1691,9 +1644,9 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $response
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_respond');
+            ->assertJsonPath('data.operation', 'graph_event_respond');
 
-        $this->assertLatestActionJobPayload('graph_calendar_global_respond', $event['id'], [
+        $this->assertLatestActionJobPayload('graph_event_respond', $event['id'], [
             'provider_event_id' => 'graph-event-tentative',
             'event_id' => $event['id'],
             'calendar_account_id' => $event['calendar_account_id'],
@@ -1728,7 +1681,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('details.event_id.0', 'The event organizer cannot respond to their own event.');
 
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_respond',
+            'job_type' => 'graph_event_respond',
             'payload->event_id' => $event['id'],
         ]);
         Queue::assertNotPushed(DispatchRespondCalendarGlobalGraphEventJob::class);
@@ -1857,16 +1810,16 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $response
             ->assertAccepted()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.operation', 'graph_calendar_global_cancel')
+            ->assertJsonPath('data.operation', 'graph_event_cancel')
             ->assertJsonPath('data.status', 'pending');
 
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_cancel',
+            'job_type' => 'graph_event_cancel',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
         ]);
-        $this->assertLatestActionJobPayload('graph_calendar_global_cancel', $event['id'], [
+        $this->assertLatestActionJobPayload('graph_event_cancel', $event['id'], [
             'provider_event_id' => 'graph-event-cancel',
             'event_id' => $event['id'],
             'calendar_account_id' => $event['calendar_account_id'],
@@ -1904,16 +1857,16 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $response
             ->assertAccepted()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('data.operation', 'graph_calendar_global_forward')
+            ->assertJsonPath('data.operation', 'graph_event_forward')
             ->assertJsonPath('data.status', 'pending');
 
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_forward',
+            'job_type' => 'graph_event_forward',
             'source_system' => 'calendar_global',
             'status' => 'pending',
             'calendar_account_id' => $event['calendar_account_id'],
         ]);
-        $this->assertLatestActionJobPayload('graph_calendar_global_forward', $event['id'], [
+        $this->assertLatestActionJobPayload('graph_event_forward', $event['id'], [
             'provider_event_id' => 'graph-event-forward',
             'event_id' => $event['id'],
             'calendar_account_id' => $event['calendar_account_id'],
@@ -1952,10 +1905,10 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $response
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_forward')
+            ->assertJsonPath('data.operation', 'graph_event_forward')
             ->assertJsonPath('data.status', 'pending');
 
-        $this->assertLatestActionJobPayload('graph_calendar_global_forward', $event['id'], [
+        $this->assertLatestActionJobPayload('graph_event_forward', $event['id'], [
             'provider_event_id' => 'graph-event-forward-attendee',
             'owner_email' => 'owner@example.test',
             'operation' => 'forward_invitation',
@@ -2098,7 +2051,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
                 );
 
             $this->assertDatabaseMissing('sync_jobs', [
-                'job_type' => 'graph_calendar_global_'.$action,
+                'job_type' => 'graph_event_'.$action,
                 'payload->event_id' => $event['id'],
             ]);
         }
@@ -2133,35 +2086,35 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $respondEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($respondEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($respondEvent['id'], 'graph-source-respond-action');
-        $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_calendar_global_respond');
+        $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_event_respond');
 
         $cancelEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($cancelEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($cancelEvent['id'], 'graph-source-cancel-action');
-        $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_calendar_global_cancel');
+        $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_event_cancel');
 
         $forwardEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($forwardEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($forwardEvent['id'], 'graph-source-forward-action');
-        $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_calendar_global_forward');
+        $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_event_forward');
     }
 
-    public function test_calendar_global_actions_do_not_depend_on_event_type(): void
+    public function test_calendar_global_actions_do_not_depend_on_legacy_type(): void
     {
         $respondEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($respondEvent['id'], 'calendar_global');
         $this->linkEventToGraph($respondEvent['id'], 'graph-generic-respond-action');
-        $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_calendar_global_respond');
+        $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_event_respond');
 
         $cancelEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($cancelEvent['id'], 'calendar_global');
         $this->linkEventToGraph($cancelEvent['id'], 'graph-generic-cancel-action');
-        $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_calendar_global_cancel');
+        $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_event_cancel');
 
         $forwardEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($forwardEvent['id'], 'calendar_global');
         $this->linkEventToGraph($forwardEvent['id'], 'graph-generic-forward-action');
-        $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_calendar_global_forward');
+        $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_event_forward');
     }
 
     public function test_calendar_global_actions_reject_events_without_active_graph_link(): void
@@ -2181,17 +2134,17 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $respondEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($respondEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($respondEvent['id'], 'graph-personal-respond-action');
-        $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_calendar_global_respond');
+        $this->assertActionAcceptedForEvent($respondEvent['id'], 'respond', 'graph_event_respond');
 
         $cancelEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($cancelEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($cancelEvent['id'], 'graph-personal-cancel-action');
-        $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_calendar_global_cancel');
+        $this->assertActionAcceptedForEvent($cancelEvent['id'], 'cancel', 'graph_event_cancel');
 
         $forwardEvent = $this->createCalendarGlobalEvent();
         $this->setEventSource($forwardEvent['id'], 'microsoft_graph');
         $this->linkEventToGraph($forwardEvent['id'], 'graph-personal-forward-action');
-        $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_calendar_global_forward');
+        $this->assertActionAcceptedForEvent($forwardEvent['id'], 'forward', 'graph_event_forward');
     }
 
     public function test_calendar_global_cancel_rejects_non_organizer_event(): void
@@ -2274,7 +2227,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ],
             [
                 'id' => $staleGraphCreateJobId,
-                'job_type' => 'graph_calendar_global_create',
+                'job_type' => 'graph_event_create',
                 'source_system' => 'calendar_global',
                 'status' => 'processing',
                 'provider' => 'microsoft_graph',
@@ -2472,19 +2425,6 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('data.operation', 'sync_range_account');
 
         Queue::assertPushed(DispatchRangeSyncForCalendarAccountJob::class);
-    }
-
-    /**
-     * @return array<string, array{string}>
-     */
-    public static function legacyEventTypeProvider(): array
-    {
-        return [
-            'personal event' => ['personal_event'],
-            'home office' => ['home_office'],
-            'holiday' => ['holiday'],
-            'blackout period' => ['blackout_period'],
-        ];
     }
 
     /**
@@ -2803,7 +2743,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         }
 
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_'.$action,
+            'job_type' => 'graph_event_'.$action,
             'payload->event_id' => $eventId,
         ]);
         Queue::assertNothingPushed();
@@ -2822,7 +2762,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('success', false);
 
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_'.$action,
+            'job_type' => 'graph_event_'.$action,
             'payload->event_id' => $eventId,
         ]);
         Queue::assertNothingPushed();

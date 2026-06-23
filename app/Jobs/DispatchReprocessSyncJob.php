@@ -4,7 +4,7 @@ namespace App\Jobs;
 
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
 use App\Application\Services\CalendarAccountGraphSyncExecutionService;
-use App\Application\Services\CalendarGlobalGraphSyncOperationService;
+use App\Application\Services\GraphEventSyncOperationService;
 use App\Application\Services\SyncJobFailureRecorderService;
 use App\Support\Enums\SyncJobType;
 use Illuminate\Bus\Queueable;
@@ -36,7 +36,7 @@ class DispatchReprocessSyncJob implements ShouldQueue
     public function handle(
         SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         CalendarAccountGraphSyncExecutionService $executionService,
-        CalendarGlobalGraphSyncOperationService $calendarGlobalGraphSyncOperationService,
+        GraphEventSyncOperationService $graphEventSyncOperationService,
         SyncJobFailureRecorderService $failureRecorderService,
     ): void {
         $targetSyncJob = $syncJobWriteRepository->findById($this->targetSyncJobId);
@@ -98,38 +98,38 @@ class DispatchReprocessSyncJob implements ShouldQueue
                 return;
             }
 
-            if ($targetSyncJob->jobType === 'graph_calendar_global_create') {
-                $calendarGlobalGraphSyncOperationService->executeCreate($eventId, $this->newSyncJobId, $this->sourceSystem);
+            if ($targetSyncJob->jobType === SyncJobType::GRAPH_EVENT_CREATE->value) {
+                $graphEventSyncOperationService->executeCreate($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }
 
-            if ($targetSyncJob->jobType === 'graph_calendar_global_update') {
-                $calendarGlobalGraphSyncOperationService->executeUpdate($eventId, $this->newSyncJobId, $this->sourceSystem);
+            if ($targetSyncJob->jobType === SyncJobType::GRAPH_EVENT_UPDATE->value) {
+                $graphEventSyncOperationService->executeUpdate($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }
 
-            if ($targetSyncJob->jobType === 'graph_calendar_global_delete') {
-                $calendarGlobalGraphSyncOperationService->executeDelete($eventId, $this->newSyncJobId, $this->sourceSystem);
+            if ($targetSyncJob->jobType === SyncJobType::GRAPH_EVENT_DELETE->value) {
+                $graphEventSyncOperationService->executeDelete($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }
 
-            if ($targetSyncJob->jobType === 'graph_calendar_global_respond') {
-                $calendarGlobalGraphSyncOperationService->executeRespond($eventId, $this->newSyncJobId, $this->sourceSystem);
+            if ($targetSyncJob->jobType === SyncJobType::GRAPH_EVENT_RESPOND->value) {
+                $graphEventSyncOperationService->executeRespond($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }
 
-            if ($targetSyncJob->jobType === 'graph_calendar_global_cancel') {
-                $calendarGlobalGraphSyncOperationService->executeCancel($eventId, $this->newSyncJobId, $this->sourceSystem);
+            if ($targetSyncJob->jobType === SyncJobType::GRAPH_EVENT_CANCEL->value) {
+                $graphEventSyncOperationService->executeCancel($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }
 
-            if ($targetSyncJob->jobType === 'graph_calendar_global_forward') {
-                $calendarGlobalGraphSyncOperationService->executeForward($eventId, $this->newSyncJobId, $this->sourceSystem);
+            if ($targetSyncJob->jobType === SyncJobType::GRAPH_EVENT_FORWARD->value) {
+                $graphEventSyncOperationService->executeForward($eventId, $this->newSyncJobId, $this->sourceSystem);
 
                 return;
             }

@@ -52,7 +52,7 @@ final class AdminReconciliationRelatedRecordsQueryTest extends TestCase
 
         DB::table('sync_jobs')->insert([
             'id' => $jobId,
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'source_system' => 'calendar_global',
             'status' => $status,
             'provider' => 'microsoft_graph',

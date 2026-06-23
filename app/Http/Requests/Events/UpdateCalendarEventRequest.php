@@ -27,7 +27,6 @@ class UpdateCalendarEventRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'event_type' => ['prohibited'],
             'title' => ['sometimes', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string'],
             'description_format' => ['sometimes', 'string', Rule::in(['text', 'html'])],

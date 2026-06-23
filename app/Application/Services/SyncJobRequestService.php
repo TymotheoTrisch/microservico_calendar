@@ -255,16 +255,6 @@ final class SyncJobRequestService
 
     private function isReprocessableJobType(string $jobType): bool
     {
-        return in_array($jobType, [
-            SyncJobType::SYNC_FULL_ACCOUNT->value,
-            SyncJobType::SYNC_INCREMENTAL_ACCOUNT->value,
-            SyncJobType::SYNC_RANGE_ACCOUNT->value,
-            'graph_calendar_global_create',
-            'graph_calendar_global_update',
-            'graph_calendar_global_delete',
-            'graph_calendar_global_respond',
-            'graph_calendar_global_cancel',
-            'graph_calendar_global_forward',
-        ], true);
+        return in_array($jobType, SyncJobType::reprocessableValues(), true);
     }
 }

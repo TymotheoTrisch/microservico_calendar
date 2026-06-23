@@ -5,6 +5,7 @@ namespace App\Application\Services;
 use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Infrastructure\Persistence\Models\EventLinkModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use App\Support\Enums\SyncJobType;
 use App\Support\Utils\OperationalDateTimeFormatter;
 use DateTimeInterface;
 use Illuminate\Support\Collection;
@@ -95,7 +96,7 @@ final class ReconciliationFindingDetector
             ]);
         }
 
-        if ($latestJob instanceof SyncJobModel && (string) $latestJob->getAttribute('job_type') === 'graph_calendar_global_delete' && in_array((string) $latestJob->getAttribute('status'), ['pending', 'processing'], true) && $this->isStale($latestJob)) {
+        if ($latestJob instanceof SyncJobModel && (string) $latestJob->getAttribute('job_type') === SyncJobType::GRAPH_EVENT_DELETE->value && in_array((string) $latestJob->getAttribute('status'), ['pending', 'processing'], true) && $this->isStale($latestJob)) {
             $findings[] = $this->finding('delete_pending_too_long', 'error', 'Delete Graph esta pendente por tempo excessivo.', 'mark_requires_manual_review', false, false, [
                 'sync_job_id' => $latestJob->getAttribute('id'),
                 'status' => $latestJob->getAttribute('status'),

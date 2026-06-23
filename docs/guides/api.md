@@ -168,7 +168,7 @@ Use para solicitar a exclusao do evento. Para eventos sem publicacao Graph ativa
 
 Aceita somente token local. Para `trusted_application_user`, o ator precisa ter permissao de delete sobre o calendario alvo. Tokens locais `trusted_application` tecnicos sao restritos para escrita por padrao.
 
-Para `source_system=calendar_global` com `event_link` Microsoft Graph ativo, o DELETE nao remove imediatamente o evento da listagem canonica ativa. A API agenda um job `graph_calendar_global_delete` e o evento continua consultavel com `publication_diagnostics.operation_state=pending` enquanto o worker ainda nao confirmou a exclusao no Graph. Se a chamada ao Graph falhar, o evento permanece consultavel e `publication_diagnostics.operation_state` passa a indicar `failed` ou `retrying`, conforme a falha registrada. So depois de sucesso no Graph o worker faz o soft delete local, marca o read model como deletado e atualiza o `event_link` para `deleted`.
+Para `source_system=calendar_global` com `event_link` Microsoft Graph ativo, o DELETE nao remove imediatamente o evento da listagem canonica ativa. A API agenda um job `graph_event_delete` e o evento continua consultavel com `publication_diagnostics.operation_state=pending` enquanto o worker ainda nao confirmou a exclusao no Graph. Se a chamada ao Graph falhar, o evento permanece consultavel e `publication_diagnostics.operation_state` passa a indicar `failed` ou `retrying`, conforme a falha registrada. So depois de sucesso no Graph o worker faz o soft delete local, marca o read model como deletado e atualiza o `event_link` para `deleted`.
 
 Para `source_system=calendar_global`, eventos organizados pela conta dona e com participantes
 exigem confirmacao explicita: `DELETE /api/events/{eventId}?force_delete=true`.

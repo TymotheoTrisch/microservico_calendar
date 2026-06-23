@@ -16,8 +16,8 @@ export const jobTypeOptions = [
   ['sync_incremental_account', 'Sincronização incremental'],
   ['sync_range_account', 'Sincronização por intervalo'],
   ['sync_recover_account', 'Recuperação da conta'],
-  ['graph_calendar_global_create', 'Publicação de evento'],
-  ['graph_calendar_global_update', 'Atualização de evento'],
-  ['graph_calendar_global_delete', 'Exclusão de evento'],
+  ['graph_event_create', 'Publicação de evento'],
+  ['graph_event_update', 'Atualização de evento'],
+  ['graph_event_delete', 'Exclusão de evento'],
   ['admin_event_rehydrate', 'Reidratação administrativa'],
 ] as const;

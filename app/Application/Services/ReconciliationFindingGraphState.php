@@ -6,25 +6,13 @@ use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Infrastructure\Persistence\Models\EventLinkModel;
 use App\Infrastructure\Persistence\Models\SyncCheckpointModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use App\Support\Enums\SyncJobType;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 final class ReconciliationFindingGraphState
 {
-    /**
-     * @var array<int, string>
-     */
-    private array $calendarGlobalGraphJobTypes = [
-        'graph_calendar_global_create',
-        'graph_calendar_global_update',
-        'graph_calendar_global_delete',
-        'graph_calendar_global_respond',
-        'graph_calendar_global_cancel',
-        'graph_calendar_global_forward',
-        'admin_event_rehydrate',
-    ];
-
     public function eventLink(string $eventId): ?EventLinkModel
     {
         return EventLinkModel::query()
@@ -41,7 +29,7 @@ final class ReconciliationFindingGraphState
     {
         return SyncJobModel::query()
             ->where('provider', 'microsoft_graph')
-            ->whereIn('job_type', $this->calendarGlobalGraphJobTypes)
+            ->whereIn('job_type', [...SyncJobType::graphEventValues(), 'admin_event_rehydrate'])
             ->where(function (Builder $query) use ($eventId): void {
                 $query->where('payload->event_id', $eventId)
                     ->orWhere('payload->calendar_event_id', $eventId);
@@ -62,7 +50,7 @@ final class ReconciliationFindingGraphState
             return null;
         }
 
-        if ($this->graphDeletionCompleted($event, $eventLink, $jobs) && (string) $latestJob->getAttribute('job_type') !== 'graph_calendar_global_delete') {
+        if ($this->graphDeletionCompleted($event, $eventLink, $jobs) && (string) $latestJob->getAttribute('job_type') !== SyncJobType::GRAPH_EVENT_DELETE->value) {
             return null;
         }
 
@@ -83,7 +71,7 @@ final class ReconciliationFindingGraphState
         }
 
         return $jobs->contains(
-            fn (SyncJobModel $job): bool => (string) $job->getAttribute('job_type') === 'graph_calendar_global_delete'
+            fn (SyncJobModel $job): bool => (string) $job->getAttribute('job_type') === SyncJobType::GRAPH_EVENT_DELETE->value
                 && (string) $job->getAttribute('status') === 'completed',
         );
     }
@@ -98,7 +86,11 @@ final class ReconciliationFindingGraphState
 
         return SyncJobModel::query()
             ->where('calendar_account_id', $accountId)
-            ->whereIn('job_type', ['sync_full_account', 'sync_incremental_account', 'sync_range_account'])
+            ->whereIn('job_type', [
+                SyncJobType::SYNC_FULL_ACCOUNT->value,
+                SyncJobType::SYNC_INCREMENTAL_ACCOUNT->value,
+                SyncJobType::SYNC_RANGE_ACCOUNT->value,
+            ])
             ->where('status', '!=', 'superseded')
             ->orderByDesc('updated_at')
             ->orderByDesc('created_at')
@@ -127,7 +119,11 @@ final class ReconciliationFindingGraphState
 
         return ! SyncJobModel::query()
             ->where('calendar_account_id', $accountId)
-            ->whereIn('job_type', ['sync_full_account', 'sync_incremental_account', 'sync_range_account'])
+            ->whereIn('job_type', [
+                SyncJobType::SYNC_FULL_ACCOUNT->value,
+                SyncJobType::SYNC_INCREMENTAL_ACCOUNT->value,
+                SyncJobType::SYNC_RANGE_ACCOUNT->value,
+            ])
             ->whereIn('status', ['pending', 'processing'])
             ->exists();
     }

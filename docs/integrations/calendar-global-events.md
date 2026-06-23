@@ -128,7 +128,7 @@ Body:
 }
 ```
 
-Comportamento assincrono: a rota cria um `sync_job` pendente do tipo `graph_calendar_global_respond`, registra auditoria de requisicao pendente e devolve a aceitacao da operacao. O worker depois chama o provider do Graph e atualiza `response_status` no evento local.
+Comportamento assincrono: a rota cria um `sync_job` pendente do tipo `graph_event_respond`, registra auditoria de requisicao pendente e devolve a aceitacao da operacao. O worker depois chama o provider do Graph e atualiza `response_status` no evento local.
 
 Persistencia gerada:
 
@@ -164,7 +164,7 @@ Body:
 }
 ```
 
-Comportamento assincrono: a rota agenda `graph_calendar_global_cancel`, registra auditoria de requisicao pendente e devolve a operacao aceita. O job depois chama o Graph, marca o evento local como `cancelled` e grava metadado de cancelamento.
+Comportamento assincrono: a rota agenda `graph_event_cancel`, registra auditoria de requisicao pendente e devolve a operacao aceita. O job depois chama o Graph, marca o evento local como `cancelled` e grava metadado de cancelamento.
 
 Persistencia gerada:
 
@@ -206,7 +206,7 @@ Body:
 }
 ```
 
-Comportamento assincrono: a rota agenda `graph_calendar_global_forward`, registra auditoria de requisicao pendente e devolve a operacao aceita. O job chama o Graph, atualiza o `event_link` e conclui sem cancelar nem alterar indevidamente o status do evento.
+Comportamento assincrono: a rota agenda `graph_event_forward`, registra auditoria de requisicao pendente e devolve a operacao aceita. O job chama o Graph, atualiza o `event_link` e conclui sem cancelar nem alterar indevidamente o status do evento.
 
 Persistencia gerada:
 

@@ -629,7 +629,7 @@ Quando ha exclusao assincrona no Graph, retorna `202`:
   "success": true,
   "data": {
     "sync_job_id": "00000000-0000-4000-8000-000000000000",
-    "operation": "graph_calendar_global_delete",
+    "operation": "graph_event_delete",
     "status": "pending"
   }
 }
@@ -698,7 +698,7 @@ As tres rotas de acao retornam `202` com:
   "success": true,
   "data": {
     "sync_job_id": "00000000-0000-4000-8000-000000000000",
-    "operation": "graph_calendar_global_respond",
+    "operation": "graph_event_respond",
     "status": "pending"
   }
 }

@@ -27,7 +27,6 @@ class CreateCalendarEventRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'event_type' => ['prohibited'],
             'calendar_account_id' => [
                 'nullable',
                 'uuid',

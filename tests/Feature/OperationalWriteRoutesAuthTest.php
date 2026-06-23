@@ -273,7 +273,7 @@ class OperationalWriteRoutesAuthTest extends TestCase
         $this->assertSame('free', DB::table('calendar_events')->where('id', $eventId)->value('show_as'));
         $this->assertTrue(
             DB::table('sync_jobs')
-                ->where('job_type', 'graph_calendar_global_create')
+                ->where('job_type', 'graph_event_create')
                 ->where('payload->event_id', $eventId)
                 ->exists(),
         );

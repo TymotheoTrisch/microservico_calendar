@@ -28,32 +28,32 @@ class OperationalActionRoutesAuthTest extends TestCase
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events/'.$respondEvent['event_id'].'/respond', ['action' => 'accept'])
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_respond');
+            ->assertJsonPath('data.operation', 'graph_event_respond');
 
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events/'.$cancelEvent['event_id'].'/cancel', ['comment' => 'Cancel'])
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_cancel');
+            ->assertJsonPath('data.operation', 'graph_event_cancel');
 
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events/'.$forwardEvent['event_id'].'/forward', [
                 'recipients' => [['email' => 'forwarded@example.test']],
             ])
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_forward');
+            ->assertJsonPath('data.operation', 'graph_event_forward');
 
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_respond',
+            'job_type' => 'graph_event_respond',
             'source_system' => 'calendar_global',
             'calendar_account_id' => $respondEvent['account_id'],
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_cancel',
+            'job_type' => 'graph_event_cancel',
             'source_system' => 'calendar_global',
             'calendar_account_id' => $cancelEvent['account_id'],
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_forward',
+            'job_type' => 'graph_event_forward',
             'source_system' => 'calendar_global',
             'calendar_account_id' => $forwardEvent['account_id'],
         ]);
@@ -123,7 +123,7 @@ class OperationalActionRoutesAuthTest extends TestCase
         $this->withOperationalToken($token, 'home_office')
             ->postJson('/api/events/'.$event['event_id'].'/respond', ['action' => 'accept'])
             ->assertAccepted()
-            ->assertJsonPath('data.operation', 'graph_calendar_global_respond');
+            ->assertJsonPath('data.operation', 'graph_event_respond');
     }
 
     public function test_graph_functional_rules_still_block_invalid_action_attempts(): void

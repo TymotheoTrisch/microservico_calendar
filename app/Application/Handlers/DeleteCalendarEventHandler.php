@@ -11,6 +11,7 @@ use App\Application\Services\CalendarEventMutationGuard;
 use App\Application\Services\CalendarEventReadModelProjector;
 use App\Application\Services\ConsumerAuthorizationService;
 use App\Support\Exceptions\CalendarEventNotFoundException;
+use App\Support\Enums\SyncJobType;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use Illuminate\Validation\ValidationException;
 
@@ -117,7 +118,7 @@ class DeleteCalendarEventHandler
 
         return new SyncOperationAccepted(
             syncJobId: $syncJob->id,
-            operation: 'graph_calendar_global_delete',
+            operation: SyncJobType::GRAPH_EVENT_DELETE->value,
             status: 'pending',
         );
     }

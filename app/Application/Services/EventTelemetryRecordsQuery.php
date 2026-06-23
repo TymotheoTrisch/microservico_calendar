@@ -6,22 +6,11 @@ use App\Infrastructure\Persistence\Models\AuditLogModel;
 use App\Infrastructure\Persistence\Models\EventLinkModel;
 use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use App\Support\Enums\SyncJobType;
 use Illuminate\Support\Collection;
 
 final class EventTelemetryRecordsQuery
 {
-    /**
-     * @var array<int, string>
-     */
-    private array $calendarGlobalGraphJobTypes = [
-        'graph_calendar_global_create',
-        'graph_calendar_global_update',
-        'graph_calendar_global_delete',
-        'graph_calendar_global_respond',
-        'graph_calendar_global_cancel',
-        'graph_calendar_global_forward',
-    ];
-
     public function eventLink(string $eventId): ?EventLinkModel
     {
         return EventLinkModel::query()
@@ -38,7 +27,7 @@ final class EventTelemetryRecordsQuery
     {
         return SyncJobModel::query()
             ->where('provider', 'microsoft_graph')
-            ->whereIn('job_type', $this->calendarGlobalGraphJobTypes)
+            ->whereIn('job_type', SyncJobType::graphEventValues())
             ->where(function ($query) use ($eventId): void {
                 $query
                     ->where('payload->event_id', $eventId)

@@ -6,7 +6,7 @@ use App\Application\Contracts\GraphCategoryProvisionerInterface;
 use App\Application\Contracts\GraphEventProviderInterface;
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
 use App\Application\Services\CalendarAccountGraphSyncExecutionService;
-use App\Application\Services\CalendarGlobalGraphSyncOperationService;
+use App\Application\Services\GraphEventSyncOperationService;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\DTOs\GraphCreateEventRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeleteEventRequest;
@@ -48,9 +48,9 @@ class GraphEventLinkSafetyTest extends TestCase
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('agenda-global:update-existing-link');
         $this->linkEventToGraph($event['id'], 'graph-existing-update');
-        $syncJob = $this->createSyncJob('graph_calendar_global_update', $event);
+        $syncJob = $this->createSyncJob('graph_event_update', $event);
 
-        $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+        $this->app->make(GraphEventSyncOperationService::class)
             ->executeUpdate($event['id'], $syncJob->id, 'calendar_global');
 
         $this->assertSame(0, $this->graphProvider->createCalls);
@@ -76,10 +76,10 @@ class GraphEventLinkSafetyTest extends TestCase
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('graph-lost-link');
-        $syncJob = $this->createSyncJob('graph_calendar_global_update', $event);
+        $syncJob = $this->createSyncJob('graph_event_update', $event);
 
         try {
-            $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+            $this->app->make(GraphEventSyncOperationService::class)
                 ->executeUpdate($event['id'], $syncJob->id, 'calendar_global');
 
             $this->fail('Expected GraphPermanentException.');
@@ -101,9 +101,9 @@ class GraphEventLinkSafetyTest extends TestCase
         Queue::fake();
         $this->graphProvider->createdProviderEventId = 'graph-created-link';
         $event = $this->createCalendarGlobalEvent('agenda-global:create-link');
-        $syncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_create');
+        $syncJob = $this->latestSyncJobForEvent($event, 'graph_event_create');
 
-        $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+        $this->app->make(GraphEventSyncOperationService::class)
             ->executeCreate($event['id'], $syncJob->id, 'calendar_global');
 
         $this->assertSame(1, $this->graphProvider->createCalls);
@@ -205,9 +205,9 @@ class GraphEventLinkSafetyTest extends TestCase
                 'agenda-global:create-recurrence-'.$case,
                 ['recurrence' => $recurrence],
             );
-            $syncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_create');
+            $syncJob = $this->latestSyncJobForEvent($event, 'graph_event_create');
 
-            $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+            $this->app->make(GraphEventSyncOperationService::class)
                 ->executeCreate($event['id'], $syncJob->id, 'calendar_global');
 
             $payload = $this->graphPayloadForLastCreate();
@@ -249,9 +249,9 @@ class GraphEventLinkSafetyTest extends TestCase
             'is_online_meeting' => true,
             'online_meeting_provider' => 'teams_for_business',
         ]);
-        $syncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_create');
+        $syncJob = $this->latestSyncJobForEvent($event, 'graph_event_create');
 
-        $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+        $this->app->make(GraphEventSyncOperationService::class)
             ->executeCreate($event['id'], $syncJob->id, 'calendar_global');
 
         $payload = $this->graphPayloadForLastCreate();
@@ -282,8 +282,8 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $response->assertOk();
 
-        $syncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_update');
-        $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+        $syncJob = $this->latestSyncJobForEvent($event, 'graph_event_update');
+        $this->app->make(GraphEventSyncOperationService::class)
             ->executeUpdate($event['id'], $syncJob->id, 'calendar_global');
 
         $payload = $this->graphPayloadForLastUpdate();
@@ -309,8 +309,8 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $response->assertOk();
 
-        $syncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_update');
-        $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+        $syncJob = $this->latestSyncJobForEvent($event, 'graph_event_update');
+        $this->app->make(GraphEventSyncOperationService::class)
             ->executeUpdate($event['id'], $syncJob->id, 'calendar_global');
 
         $payload = $this->graphPayloadForLastUpdate();
@@ -349,8 +349,8 @@ class GraphEventLinkSafetyTest extends TestCase
 
         $response->assertOk();
 
-        $syncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_update');
-        $this->app->make(CalendarGlobalGraphSyncOperationService::class)
+        $syncJob = $this->latestSyncJobForEvent($event, 'graph_event_update');
+        $this->app->make(GraphEventSyncOperationService::class)
             ->executeUpdate($event['id'], $syncJob->id, 'calendar_global');
 
         $payload = $this->graphPayloadForLastUpdate();
@@ -1092,7 +1092,7 @@ class GraphEventLinkSafetyTest extends TestCase
         ]);
     }
 
-    public function test_graph_delta_updates_linked_event_without_event_type_dependency(): void
+    public function test_graph_delta_updates_linked_event_without_legacy_type_dependency(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('agenda-global:source-authority');
@@ -1131,7 +1131,7 @@ class GraphEventLinkSafetyTest extends TestCase
         ]);
     }
 
-    public function test_graph_delta_updates_other_source_event_without_event_type_dependency(): void
+    public function test_graph_delta_updates_other_source_event_without_legacy_type_dependency(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('other-system:calendar-global-event-type');
@@ -1186,7 +1186,7 @@ class GraphEventLinkSafetyTest extends TestCase
             ->value('deleted_at'));
     }
 
-    public function test_graph_delta_updates_home_office_source_event_without_event_type_dependency(): void
+    public function test_graph_delta_updates_home_office_source_event_without_legacy_type_dependency(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent('home-office:graph-authority-guard');
@@ -1704,12 +1704,12 @@ class GraphEventLinkSafetyTest extends TestCase
         Queue::fake();
         $this->graphProvider->createdProviderEventId = 'graph-reprocess-link';
         $event = $this->createCalendarGlobalEvent('agenda-global:reprocess');
-        $firstSyncJob = $this->latestSyncJobForEvent($event, 'graph_calendar_global_create');
+        $firstSyncJob = $this->latestSyncJobForEvent($event, 'graph_event_create');
 
-        $service = $this->app->make(CalendarGlobalGraphSyncOperationService::class);
+        $service = $this->app->make(GraphEventSyncOperationService::class);
         $service->executeCreate($event['id'], $firstSyncJob->id, 'calendar_global');
 
-        $secondSyncJob = $this->createSyncJob('graph_calendar_global_create', $event);
+        $secondSyncJob = $this->createSyncJob('graph_event_create', $event);
         $service->executeCreate($event['id'], $secondSyncJob->id, 'calendar_global');
 
         $this->assertSame(1, $this->graphProvider->createCalls);

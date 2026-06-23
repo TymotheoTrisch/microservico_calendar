@@ -59,7 +59,7 @@ class EventTelemetryTest extends TestCase
             ->assertJsonPath('data.publication_diagnostics.operation_state', 'pending')
             ->assertJsonPath('data.summary.has_pending_operation', true)
             ->assertJsonPath('data.summary.recommended_action', 'wait_for_worker')
-            ->assertJsonPath('data.sync_jobs.0.job_type', 'graph_calendar_global_create');
+            ->assertJsonPath('data.sync_jobs.0.job_type', 'graph_event_create');
     }
 
     public function test_telemetry_for_failed_job_returns_sanitized_error(): void
@@ -184,8 +184,8 @@ class EventTelemetryTest extends TestCase
     public function test_telemetry_timeline_is_descending_and_limit_applies_to_jobs_errors_and_audit_logs(): void
     {
         $event = $this->createCalendarGlobalEvent('telemetry-limit');
-        $this->insertRelatedJob($event, 'graph_calendar_global_update', 'failed', now()->subMinutes(3));
-        $this->insertRelatedJob($event, 'graph_calendar_global_delete', 'failed', now()->subMinute());
+        $this->insertRelatedJob($event, 'graph_event_update', 'failed', now()->subMinutes(3));
+        $this->insertRelatedJob($event, 'graph_event_delete', 'failed', now()->subMinute());
         $this->insertIntegrationError($event['id'], now()->subMinutes(2));
         $this->insertIntegrationError($event['id'], now()->subMinute());
         $this->insertAuditLog($event['id'], now()->subMinutes(2));
@@ -463,7 +463,7 @@ class EventTelemetryTest extends TestCase
         DB::table('integration_errors')->insert([
             'id' => (string) Str::uuid(),
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_create',
+            'operation_type' => 'graph_event_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'source_system' => 'calendar_global',
@@ -484,7 +484,7 @@ class EventTelemetryTest extends TestCase
             'request_id' => (string) Str::uuid(),
             'correlation_id' => (string) Str::uuid(),
             'source_system' => 'calendar_global',
-            'operation_type' => 'graph_calendar_global_create',
+            'operation_type' => 'graph_event_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'provider' => 'microsoft_graph',

@@ -90,7 +90,7 @@ class EventPublicationDiagnosticsTest extends TestCase
             'error_code' => 'GRAPH_RATE_LIMITED',
             'error_message' => 'Internal Graph rate limit reached.',
         ]);
-        $this->insertIntegrationError($event['id'], 'graph_calendar_global_create', 'GRAPH_RATE_LIMITED', true);
+        $this->insertIntegrationError($event['id'], 'graph_event_create', 'GRAPH_RATE_LIMITED', true);
 
         $this
             ->withHeaders($this->calendarGlobalHeaders())

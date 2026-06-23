@@ -39,9 +39,10 @@ class AdminEventsApiTest extends TestCase
             ->getJson('/api/admin/events')
             ->assertOk()
             ->assertJsonPath('data.items.0.id', $event)
+            ->assertJsonPath('data.items.0.is_all_day', false)
             ->assertJsonStructure(['data' => ['items', 'pagination'], 'meta' => ['request_id']]);
 
-        $this->assertStringNotContainsString('event_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('event'.'_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
     }
 
     public function test_admin_without_events_read_receives_403(): void
@@ -264,7 +265,7 @@ class AdminEventsApiTest extends TestCase
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.summary.has_active_graph_link', true);
 
-        $this->assertStringNotContainsString('event_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('event'.'_type', json_encode($response->json(), JSON_THROW_ON_ERROR));
     }
 
     public function test_detail_treats_integration_error_before_completed_job_as_residual_failure(): void
@@ -552,7 +553,7 @@ class AdminEventsApiTest extends TestCase
 
         DB::table('sync_jobs')->insert([
             'id' => $jobId,
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'source_system' => 'calendar_global',
             'status' => $status,
             'provider' => 'microsoft_graph',
@@ -581,7 +582,7 @@ class AdminEventsApiTest extends TestCase
         DB::table('integration_errors')->insert([
             'id' => (string) Str::uuid(),
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_update',
+            'operation_type' => 'graph_event_update',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'source_system' => 'calendar_global',

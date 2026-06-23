@@ -232,7 +232,7 @@ class OperationalReadRoutesAuthTest extends TestCase
             'show_as' => 'free',
         ]);
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_create',
+            'job_type' => 'graph_event_create',
             'source_system' => 'external_partner',
             'payload->event_id' => $response->json('data.id'),
         ]);

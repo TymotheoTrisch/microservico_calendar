@@ -11,6 +11,7 @@ use App\Domain\Shared\Entities\SyncJob;
 use App\Jobs\DispatchCreateCalendarGlobalGraphEventJob;
 use App\Jobs\DispatchDeleteCalendarGlobalGraphEventJob;
 use App\Jobs\DispatchUpdateCalendarGlobalGraphEventJob;
+use App\Support\Enums\SyncJobType;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use Illuminate\Validation\ValidationException;
 
@@ -170,7 +171,7 @@ class CalendarEventGraphPublicationScheduler
     {
         $this->assertCalendarAccount($event, 'calendar events');
 
-        $syncJob = $this->createPending($event, 'graph_calendar_global_create', 'create');
+        $syncJob = $this->createPending($event, SyncJobType::GRAPH_EVENT_CREATE->value, 'create');
         DispatchCreateCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
 
         return $syncJob;
@@ -184,7 +185,7 @@ class CalendarEventGraphPublicationScheduler
             return $this->scheduleGraphEventCreate($event);
         }
 
-        $syncJob = $this->createPending($event, 'graph_calendar_global_update', 'update');
+        $syncJob = $this->createPending($event, SyncJobType::GRAPH_EVENT_UPDATE->value, 'update');
         DispatchUpdateCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
 
         return $syncJob;
@@ -192,7 +193,7 @@ class CalendarEventGraphPublicationScheduler
 
     private function scheduleGraphEventDelete(CalendarEvent $event): SyncJob
     {
-        $syncJob = $this->createPending($event, 'graph_calendar_global_delete', 'delete');
+        $syncJob = $this->createPending($event, SyncJobType::GRAPH_EVENT_DELETE->value, 'delete');
         DispatchDeleteCalendarGlobalGraphEventJob::dispatch($event->id, $syncJob->id, $event->sourceSystem);
 
         return $syncJob;

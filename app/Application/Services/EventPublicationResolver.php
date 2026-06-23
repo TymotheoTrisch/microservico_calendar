@@ -7,23 +7,12 @@ use App\Application\DTOs\CanonicalCalendarEvent;
 use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
+use App\Support\Enums\SyncJobType;
 use DateTimeInterface;
 use Illuminate\Support\Collection;
 
 class EventPublicationResolver
 {
-    /**
-     * @var array<int, string>
-     */
-    private array $calendarGlobalGraphJobTypes = [
-        'graph_calendar_global_create',
-        'graph_calendar_global_update',
-        'graph_calendar_global_delete',
-        'graph_calendar_global_respond',
-        'graph_calendar_global_cancel',
-        'graph_calendar_global_forward',
-    ];
-
     public function __construct(
         private readonly EventLinkRepositoryInterface $eventLinkRepository,
         private readonly SensitiveDataSanitizer $sensitiveDataSanitizer,
@@ -116,7 +105,7 @@ class EventPublicationResolver
         /** @var Collection<int, SyncJobModel> $jobs */
         $jobs = SyncJobModel::query()
             ->where('provider', $provider)
-            ->whereIn('job_type', $this->calendarGlobalGraphJobTypes)
+            ->whereIn('job_type', SyncJobType::graphEventValues())
             ->where(function ($query) use ($eventIds): void {
                 foreach ($eventIds as $eventId) {
                     $query
@@ -191,7 +180,7 @@ class EventPublicationResolver
             ->where('provider', 'microsoft_graph')
             ->where('entity_type', 'calendar_event')
             ->whereIn('entity_id', $eventIds)
-            ->whereIn('operation_type', $this->calendarGlobalGraphJobTypes)
+            ->whereIn('operation_type', SyncJobType::graphEventValues())
             ->latest('occurred_at')
             ->get();
 
