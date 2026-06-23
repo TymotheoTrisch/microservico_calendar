@@ -76,6 +76,15 @@ export function ConsumersPage() {
       await queryClient.invalidateQueries({ queryKey: ['admin-consumers'] });
     },
   });
+  const statusMutation = useMutation({
+    mutationFn: ({ consumer, enabled }: { consumer: AdminConsumer; enabled: boolean }) => adminApi.updateConsumer(consumer.id, {
+      ...consumerToInput(consumer),
+      enabled,
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin-consumers'] });
+    },
+  });
   const credentialsQuery = useQuery({
     queryKey: ['admin-consumer-credentials', credentialsConsumerId],
     queryFn: () => adminApi.consumerCredentials(credentialsConsumerId ?? ''),
@@ -156,6 +165,7 @@ export function ConsumersPage() {
         {query.isError ? <ErrorState message={query.error.message} /> : null}
         {mutation.isError ? <ErrorState message={mutation.error.message} /> : null}
         {createMutation.isError ? <ErrorState message={createMutation.error.message} /> : null}
+        {statusMutation.isError ? <ErrorState message={statusMutation.error.message} /> : null}
         {createCredentialMutation.isError ? <ErrorState message={createCredentialMutation.error.message} /> : null}
         {revokeCredentialMutation.isError ? <ErrorState message={revokeCredentialMutation.error.message} /> : null}
         {mutation.isSuccess ? <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">Consumer atualizado.</div> : null}
@@ -168,8 +178,10 @@ export function ConsumersPage() {
             items={items}
             onEdit={setEditingId}
             onCredentials={openCredentials}
+            onStatusChange={(consumer, enabled) => statusMutation.mutate({ consumer, enabled })}
             onPage={(page) => setFilters((current) => ({ ...current, page }))}
             onPerPage={(per_page) => setFilters((current) => ({ ...current, per_page, page: 1 }))}
+            statusPending={statusMutation.isPending}
           />
         ) : null}
       </div>
@@ -180,8 +192,12 @@ export function ConsumersPage() {
           pending={mutation.isPending}
           submitLabel={mutation.isPending ? 'Salvando...' : 'Salvar alterações'}
           title={`Editar identidade ${editing.display_name}`}
-          onClose={() => setEditingId(null)}
+          onClose={() => {
+            mutation.reset();
+            setEditingId(null);
+          }}
           onSubmit={(input) => mutation.mutate({ id: editing.id, input })}
+          error={mutation.error instanceof Error ? mutation.error.message : null}
         />
       ) : null}
       {creating ? (
@@ -192,8 +208,12 @@ export function ConsumersPage() {
           submitLabel={createMutation.isPending ? 'Criando...' : 'Criar consumer'}
           title="Novo consumer operacional"
           description="Cadastre uma integração externa com source_system, scopes, operações e grants."
-          onClose={() => setCreating(false)}
+          onClose={() => {
+            createMutation.reset();
+            setCreating(false);
+          }}
           onSubmit={(input) => createMutation.mutate(input)}
+          error={createMutation.error instanceof Error ? createMutation.error.message : null}
         />
       ) : null}
       {credentialsConsumer ? (
@@ -229,6 +249,21 @@ export function ConsumersPage() {
   );
 }
 
+function consumerToInput(consumer: AdminConsumer): ConsumerFormInput {
+  return {
+    consumer_id: consumer.consumer_id,
+    display_name: consumer.display_name,
+    entra_app_id: consumer.entra_app_id,
+    source_system: consumer.source_system,
+    enabled: consumer.enabled,
+    allow_all_accounts: consumer.allow_all_accounts,
+    description: consumer.description ?? null,
+    scopes: consumer.scopes,
+    operations: consumer.operations,
+    grants: consumer.grants,
+  };
+}
+
 function ConsumerDialog({
   consumer,
   isCreate = false,
@@ -238,6 +273,7 @@ function ConsumerDialog({
   description,
   onClose,
   onSubmit,
+  error,
 }: {
   consumer: AdminConsumer;
   isCreate?: boolean;
@@ -247,6 +283,7 @@ function ConsumerDialog({
   description?: string;
   onClose: () => void;
   onSubmit: (input: ConsumerFormInput) => void;
+  error?: string | null;
 }) {
   return (
     <Dialog
@@ -261,6 +298,7 @@ function ConsumerDialog({
         </>
       )}
     >
+      {error ? <div className="mb-4"><ErrorState message={error} /></div> : null}
       <ConsumerForm key={isCreate ? 'new-consumer' : consumer.id} consumer={consumer} isCreate={isCreate} onSubmit={onSubmit} />
     </Dialog>
   );

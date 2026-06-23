@@ -43,7 +43,7 @@ final class CreateAdminConsumerController extends Controller
                 'id' => (string) Str::uuid(),
                 'consumer_id' => trim((string) $validated['consumer_id']),
                 'display_name' => trim((string) $validated['display_name']),
-                'entra_app_id' => $this->nullableTrim($validated['entra_app_id'] ?? null) ?? 'local:'.trim((string) $validated['consumer_id']),
+                'entra_app_id' => $this->nullableTrim($validated['entra_app_id'] ?? null) ?? $this->newLocalIdentifier(),
                 'source_system' => trim((string) $validated['source_system']),
                 'enabled' => $enabled,
                 'allow_all_accounts' => (bool) $validated['allow_all_accounts'],
@@ -72,6 +72,11 @@ final class CreateAdminConsumerController extends Controller
         $trimmed = trim((string) ($value ?? ''));
 
         return $trimmed === '' ? null : $trimmed;
+    }
+
+    private function newLocalIdentifier(): string
+    {
+        return 'local:'.(string) Str::uuid();
     }
 
     /**

@@ -27,13 +27,9 @@ export function ConsumerForm({
   const [grants, setGrants] = useState<AdminConsumerGrant[]>(consumer.grants);
   const [consumerIdDraft, setConsumerIdDraft] = useState(consumer.consumer_id);
   const [entraAppIdDraft, setEntraAppIdDraft] = useState(consumer.entra_app_id || '');
-  const [entraAppIdEdited, setEntraAppIdEdited] = useState(!isCreate && Boolean(consumer.entra_app_id));
 
   function updateConsumerId(value: string) {
     setConsumerIdDraft(value);
-    if (isCreate && !entraAppIdEdited) {
-      setEntraAppIdDraft(value.trim() ? `local:${value.trim()}` : '');
-    }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -44,7 +40,7 @@ export function ConsumerForm({
     onSubmit({
       consumer_id: consumerId,
       display_name: String(form.get('display_name') ?? '').trim(),
-      entra_app_id: entraAppId || (consumerId ? `local:${consumerId}` : ''),
+      entra_app_id: entraAppId,
       source_system: String(form.get('source_system') ?? '').trim(),
       enabled,
       allow_all_accounts: allowAllAccounts,
@@ -76,11 +72,8 @@ export function ConsumerForm({
             name="entra_app_id"
             value={entraAppIdDraft}
             mono
-            placeholder={isCreate ? 'Gerado como local:<consumer_id>' : 'Identificador técnico'}
-            onChange={(event) => {
-              setEntraAppIdEdited(true);
-              setEntraAppIdDraft(event.target.value);
-            }}
+            placeholder={isCreate ? 'Gerado pelo backend quando vazio' : 'Identificador técnico'}
+            onChange={(event) => setEntraAppIdDraft(event.target.value)}
           />
         </div>
         <label className="block">
