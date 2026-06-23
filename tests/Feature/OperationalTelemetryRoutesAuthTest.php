@@ -239,7 +239,7 @@ class OperationalTelemetryRoutesAuthTest extends TestCase
     {
         DB::table('sync_jobs')->insert([
             'id' => (string) Str::uuid(),
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'source_system' => 'calendar_global',
             'status' => 'failed',
             'provider' => 'microsoft_graph',
@@ -263,7 +263,7 @@ class OperationalTelemetryRoutesAuthTest extends TestCase
         DB::table('integration_errors')->insert([
             'id' => (string) Str::uuid(),
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_update',
+            'operation_type' => 'graph_event_update',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'source_system' => 'calendar_global',
@@ -284,7 +284,7 @@ class OperationalTelemetryRoutesAuthTest extends TestCase
             'request_id' => (string) Str::uuid(),
             'correlation_id' => (string) Str::uuid(),
             'source_system' => 'calendar_global',
-            'operation_type' => 'graph_calendar_global_update',
+            'operation_type' => 'graph_event_update',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'provider' => 'microsoft_graph',

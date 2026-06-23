@@ -34,6 +34,7 @@ final class AdminEventReadModelMapper
             'starts_at' => $event->startsAt,
             'ends_at' => $event->endsAt,
             'timezone' => $event->timezone,
+            'is_all_day' => (bool) $event->isAllDay,
             'status' => $event->status,
             'deleted_at' => $event->deletedAt,
             'team_code' => $event->teamCode,

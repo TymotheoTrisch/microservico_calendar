@@ -8,23 +8,12 @@ use App\Application\DTOs\SyncStatusOutput;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Persistence\Models\SyncCheckpointModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
+use App\Support\Enums\SyncJobType;
 use App\Support\Utils\OperationalDateTimeFormatter;
 use Illuminate\Database\Eloquent\Builder;
 
 class EloquentSyncJobRepository implements SyncJobRepositoryInterface
 {
-    /**
-     * @var array<int, string>
-     */
-    private array $calendarGlobalGraphJobTypes = [
-        'graph_calendar_global_create',
-        'graph_calendar_global_update',
-        'graph_calendar_global_delete',
-        'graph_calendar_global_respond',
-        'graph_calendar_global_cancel',
-        'graph_calendar_global_forward',
-    ];
-
     public function __construct(private readonly OperationalDateTimeFormatter $dateTimeFormatter)
     {
     }
@@ -59,7 +48,7 @@ class EloquentSyncJobRepository implements SyncJobRepositoryInterface
     {
         return SyncJobModel::query()
             ->where('provider', 'microsoft_graph')
-            ->whereIn('job_type', $this->calendarGlobalGraphJobTypes)
+            ->whereIn('job_type', SyncJobType::graphEventValues())
             ->where(function ($query) use ($eventId): void {
                 $query
                     ->where('payload->event_id', $eventId)

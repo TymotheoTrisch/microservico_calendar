@@ -15,14 +15,14 @@ class GraphEventSyncFailureServiceTest extends TestCase
 
     public function test_graph_event_sync_failure_service_records_calendar_global_failure(): void
     {
-        $syncJobId = $this->createPendingSyncJob('graph_calendar_global_create', 'calendar_global');
+        $syncJobId = $this->createPendingSyncJob('graph_event_create', 'calendar_global');
         $eventId = (string) Str::uuid();
 
         app(GraphEventSyncFailureService::class)->recordFailure(
             syncJobId: $syncJobId,
             eventId: $eventId,
             sourceSystem: 'calendar_global',
-            operationType: 'graph_calendar_global_create',
+            operationType: 'graph_event_create',
             throwable: new GraphPermanentException(
                 message: 'Graph rejected the event payload.',
                 errorCode: 'GRAPH_INVALID_EVENT',
@@ -40,7 +40,7 @@ class GraphEventSyncFailureServiceTest extends TestCase
 
         $this->assertDatabaseHas('integration_errors', [
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_create',
+            'operation_type' => 'graph_event_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'source_system' => 'calendar_global',
@@ -51,7 +51,7 @@ class GraphEventSyncFailureServiceTest extends TestCase
 
         $this->assertDatabaseHas('audit_logs', [
             'source_system' => 'calendar_global',
-            'operation_type' => 'graph_calendar_global_create',
+            'operation_type' => 'graph_event_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'provider' => 'microsoft_graph',
@@ -69,14 +69,14 @@ class GraphEventSyncFailureServiceTest extends TestCase
 
     public function test_generic_graph_event_failure_service_records_home_office_source_system(): void
     {
-        $syncJobId = $this->createPendingSyncJob('graph_calendar_global_create', 'home_office');
+        $syncJobId = $this->createPendingSyncJob('graph_event_create', 'home_office');
         $eventId = (string) Str::uuid();
 
         app(GraphEventSyncFailureService::class)->recordFailure(
             syncJobId: $syncJobId,
             eventId: $eventId,
             sourceSystem: 'home_office',
-            operationType: 'graph_calendar_global_create',
+            operationType: 'graph_event_create',
             throwable: new GraphPermanentException(
                 message: 'Graph rejected the home office event.',
                 errorCode: 'GRAPH_HOME_OFFICE_INVALID_EVENT',
@@ -93,7 +93,7 @@ class GraphEventSyncFailureServiceTest extends TestCase
 
         $this->assertDatabaseHas('integration_errors', [
             'provider' => 'microsoft_graph',
-            'operation_type' => 'graph_calendar_global_create',
+            'operation_type' => 'graph_event_create',
             'entity_type' => 'calendar_event',
             'entity_id' => $eventId,
             'source_system' => 'home_office',

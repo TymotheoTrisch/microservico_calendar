@@ -24,7 +24,7 @@ use App\Support\Utils\CalendarEventGraphMetadata;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
-class CalendarGlobalGraphSyncOperationService
+class GraphEventSyncOperationService
 {
     public function __construct(
         private readonly CalendarEventRepositoryInterface $calendarEventRepository,
@@ -57,7 +57,7 @@ class CalendarGlobalGraphSyncOperationService
 
             if ($existingLink !== null && in_array($existingLink->linkStatus, ['linked', 'updated'], true)) {
                 $this->syncJobWriteRepository->markCompleted($syncJobId);
-                $this->writeAudit($sourceSystem, 'graph_calendar_global_create', $event->id, 'completed');
+                $this->writeAudit($sourceSystem, 'graph_event_create', $event->id, 'completed');
 
                 return;
             }
@@ -81,7 +81,7 @@ class CalendarGlobalGraphSyncOperationService
             $this->calendarEventReadModelProjector->project($event);
 
             $this->syncJobWriteRepository->markCompleted($syncJobId);
-            $this->writeAudit($sourceSystem, 'graph_calendar_global_create', $event->id, 'completed');
+            $this->writeAudit($sourceSystem, 'graph_event_create', $event->id, 'completed');
         });
     }
 
@@ -117,7 +117,7 @@ class CalendarGlobalGraphSyncOperationService
             $this->calendarEventReadModelProjector->project($event);
 
             $this->syncJobWriteRepository->markCompleted($syncJobId);
-            $this->writeAudit($sourceSystem, 'graph_calendar_global_update', $event->id, 'completed');
+            $this->writeAudit($sourceSystem, 'graph_event_update', $event->id, 'completed');
         });
     }
 
@@ -146,7 +146,7 @@ class CalendarGlobalGraphSyncOperationService
             if ($existingLink->linkStatus === 'deleted') {
                 $this->finalizeLocalDelete($eventId);
                 $this->syncJobWriteRepository->markCompleted($syncJobId);
-                $this->writeAudit($sourceSystem, 'graph_calendar_global_delete', $eventId, 'completed');
+                $this->writeAudit($sourceSystem, 'graph_event_delete', $eventId, 'completed');
 
                 return;
             }
@@ -175,7 +175,7 @@ class CalendarGlobalGraphSyncOperationService
 
             $this->finalizeLocalDelete($eventId);
             $this->syncJobWriteRepository->markCompleted($syncJobId);
-            $this->writeAudit($sourceSystem, 'graph_calendar_global_delete', $eventId, 'completed');
+            $this->writeAudit($sourceSystem, 'graph_event_delete', $eventId, 'completed');
         });
     }
 
@@ -227,7 +227,7 @@ class CalendarGlobalGraphSyncOperationService
             );
 
             $this->syncJobWriteRepository->markCompleted($syncJobId);
-            $this->writeAudit($sourceSystem, 'graph_calendar_global_respond', $eventId, 'completed');
+            $this->writeAudit($sourceSystem, 'graph_event_respond', $eventId, 'completed');
         });
     }
 
@@ -273,7 +273,7 @@ class CalendarGlobalGraphSyncOperationService
             );
 
             $this->syncJobWriteRepository->markCompleted($syncJobId);
-            $this->writeAudit($sourceSystem, 'graph_calendar_global_cancel', $eventId, 'completed');
+            $this->writeAudit($sourceSystem, 'graph_event_cancel', $eventId, 'completed');
         });
     }
 
@@ -311,7 +311,7 @@ class CalendarGlobalGraphSyncOperationService
             );
 
             $this->syncJobWriteRepository->markCompleted($syncJobId);
-            $this->writeAudit($sourceSystem, 'graph_calendar_global_forward', $eventId, 'completed');
+            $this->writeAudit($sourceSystem, 'graph_event_forward', $eventId, 'completed');
         });
     }
 

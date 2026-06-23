@@ -2,22 +2,11 @@
 
 namespace App\Application\Admin\Queries;
 
+use App\Support\Enums\SyncJobType;
 use Illuminate\Database\Eloquent\Builder;
 
 final class AdminEventPublicationQuerySupport
 {
-    /**
-     * @var array<int, string>
-     */
-    private array $calendarGlobalGraphJobTypes = [
-        'graph_calendar_global_create',
-        'graph_calendar_global_update',
-        'graph_calendar_global_delete',
-        'graph_calendar_global_respond',
-        'graph_calendar_global_cancel',
-        'graph_calendar_global_forward',
-    ];
-
     /**
      * @param  array<string, mixed>  $filters
      */
@@ -39,7 +28,7 @@ final class AdminEventPublicationQuerySupport
         $linked = "exists (select 1 from event_links where event_links.calendar_event_id = calendar_events.id and event_links.provider = 'microsoft_graph' and event_links.link_status = 'linked')";
         $updated = "exists (select 1 from event_links where event_links.calendar_event_id = calendar_events.id and event_links.provider = 'microsoft_graph' and event_links.link_status = 'updated')";
         $deleted = "exists (select 1 from event_links where event_links.calendar_event_id = calendar_events.id and event_links.provider = 'microsoft_graph' and event_links.link_status = 'deleted')";
-        $job = "select 1 from sync_jobs where sync_jobs.provider = 'microsoft_graph' and sync_jobs.job_type in ('".implode("','", $this->calendarGlobalGraphJobTypes)."') and (sync_jobs.payload->>'event_id' = cast(calendar_events.id as text) or sync_jobs.payload->>'calendar_event_id' = cast(calendar_events.id as text))";
+        $job = "select 1 from sync_jobs where sync_jobs.provider = 'microsoft_graph' and sync_jobs.job_type in ('".implode("','", SyncJobType::graphEventValues())."') and (sync_jobs.payload->>'event_id' = cast(calendar_events.id as text) or sync_jobs.payload->>'calendar_event_id' = cast(calendar_events.id as text))";
 
         return "case
             when {$linked} then 'linked'
@@ -129,7 +118,7 @@ final class AdminEventPublicationQuerySupport
             ->selectRaw('1')
             ->from('sync_jobs')
             ->where('provider', 'microsoft_graph')
-            ->whereIn('job_type', $this->calendarGlobalGraphJobTypes)
+            ->whereIn('job_type', SyncJobType::graphEventValues())
             ->whereRaw("(payload->>'event_id' = cast(calendar_events.id as text) or payload->>'calendar_event_id' = cast(calendar_events.id as text))");
     }
 }

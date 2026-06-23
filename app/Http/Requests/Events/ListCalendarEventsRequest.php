@@ -22,7 +22,6 @@ class ListCalendarEventsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'event_type' => ['prohibited'],
             'status' => ['sometimes', 'string', Rule::in(array_column(CalendarEventStatus::cases(), 'value'))],
             'calendar_account_id' => ['sometimes', 'uuid'],
             'owner_email' => ['sometimes', 'email', 'max:190'],

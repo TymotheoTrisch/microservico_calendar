@@ -2,7 +2,7 @@
 
 namespace App\Jobs;
 
-use App\Application\Services\CalendarGlobalGraphSyncOperationService;
+use App\Application\Services\GraphEventSyncOperationService;
 use App\Application\Services\GraphEventSyncFailureService;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphIntegrationException;
 use Illuminate\Bus\Queueable;
@@ -42,7 +42,7 @@ class DispatchForwardCalendarGlobalGraphEventJob implements ShouldQueue
     }
 
     public function handle(
-        CalendarGlobalGraphSyncOperationService $operationService,
+        GraphEventSyncOperationService $operationService,
         GraphEventSyncFailureService $failureService,
     ): void {
         try {
@@ -56,7 +56,7 @@ class DispatchForwardCalendarGlobalGraphEventJob implements ShouldQueue
                 syncJobId: $this->syncJobId,
                 eventId: $this->eventId,
                 sourceSystem: $this->sourceSystem,
-                operationType: 'graph_calendar_global_forward',
+                operationType: 'graph_event_forward',
                 throwable: $exception,
             );
         }
@@ -68,7 +68,7 @@ class DispatchForwardCalendarGlobalGraphEventJob implements ShouldQueue
             syncJobId: $this->syncJobId,
             eventId: $this->eventId,
             sourceSystem: $this->sourceSystem,
-            operationType: 'graph_calendar_global_forward',
+            operationType: 'graph_event_forward',
             throwable: $exception,
         );
     }

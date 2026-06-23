@@ -69,7 +69,7 @@ class CalendarEventReconciliationTest extends TestCase
         $eventId = $this->seedEvent();
         $this->linkEvent($eventId, 'updated');
         $this->seedJob($eventId, 'failed', createdAt: now()->subMinutes(5));
-        $this->seedJob($eventId, 'completed', createdAt: now(), jobType: 'graph_calendar_global_update');
+        $this->seedJob($eventId, 'completed', createdAt: now(), jobType: 'graph_event_update');
 
         $this->withHeaders($this->adminHeaders())
             ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
@@ -81,8 +81,8 @@ class CalendarEventReconciliationTest extends TestCase
     {
         $eventId = $this->seedEvent(deleted: true);
         $this->linkEvent($eventId, 'deleted');
-        $this->seedJob($eventId, 'completed', createdAt: now()->subMinute(), jobType: 'graph_calendar_global_delete');
-        $this->seedJob($eventId, 'failed', createdAt: now(), jobType: 'graph_calendar_global_update');
+        $this->seedJob($eventId, 'completed', createdAt: now()->subMinute(), jobType: 'graph_event_delete');
+        $this->seedJob($eventId, 'failed', createdAt: now(), jobType: 'graph_event_update');
 
         $this->withHeaders($this->adminHeaders())
             ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
@@ -94,7 +94,7 @@ class CalendarEventReconciliationTest extends TestCase
     {
         $eventId = $this->seedEvent(deleted: true);
         $this->linkEvent($eventId, 'linked');
-        $this->seedJob($eventId, 'failed', createdAt: now(), jobType: 'graph_calendar_global_delete');
+        $this->seedJob($eventId, 'failed', createdAt: now(), jobType: 'graph_event_delete');
 
         $this->withHeaders($this->adminHeaders())
             ->postJson('/api/admin/reconciliation/events/'.$eventId.'/analyze')
@@ -276,7 +276,7 @@ class CalendarEventReconciliationTest extends TestCase
         Artisan::call('calendar:reconcile-events', ['--apply' => true, '--auto-repair' => true, '--event-id' => $eventId]);
 
         $this->assertDatabaseHas('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'status' => 'pending',
             'calendar_account_id' => $this->accountId,
         ]);
@@ -296,7 +296,7 @@ class CalendarEventReconciliationTest extends TestCase
         Artisan::call('calendar:reconcile-events', ['--apply' => true, '--auto-repair' => true, '--event-id' => $eventId]);
 
         $this->assertDatabaseMissing('sync_jobs', [
-            'job_type' => 'graph_calendar_global_update',
+            'job_type' => 'graph_event_update',
             'status' => 'pending',
             'calendar_account_id' => $this->accountId,
         ]);
@@ -531,7 +531,7 @@ class CalendarEventReconciliationTest extends TestCase
         return $eventId;
     }
 
-    private function seedJob(string $eventId, string $status, mixed $createdAt = null, mixed $startedAt = null, string $jobType = 'graph_calendar_global_update'): string
+    private function seedJob(string $eventId, string $status, mixed $createdAt = null, mixed $startedAt = null, string $jobType = 'graph_event_update'): string
     {
         $jobId = (string) Str::uuid();
         $createdAt ??= now();

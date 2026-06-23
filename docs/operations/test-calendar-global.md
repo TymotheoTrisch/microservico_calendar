@@ -214,7 +214,7 @@ Se `action=accept` vier com `proposed_new_time`, a API deve retornar `422 VALIDA
 O que validar apos sucesso:
 
 - `GET /api/events/{eventId}` deve refletir `response_status`
-- `GET /api/sync-status` deve mostrar o job `graph_calendar_global_respond` concluido ou falho com erro rastreavel
+- `GET /api/sync-status` deve mostrar o job `graph_event_respond` concluido ou falho com erro rastreavel
 
 ## 6. Cancelamento
 
@@ -251,7 +251,7 @@ O que validar:
 
 - a rota aceita a operacao e cria job assincrono
 - o evento nao deve ser cancelado por esse fluxo
-- `GET /api/sync-status` deve mostrar `graph_calendar_global_forward`
+- `GET /api/sync-status` deve mostrar `graph_event_forward`
 
 ## 8. Consultar detalhe e listagem
 

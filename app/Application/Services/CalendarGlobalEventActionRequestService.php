@@ -16,6 +16,7 @@ use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Jobs\DispatchCancelCalendarGlobalGraphEventJob;
 use App\Jobs\DispatchForwardCalendarGlobalGraphEventJob;
 use App\Jobs\DispatchRespondCalendarGlobalGraphEventJob;
+use App\Support\Enums\SyncJobType;
 use App\Support\Utils\CalendarEventGraphMetadata;
 use Illuminate\Validation\ValidationException;
 
@@ -46,7 +47,7 @@ class CalendarGlobalEventActionRequestService
         $jobSourceSystem = $event->sourceSystem;
 
         $syncJob = $this->syncJobWriteRepository->createPending(
-            jobType: 'graph_calendar_global_respond',
+            jobType: SyncJobType::GRAPH_EVENT_RESPOND->value,
             sourceSystem: $jobSourceSystem,
             provider: 'microsoft_graph',
             payload: [
@@ -78,7 +79,7 @@ class CalendarGlobalEventActionRequestService
             ]),
         );
 
-        return new SyncOperationAccepted($syncJob->id, 'graph_calendar_global_respond', 'pending');
+        return new SyncOperationAccepted($syncJob->id, SyncJobType::GRAPH_EVENT_RESPOND->value, 'pending');
     }
 
     public function requestCancel(
@@ -101,7 +102,7 @@ class CalendarGlobalEventActionRequestService
         }
 
         $syncJob = $this->syncJobWriteRepository->createPending(
-            jobType: 'graph_calendar_global_cancel',
+            jobType: SyncJobType::GRAPH_EVENT_CANCEL->value,
             sourceSystem: $jobSourceSystem,
             provider: 'microsoft_graph',
             payload: [
@@ -129,7 +130,7 @@ class CalendarGlobalEventActionRequestService
             ]),
         );
 
-        return new SyncOperationAccepted($syncJob->id, 'graph_calendar_global_cancel', 'pending');
+        return new SyncOperationAccepted($syncJob->id, SyncJobType::GRAPH_EVENT_CANCEL->value, 'pending');
     }
 
     public function requestForward(
@@ -148,7 +149,7 @@ class CalendarGlobalEventActionRequestService
         $jobSourceSystem = $event->sourceSystem;
 
         $syncJob = $this->syncJobWriteRepository->createPending(
-            jobType: 'graph_calendar_global_forward',
+            jobType: SyncJobType::GRAPH_EVENT_FORWARD->value,
             sourceSystem: $jobSourceSystem,
             provider: 'microsoft_graph',
             payload: [
@@ -180,7 +181,7 @@ class CalendarGlobalEventActionRequestService
             ]),
         );
 
-        return new SyncOperationAccepted($syncJob->id, 'graph_calendar_global_forward', 'pending');
+        return new SyncOperationAccepted($syncJob->id, SyncJobType::GRAPH_EVENT_FORWARD->value, 'pending');
     }
 
     private function requireGraphReadyEvent(string $eventId): CalendarEvent
