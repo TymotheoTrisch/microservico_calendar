@@ -172,7 +172,7 @@ paths:
       description: >
         Retorna dados seguros da sessao criada por /api/auth/token.
         Nao retorna token, token_hash, secrets ou hashes. Esta rota usa token
-        local do microservico. Nesta fase, leitura, escrita principal, acoes Graph,
+        local do microservico. No modelo atual, leitura, escrita principal, acoes Graph,
         telemetry operacional e `/api/sync*` ja aceitam esse token em modo dual.
       security:
         - bearerAuth: []
@@ -2153,7 +2153,7 @@ paths:
               ownerEmailFirst:
                 value:
                   owner_email: employee@example.com
-                  title: Home office day
+                  title: HR System day
                   description: Wednesday remote work
                   starts_at: 2026-04-01T09:00:00+00:00
                   ends_at: 2026-04-01T18:00:00+00:00
@@ -2255,7 +2255,7 @@ paths:
                       organization_resolution_status: resolved
                       authority: internal_system
                       source_system: external_partner
-                      title: Home office day
+                      title: HR System day
                       description: Wednesday remote work
                       starts_at: 2026-04-01T09:00:00+00:00
                       ends_at: 2026-04-01T18:00:00+00:00
@@ -5277,7 +5277,7 @@ components:
           type: string
           nullable: true
           deprecated: true
-          description: Legacy masked/sanitized checkpoint visibility. New admin clients should use checkpoint.has_token and checkpoint_status.
+          description: previous masked/sanitized checkpoint visibility. New admin clients should use checkpoint.has_token and checkpoint_status.
         checkpoint:
           type: object
           nullable: true
