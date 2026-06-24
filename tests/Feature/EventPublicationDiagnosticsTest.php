@@ -142,7 +142,7 @@ class EventPublicationDiagnosticsTest extends TestCase
             ->assertJsonPath('data.publication_diagnostics.flags.0', 'completed_job_without_graph_link');
     }
 
-    public function test_events_list_and_calendar_view_return_diagnostics_without_graph_calls(): void
+    public function test_events_list_returns_diagnostics_and_calendar_view_stays_display_only_without_graph_calls(): void
     {
         Http::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -159,7 +159,8 @@ class EventPublicationDiagnosticsTest extends TestCase
             ->getJson('/api/calendar-view?starts_at=2026-04-08T00:00:00-03:00&ends_at=2026-04-09T00:00:00-03:00')
             ->assertOk()
             ->assertJsonPath('data.items.0.id', $event['id'])
-            ->assertJsonPath('data.items.0.publication_diagnostics.state', 'pending');
+            ->assertJsonMissingPath('data.items.0.publication')
+            ->assertJsonMissingPath('data.items.0.publication_diagnostics');
 
         Http::assertNothingSent();
     }

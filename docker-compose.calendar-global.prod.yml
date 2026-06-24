@@ -20,6 +20,11 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    volumes:
+      - app_storage:/var/www/html/storage
     healthcheck:
       test: ["CMD-SHELL", "php-fpm -t >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -44,6 +49,11 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    volumes:
+      - app_storage:/var/www/html/storage
 
   scheduler:
     image: ${CALENDAR_GLOBAL_APP_IMAGE:-calendar-integration-app:calendar-global}
@@ -63,6 +73,11 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    volumes:
+      - app_storage:/var/www/html/storage
 
   nginx:
     image: ${CALENDAR_GLOBAL_NGINX_IMAGE:-calendar-integration-nginx:calendar-global}
@@ -127,5 +142,6 @@ services:
       retries: 10
 
 volumes:
+  app_storage:
   postgres_data:
   redis_data:

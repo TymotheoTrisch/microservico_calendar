@@ -18,6 +18,12 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
+      CACHE_STORE: redis
+      PERFORMANCE_PROFILING_ENABLED: ${PERFORMANCE_PROFILING_ENABLED:-false}
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    volumes:
+      - app_storage:/var/www/html/storage
     healthcheck:
       test: ["CMD-SHELL", "php-fpm -t >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -42,6 +48,11 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    volumes:
+      - app_storage:/var/www/html/storage
 
   scheduler:
     image: ${CALENDAR_APP_IMAGE:-calendar-integration-app:home-office}
@@ -61,6 +72,11 @@ services:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      SESSION_DRIVER: redis
+    volumes:
+      - app_storage:/var/www/html/storage
 
   nginx:
     image: ${CALENDAR_NGINX_IMAGE:-calendar-integration-nginx:home-office}
@@ -125,5 +141,6 @@ services:
       retries: 10
 
 volumes:
+  app_storage:
   postgres_data:
   redis_data:

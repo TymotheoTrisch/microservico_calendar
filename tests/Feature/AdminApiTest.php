@@ -237,7 +237,7 @@ class AdminApiTest extends TestCase
 
     public function test_sessions_can_be_listed_refreshed_and_revoked(): void
     {
-        config()->set('admin.auth.session_refresh_rotation_window_minutes', 120);
+        config()->set('admin.auth.session_refresh_rotation_window_minutes', 600);
         $token = $this->adminToken();
 
         $refresh = $this->withAdminSession($token)

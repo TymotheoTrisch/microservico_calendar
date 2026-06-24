@@ -2890,10 +2890,9 @@ paths:
         `sector_code` ou ambos, sem exigir email.
         Para Internal Admin, esses codes sao IDs de grupos Entra ID resolvidos por snapshot
         local durante cadastro explicito/sync. A combinacao usa AND.
-        Para telas de calendario externas, use `projection=calendar` para receber apenas os
-        campos essenciais de exibicao e evitar o custo de publicar diagnosticos, metadata,
-        participantes e historico tecnico. Sem esse parametro, a resposta completa continua
-        sendo retornada por compatibilidade.
+        A resposta contem somente os campos essenciais para renderizacao de calendario.
+        Para leitura completa com participantes, metadata, publicacao e diagnosticos,
+        use `GET /api/events` ou `GET /api/events/{eventId}`.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/StartsAtRequiredQuery'
@@ -2902,17 +2901,6 @@ paths:
         - $ref: '#/components/parameters/OwnerEmailQuery'
         - $ref: '#/components/parameters/TeamCodeQuery'
         - $ref: '#/components/parameters/SectorCodeQuery'
-        - name: projection
-          in: query
-          required: false
-          description: >
-            Use `calendar` para uma resposta enxuta voltada a renderizacao de calendario.
-            O valor padrao `full` preserva o contrato completo com campos tecnicos,
-            publicacao e diagnosticos.
-          schema:
-            type: string
-            enum: [full, calendar]
-            default: full
       responses:
         '200':
           description: Janela consolidada local
@@ -4956,7 +4944,64 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/CanonicalCalendarEvent'
+            $ref: '#/components/schemas/CalendarViewEvent'
+    CalendarViewEvent:
+      type: object
+      required:
+        - id
+        - calendar_account_id
+        - owner_email
+        - source_system
+        - title
+        - starts_at
+        - ends_at
+        - timezone
+        - is_all_day
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        calendar_account_id:
+          type: string
+          format: uuid
+          nullable: true
+        owner_email:
+          type: string
+          format: email
+          nullable: true
+        source_system:
+          type: string
+        title:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+        is_all_day:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/CalendarEventStatus'
+        show_as:
+          $ref: '#/components/schemas/EventShowAs'
+        location:
+          $ref: '#/components/schemas/EventLocationInput'
+        team_code:
+          type: string
+          nullable: true
+        team_name:
+          type: string
+          nullable: true
+        sector_code:
+          type: string
+          nullable: true
+        sector_name:
+          type: string
+          nullable: true
     CalendarViewEnvelope:
       type: object
       required: [success, data]

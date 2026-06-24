@@ -31,7 +31,7 @@ class GetCalendarViewController extends Controller
         $filterExistenceValidator->validate($filters);
         $view = $handler->handle(
             $consumerAuthorizationService->applyReadConstraints($consumer, $filters),
-            includePublicationDetails: $request->projection() !== 'calendar',
+            includePublicationDetails: false,
         );
 
         return response()->json([

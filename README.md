@@ -21,30 +21,20 @@ Microservico empresarial para integracao de eventos e calendarios. A plataforma 
 
 ## Documentacao
 
-A documentacao foi consolidada em poucos arquivos grandes para facilitar
-manutencao e leitura sem perder a referencia tecnica detalhada.
-
 Ordem recomendada de leitura:
 
-1. [Arquitetura](docs/ARCHITECTURE.md)
-2. [Funcionalidades tecnicas](docs/FUNCTIONALITIES.md)
+1. [Deploy e operacao](docs/DEPLOYMENT.md)
+2. [Arquitetura](docs/ARCHITECTURE.md)
 3. [Seguranca](docs/SECURITY.md)
 4. [Integracao externa](docs/INTEGRATION_GUIDE.md)
-5. [Painel admin](docs/ADMIN_PANEL.md)
-6. [Deploy e operacao](docs/DEPLOYMENT.md)
-
-- [Arquitetura](docs/ARCHITECTURE.md)
-- [Seguranca](docs/SECURITY.md)
-- [Funcionalidades tecnicas](docs/FUNCTIONALITIES.md)
-- [Deploy e operacao](docs/DEPLOYMENT.md)
-- [Integracao externa](docs/INTEGRATION_GUIDE.md)
-- [Painel admin](docs/ADMIN_PANEL.md)
-- [OpenAPI](docs/api/openapi.yaml)
+5. [Funcionalidades tecnicas](docs/FUNCTIONALITIES.md)
+6. [Painel admin](docs/ADMIN_PANEL.md)
+7. [OpenAPI](docs/api/openapi.yaml)
 
 Para instalar ou atualizar no servidor a partir do Git, use o guia de
 [Deploy e operacao](docs/DEPLOYMENT.md).
 
-## Comandos Rapidos
+## Desenvolvimento
 
 ```bash
 docker compose build
@@ -64,12 +54,20 @@ npm.cmd run build
 npm.cmd run test
 ```
 
-Cache de producao:
+## Producao
+
+Use compose de producao para medir performance ou publicar em servidor real.
+Ele embute o codigo na imagem e nao monta o projeto inteiro por bind mount.
 
 ```bash
-docker compose run --rm app php artisan optimize:clear
-docker compose run --rm app php artisan config:cache
-docker compose run --rm app php artisan route:cache
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml up -d postgres redis
+docker compose -f docker-compose.prod.yml run --rm app php artisan migrate --force
+docker compose -f docker-compose.prod.yml run --rm app php artisan optimize:clear
+docker compose -f docker-compose.prod.yml run --rm app php artisan config:cache
+docker compose -f docker-compose.prod.yml run --rm app php artisan route:cache
+docker compose -f docker-compose.prod.yml up -d app worker scheduler nginx
+docker compose -f docker-compose.prod.yml exec app php artisan queue:restart
 ```
 
 Logs:

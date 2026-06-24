@@ -7,7 +7,6 @@ use App\Application\DTOs\CanonicalCalendarEvent;
 use App\Support\Utils\ApiDateTimeFormatter;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Illuminate\Support\Collection;
 
 /** @mixin CalendarViewOutput */
 class CalendarViewResource extends JsonResource
@@ -17,21 +16,13 @@ class CalendarViewResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        if ($request->query('projection') === 'calendar') {
-            return [
-                'starts_at' => $this->startsAt,
-                'ends_at' => $this->endsAt,
-                'items' => array_map(
-                    fn (CanonicalCalendarEvent $event): array => $this->calendarProjection($event),
-                    $this->items,
-                ),
-            ];
-        }
-
         return [
             'starts_at' => $this->startsAt,
             'ends_at' => $this->endsAt,
-            'items' => CanonicalCalendarEventResource::collection(new Collection($this->items))->resolve($request),
+            'items' => array_map(
+                fn (CanonicalCalendarEvent $event): array => $this->calendarProjection($event),
+                $this->items,
+            ),
         ];
     }
 

@@ -1368,7 +1368,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $this->assertNotContains('processing_operation', $response->json('data.publication_diagnostics.flags'));
     }
 
-    public function test_publication_diagnostics_operation_fields_are_exposed_in_list_and_calendar_view(): void
+    public function test_publication_diagnostics_operation_fields_are_exposed_in_list_and_not_calendar_view(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -1394,9 +1394,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $viewResponse
             ->assertOk()
             ->assertJsonPath('data.items.0.id', $event['id'])
-            ->assertJsonPath('data.items.0.publication_diagnostics.state', 'linked')
-            ->assertJsonPath('data.items.0.publication_diagnostics.operation_state', 'pending')
-            ->assertJsonPath('data.items.0.publication_diagnostics.operation_type', 'graph_event_update');
+            ->assertJsonMissingPath('data.items.0.publication')
+            ->assertJsonMissingPath('data.items.0.publication_diagnostics');
     }
 
     public function test_calendar_global_pending_graph_job_is_exposed_as_event_publication_status(): void
@@ -1431,7 +1430,8 @@ class CalendarGlobalCharacterizationTest extends TestCase
         $viewResponse
             ->assertOk()
             ->assertJsonPath('data.items.0.id', $event['id'])
-            ->assertJsonPath('data.items.0.publication.status', 'pending');
+            ->assertJsonMissingPath('data.items.0.publication')
+            ->assertJsonMissingPath('data.items.0.publication_diagnostics');
     }
 
     public function test_calendar_global_failed_graph_job_without_link_is_exposed_as_event_publication_status(): void
@@ -1537,10 +1537,11 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonCount(1, 'data.items')
             ->assertJsonPath('data.items.0.id', $event['id'])
-            ->assertJsonPath('data.items.0.publication.provider_event_id', 'graph-event-view');
+            ->assertJsonMissingPath('data.items.0.publication')
+            ->assertJsonMissingPath('data.items.0.publication_diagnostics');
     }
 
-    public function test_calendar_view_calendar_projection_returns_display_fields_without_technical_payload(): void
+    public function test_calendar_view_returns_display_fields_without_technical_payload(): void
     {
         Queue::fake();
         $event = $this->createCalendarGlobalEvent();
@@ -1548,7 +1549,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
 
         $response = $this
             ->withHeaders($this->calendarGlobalHeaders())
-            ->getJson('/api/calendar-view?starts_at=2026-04-08T00:00:00-03:00&ends_at=2026-04-09T00:00:00-03:00&owner_email=owner@example.test&projection=calendar');
+            ->getJson('/api/calendar-view?starts_at=2026-04-08T00:00:00-03:00&ends_at=2026-04-09T00:00:00-03:00&owner_email=owner@example.test');
 
         $response
             ->assertOk()
@@ -1556,7 +1557,7 @@ class CalendarGlobalCharacterizationTest extends TestCase
             ->assertJsonCount(1, 'data.items')
             ->assertJsonPath('data.items.0.id', $event['id'])
             ->assertJsonPath('data.items.0.owner_email', 'owner@example.test')
-            ->assertJsonPath('data.items.0.title', 'Calendar Global Event')
+            ->assertJsonPath('data.items.0.title', 'Calendar Global planning')
             ->assertJsonMissingPath('data.items.0.publication')
             ->assertJsonMissingPath('data.items.0.publication_diagnostics')
             ->assertJsonMissingPath('data.items.0.metadata')

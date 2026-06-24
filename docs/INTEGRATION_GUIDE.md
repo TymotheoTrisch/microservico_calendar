@@ -335,6 +335,20 @@ Resposta `200`:
       "display_name": "External Partner",
       "source_system": "external_partner"
     },
+    "application": {
+      "consumer_id": "calendar_global",
+      "display_name": "Calendário",
+      "source_system": "calendar_global"
+    },
+    "user": {
+      "calendar_account_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "email": "user@example.com",
+      "name": "string",
+      "entra_object_id": "string",
+      "entra_tenant_id": "string",
+      "calendar_access_profile": "string"
+    },
+    "permissions": [],
     "scopes": ["events.read", "events.write"],
     "operations": ["events.read", "events.create", "events.update"]
   }
@@ -402,6 +416,23 @@ Rotaciona o token atual. Envie o token a renovar no header
 
 Resposta `200` retorna um novo `token`, `expires_at`, `refresh_expires_at`,
 `absolute_expires_at`, `session_chain_id`, `auth_mode` e `source_system`.
+
+```json
+{
+  "success": true,
+  "data": {
+    "token": "string",
+    "token_type": "Bearer",
+    "expires_at": "2026-06-24T14:28:57.580Z",
+    "refresh_expires_at": "2026-06-24T14:28:57.580Z",
+    "absolute_expires_at": "2026-06-24T14:28:57.580Z",
+    "session_chain_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "auth_mode": "trusted_application",
+    "source_system": "home_office"
+  }
+}
+```
+
 
 O refresh revoga o token anterior e nao ultrapassa `absolute_expires_at`. Por
 padrao, sessoes de usuario possuem limite absoluto de 8 horas e sessoes
@@ -547,10 +578,32 @@ vigentes do ambiente.
 
 ## Eventos e calendario
 
+Esta secao e a referencia unica das rotas externas de eventos. As leituras usam
+o banco/read model local e nao chamam Microsoft Graph em tempo real. Escritas e
+acoes que precisam do Outlook/Graph sao assincronas: a API persiste a intencao,
+cria `sync_job` e retorna imediatamente.
+
+### Matriz rapida de eventos
+
+| Metodo | Rota | Scope | Operation | Body |
+| --- | --- | --- | --- | --- |
+| `GET` | `/api/events` | `events.read` | `events.read` | Nao |
+| `POST` | `/api/events` | `events.write` | `events.create` | Sim |
+| `GET` | `/api/events/{eventId}` | `events.read` | `events.read` | Nao |
+| `PATCH` | `/api/events/{eventId}` | `events.write` | `events.update` | Sim |
+| `DELETE` | `/api/events/{eventId}` | `events.write` | `events.delete` | Nao |
+| `POST` | `/api/events/{eventId}/respond` | `events.respond` | `events.respond` | Sim |
+| `POST` | `/api/events/{eventId}/cancel` | `events.cancel` | `events.cancel` | Sim |
+| `POST` | `/api/events/{eventId}/forward` | `events.forward` | `events.forward` | Sim |
+| `GET` | `/api/events/{eventId}/telemetry` | `sync.read` | `telemetry.read` | Nao |
+| `GET` | `/api/calendar-view` | `events.read` | `events.read` | Nao |
+
 ### Contrato canonico de evento
 
-Rotas que retornam eventos usam o mesmo objeto canonico. Os principais campos
-sao:
+Rotas que retornam eventos usam o objeto canonico abaixo. Nem todo campo e
+aceito em escrita; campos como `publication`, `response_status`,
+`online_meeting`, `organizer`, `created_at` e `updated_at` sao derivados pelo
+microservico, pelo read model ou pelo Graph.
 
 | Campo | Descricao |
 | --- | --- |
@@ -569,48 +622,127 @@ sao:
 | `publication`, `publication_diagnostics` | Estado de publicacao assincrona |
 | `created_at`, `updated_at`, `deleted_at` | Auditoria temporal |
 
-Escritas no Microsoft Graph sao assincronas. Depois de criar, alterar, excluir
-ou executar uma acao, use `publication`, telemetry ou sync status para
-acompanhar a conclusao.
+### Campos aceitos em `POST` e `PATCH`
 
-### Campos aceitos na criacao e atualizacao
+`POST /api/events` exige `owner_email` ou `calendar_account_id`, alem de
+`title`, `starts_at`, `ends_at`, `timezone` e `is_all_day`.
 
-`POST /api/events` exige:
+`PATCH /api/events/{eventId}` aceita os mesmos campos mutaveis, todos opcionais,
+exceto `calendar_account_id`, `owner_email` e `idempotency_key`, que nao devem
+ser usados para trocar a conta proprietaria ou a chave de idempotencia depois da
+criacao.
 
-- `owner_email` ou `calendar_account_id`;
-- `title`, `starts_at`, `ends_at`, `timezone` e `is_all_day`.
+| Campo de entrada | Obrigatorio no POST | Aceito no PATCH | Observacao |
+| --- | --- | --- | --- |
+| `calendar_account_id` | Condicional | Nao | UUID local da conta, fallback interno |
+| `owner_email` | Condicional | Nao | Preferencial para integracao externa |
+| `title` | Sim | Sim | Texto ate 255 caracteres |
+| `description` | Nao | Sim | Texto livre ou HTML conforme `description_format` |
+| `description_format` | Nao | Sim | `text` ou `html`; padrao `text` |
+| `starts_at`, `ends_at` | Sim | Sim | ISO 8601; `ends_at` deve ser posterior |
+| `timezone` | Sim | Sim | Identificador IANA, ex. `America/Sao_Paulo` |
+| `is_all_day` | Sim | Sim | Dia inteiro exige inicio/fim a meia-noite no fuso |
+| `external_reference` | Nao | Sim | Referencia externa do integrador |
+| `idempotency_key` | Nao | Nao | Apenas na criacao |
+| `metadata` | Nao | Sim | Nao enviar secrets; pode conter `graph_publication_profile` |
+| `response_requested` | Nao | Sim | Padrao `true` |
+| `allow_new_time_proposals` | Nao | Sim | Padrao `true` |
+| `hide_attendees` | Nao | Sim | Padrao `false` |
+| `importance` | Nao | Sim | `low`, `normal`, `high`; padrao `normal` |
+| `sensitivity` | Nao | Sim | `normal`, `personal`, `private`, `confidential` |
+| `show_as` | Nao | Sim | `free`, `tentative`, `busy`, `oof`, `working_elsewhere`, `unknown` |
+| `location.display_name` | Nao | Sim | Obrigatorio quando `location` for enviado |
+| `location.address.*` | Nao | Sim | `street`, `city`, `state`, `postal_code`, `country_or_region` |
+| `locations[].display_name` | Nao | Sim | Obrigatorio em cada item |
+| `attendees[].email` | Nao | Sim | Obrigatorio em cada participante |
+| `attendees[].name` | Nao | Sim | Opcional |
+| `attendees[].type` | Nao | Sim | `required` ou `optional`; padrao `required` |
+| `is_online_meeting` | Nao | Sim | Padrao `false` |
+| `online_meeting_provider` | Nao | Sim | `teams_for_business`, `skype_for_business`, `skype_for_consumer`, `unknown` |
+| `recurrence` | Nao | Sim | Serie mestre; ocorrencias dedicadas ainda sao parciais |
+| `organization.*` | Nao | Sim | `team_code`, `team_name`, `sector_code`, `sector_name`, `leader_email`, `external_identifiers` |
 
-Campos opcionais:
+Recorrencia usa `recurrence.pattern` e `recurrence.range`. Pattern aceita
+`daily`, `weekly`, `absolute_monthly`, `relative_monthly`, `absolute_yearly` e
+`relative_yearly`. Range aceita `end_date`, `no_end` e `numbered`.
 
-- `description`, `external_reference`, `idempotency_key`, `metadata`;
-- `description_format`: `text` ou `html`;
-- `response_requested`, `allow_new_time_proposals`, `hide_attendees`;
-- `importance`: `low`, `normal` ou `high`;
-- `sensitivity`: `normal`, `personal`, `private` ou `confidential`;
-- `show_as`: `free`, `tentative`, `busy`, `oof`, `working_elsewhere` ou
-  `unknown`;
-- `location` e `locations`, com `display_name` e endereco opcional;
-- `attendees`, com `email`, `name` opcional e `type` `required` ou `optional`;
-- `is_online_meeting` e `online_meeting_provider`;
-- `recurrence`;
-- `organization`, quando o consumer puder fornecer contexto organizacional.
+### Resposta canonica resumida
 
-Exemplo completo:
+```json
+{
+  "success": true,
+  "data": {
+    "id": "00000000-0000-4000-8000-000000000000",
+    "calendar_account_id": "11111111-1111-4111-8111-111111111111",
+    "owner_email": "usuario@empresa.com",
+    "source_system": "external_partner",
+    "title": "Reuniao de projeto",
+    "starts_at": "2026-06-12T13:00:00-03:00",
+    "ends_at": "2026-06-12T14:00:00-03:00",
+    "timezone": "America/Sao_Paulo",
+    "is_all_day": false,
+    "status": "active",
+    "publication": {
+      "provider": "microsoft_graph",
+      "provider_event_id": "AAMkAG...",
+      "status": "linked",
+      "last_synced_at": "2026-06-12T16:00:00-03:00"
+    }
+  }
+}
+```
+
+### `POST /api/events`
+
+Cria um evento canonico local e, quando aplicavel, agenda publicacao assincrona
+no Microsoft Graph. Use `trusted_application_user` para operacoes iniciadas por
+lider/usuario; o ator precisa ter escrita sobre o calendario alvo.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
+
+Body completo de referencia:
 
 ```json
 {
   "owner_email": "usuario@empresa.com",
-  "title": "Reuniao de projeto",
-  "description": "Alinhamento semanal",
+  "title": "Reuniao global semanal",
+  "description": "<p>Pauta semanal.</p>",
+  "description_format": "html",
   "starts_at": "2026-06-12T13:00:00-03:00",
   "ends_at": "2026-06-12T14:00:00-03:00",
   "timezone": "America/Sao_Paulo",
   "is_all_day": false,
+  "response_requested": true,
+  "allow_new_time_proposals": true,
+  "hide_attendees": false,
+  "importance": "high",
+  "sensitivity": "normal",
   "show_as": "busy",
-  "idempotency_key": "sistema-externo-123",
-  "metadata": {
-    "graph_publication_profile": "default"
+  "location": {
+    "display_name": "Sala principal",
+    "address": {
+      "street": "Rua Central, 100",
+      "city": "Sao Paulo",
+      "state": "SP",
+      "postal_code": "01000-000",
+      "country_or_region": "Brazil"
+    }
   },
+  "locations": [
+    {
+      "display_name": "Sala principal"
+    },
+    {
+      "display_name": "Link Teams"
+    }
+  ],
   "attendees": [
     {
       "email": "convidado@empresa.com",
@@ -619,27 +751,72 @@ Exemplo completo:
     }
   ],
   "is_online_meeting": true,
-  "online_meeting_provider": "teams_for_business"
+  "online_meeting_provider": "teams_for_business",
+  "recurrence": {
+    "pattern": {
+      "type": "weekly",
+      "interval": 1,
+      "days_of_week": ["friday"]
+    },
+    "range": {
+      "type": "end_date",
+      "start_date": "2026-06-12",
+      "end_date": "2026-07-31",
+      "recurrence_time_zone": "America/Sao_Paulo"
+    }
+  },
+  "external_reference": "external-partner-create-1",
+  "idempotency_key": "external-partner-create-1",
+  "metadata": {
+    "source": "manual-test",
+    "graph_publication_profile": "default"
+  },
+  "organization": {
+    "team_code": "2a5177bd-5739-4702-8e48-7a6d2455c08b",
+    "team_name": "Equipe A",
+    "sector_code": "6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa",
+    "sector_name": "Setor Suporte",
+    "leader_email": "lider@empresa.com",
+    "external_identifiers": {
+      "employee_id": "EMP-001"
+    }
+  }
 }
 ```
 
-Recorrencia usa `pattern` e `range`. Tipos de pattern:
-`daily`, `weekly`, `absolute_monthly`, `relative_monthly`, `absolute_yearly` e
-`relative_yearly`. Tipos de range: `end_date`, `no_end` e `numbered`.
+Resposta `201`: evento canonico em `data`.
 
-`PATCH /api/events/{eventId}` aceita os mesmos campos mutaveis, todos opcionais.
-Nao permite trocar diretamente a conta proprietaria nem o `idempotency_key`.
+Erros especificos:
+
+| HTTP | Codigo | Quando ocorre |
+| --- | --- | --- |
+| `403` | `FORBIDDEN` | Scope, operation, perfil ou grant sem escrita |
+| `404` | `CALENDAR_ACCOUNT_NOT_FOUND` | Conta alvo nao existe ou nao esta ativa |
+| `422` | `VALIDATION_FAILED` | Campo invalido, periodo inconsistente, timezone invalido ou recorrencia invalida |
+| `429` | rate limit | Excesso de chamadas |
 
 ### `GET /api/events`
 
-Requer scope/operation `events.read`.
+Lista eventos locais do escopo do ator. A rota nao consulta Graph online,
+nao cria `calendar_account` e nao resolve grupos Entra em tempo real.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
 
 Query opcional:
 
-- `status`;
-- `calendar_account_id` ou `owner_email`;
-- `team_code`, `sector_code`;
-- `starts_at`, `ends_at`.
+| Parametro | Descricao |
+| --- | --- |
+| `status` | `active` ou `cancelled` |
+| `calendar_account_id` | UUID local da conta |
+| `owner_email` | Email da conta, URL-encoded quando necessario |
+| `team_code`, `sector_code` | Filtros do snapshot organizacional local |
+| `starts_at`, `ends_at` | Janela ISO 8601 |
 
 ```http
 GET /api/events?owner_email=usuario%40empresa.com&starts_at=2026-06-01T00:00:00-03:00&ends_at=2026-07-01T00:00:00-03:00
@@ -667,55 +844,102 @@ Resposta `200`:
 }
 ```
 
-Filtros sempre sao intersectados com os grants do ator. Conta, equipe ou setor
-inexistente retorna `404`; filtro existente sem eventos no periodo resulta em
-lista vazia. A rota nao faz bootstrap nem consulta Graph em tempo real.
-
-### `POST /api/events`
-
-Requer scope `events.write` e operation `events.create`. Envie o body descrito
-em "Campos aceitos na criacao e atualizacao".
-
-Resposta `201`: objeto canonico do evento em `data`.
-
-Erros especificos:
-
-- conta nao cadastrada ou fora do grant;
-- `422 VALIDATION_FAILED` para periodo, timezone, recorrencia ou campos invalidos;
-- conflito de `idempotency_key`, quando aplicavel.
+Erros especificos: `404 CALENDAR_ACCOUNT_NOT_FOUND`, `TEAM_NOT_FOUND` ou
+`SECTOR_NOT_FOUND` quando o filtro informado nao existe no banco local. Se o
+filtro existe mas nao ha eventos, retorna `items: []`.
 
 ### `GET /api/events/{eventId}`
 
-Requer scope/operation `events.read`. Resposta `200`: objeto canonico em `data`.
-Retorna `404` quando o evento nao existe ou nao pode ser visto pelo ator.
+Retorna o detalhe canonico completo do evento, incluindo participantes, local,
+recorrencia, reuniao online, publicacao e diagnosticos quando existirem.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Path:
+
+| Parametro | Descricao |
+| --- | --- |
+| `eventId` | UUID canonico local do evento |
+
+Body: nao possui.
+
+Resposta `200`: evento canonico em `data`.
+
+Erros especificos:
+
+| HTTP | Codigo | Quando ocorre |
+| --- | --- | --- |
+| `403` | `FORBIDDEN` | Ator sem leitura sobre o evento |
+| `404` | `CALENDAR_EVENT_NOT_FOUND` | Evento inexistente, removido ou fora do grant |
 
 ### `PATCH /api/events/{eventId}`
 
-Requer scope `events.write` e operation `events.update`. Envie somente os campos
-que devem mudar.
+Atualiza campos canonicos de um evento. Campos omitidos permanecem inalterados.
+Use `attendees: []` para remover convidados, `locations: []` para limpar locais
+e `location: null` para remover o local principal.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
+
+Body:
 
 ```json
 {
   "title": "Novo titulo",
   "starts_at": "2026-06-12T14:00:00-03:00",
   "ends_at": "2026-06-12T15:00:00-03:00",
-  "timezone": "America/Sao_Paulo"
+  "timezone": "America/Sao_Paulo",
+  "show_as": "busy",
+  "attendees": [
+    {
+      "email": "novo.convidado@empresa.com",
+      "type": "optional"
+    }
+  ]
 }
 ```
 
-Resposta `200`: objeto canonico atualizado em `data`. Pode retornar `404`,
-`422 VALIDATION_FAILED` ou erro de conflito/estado quando a publicacao Graph nao
-permite a alteracao.
+Resposta `200`: evento canonico atualizado em `data`.
+
+Erros especificos: `404 CALENDAR_EVENT_NOT_FOUND`, `403 FORBIDDEN`,
+`422 VALIDATION_FAILED` e erros de estado quando a alteracao nao pode ser
+publicada ou executada com seguranca.
 
 ### `DELETE /api/events/{eventId}`
 
-Requer scope `events.write` e operation `events.delete`. Nao possui body. Aceita
-a query booleana opcional `force_delete`. Eventos External Partner em que a
-conta e organizadora e possui participantes devem usar
-`POST /api/events/{eventId}/cancel`; use `force_delete=true` somente para
-confirmar uma exclusao direta consciente.
+Solicita a exclusao de um evento. Para eventos com publicacao Graph ativa, a
+exclusao pode ser assincrona e acompanhada por `publication_diagnostics`,
+telemetry ou sync status.
 
-Quando ha exclusao assincrona no Graph, retorna `202`:
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Query opcional:
+
+| Parametro | Descricao |
+| --- | --- |
+| `force_delete=true` | Confirma exclusao direta quando o evento e uma reuniao organizada pela conta dona e possui participantes |
+
+Body: nao possui.
+
+Resposta `202`, quando a operacao Graph foi enfileirada:
 
 ```json
 {
@@ -728,19 +952,42 @@ Quando ha exclusao assincrona no Graph, retorna `202`:
 }
 ```
 
-Pode retornar `204` sem body quando somente a remocao local for necessaria.
-Retorna `404` quando o evento nao existe ou esta fora do grant.
+Resposta `204`: sem body, quando somente remocao local for necessaria.
+
+Informacao util: se a intencao for cancelar uma reuniao Outlook com notificacao
+aos participantes, use `POST /api/events/{eventId}/cancel`. `DELETE` representa
+exclusao; `cancel` representa cancelamento de reuniao pelo organizador.
+
+Erros especificos:
+
+| HTTP | Codigo | Quando ocorre |
+| --- | --- | --- |
+| `403` | `FORBIDDEN` | Ator sem escrita/delete |
+| `404` | `CALENDAR_EVENT_NOT_FOUND` | Evento inexistente ou fora do grant |
+| `422` | `VALIDATION_FAILED` | `force_delete` necessario ou query invalida |
+| `422` | `GRAPH_EVENT_LINK_NOT_FOUND` | Quando a semantica exige link Graph e ele nao existe |
 
 ### `POST /api/events/{eventId}/respond`
 
-Requer scope/operation `events.respond`. Use para um participante responder ao
-convite.
+Responde um convite como a propria conta vinculada ao evento. Nao deve ser usado
+pelo organizador para responder ao proprio evento.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
+
+Body:
 
 ```json
 {
   "owner_email": "usuario@empresa.com",
   "action": "tentative",
-  "comment": "Vou confirmar em breve.",
+  "comment": "Posso participar com ajuste.",
   "send_response": true,
   "proposed_new_time": {
     "starts_at": "2026-06-12T15:00:00-03:00",
@@ -750,13 +997,49 @@ convite.
 }
 ```
 
-`action` aceita `accept`, `decline` ou `tentative`. `proposed_new_time` e
-permitido somente em `decline` e `tentative`.
+Campos:
+
+| Campo | Obrigatorio | Descricao |
+| --- | --- | --- |
+| `owner_email` | Nao | Deve bater com a conta dona quando informado |
+| `action` | Sim | `accept`, `decline` ou `tentative` |
+| `comment` | Nao | Comentario enviado na resposta |
+| `send_response` | Nao | Padrao `true` |
+| `proposed_new_time` | Nao | Permitido somente em `decline` e `tentative` |
+
+Resposta `202`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "sync_job_id": "00000000-0000-4000-8000-000000000000",
+    "operation": "graph_event_respond",
+    "status": "pending"
+  }
+}
+```
+
+Erros especificos: evento sem link Graph ativo, ator sem participacao no evento,
+organizador tentando responder ao proprio evento, `owner_email` divergente ou
+`422 VALIDATION_FAILED`.
 
 ### `POST /api/events/{eventId}/cancel`
 
-Requer scope/operation `events.cancel` e somente pode ser executado pelo
-organizador.
+Cancela uma reuniao no Graph a partir do contexto do organizador. Esta rota nao
+e delete local; ela registra cancelamento e notifica participantes conforme o
+provider.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
+
+Body:
 
 ```json
 {
@@ -765,9 +1048,45 @@ organizador.
 }
 ```
 
+Campos:
+
+| Campo | Obrigatorio | Descricao |
+| --- | --- | --- |
+| `owner_email` | Nao | Deve bater com a conta dona quando informado |
+| `comment` | Nao | Comentario do cancelamento, ate 5000 caracteres |
+
+Resposta `202`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "sync_job_id": "00000000-0000-4000-8000-000000000000",
+    "operation": "graph_event_cancel",
+    "status": "pending"
+  }
+}
+```
+
+Erros especificos: evento sem link Graph ativo, ator nao organizador, evento
+fora do grant, `owner_email` divergente ou `422 VALIDATION_FAILED`.
+
 ### `POST /api/events/{eventId}/forward`
 
-Requer scope/operation `events.forward`.
+Encaminha um convite existente pelo Microsoft Graph/Outlook para novos
+destinatarios. Esta rota nao adiciona participantes ao evento canonico e nao
+altera `attendees`; para alterar participantes, use `PATCH /api/events/{eventId}`.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
+
+Body:
 
 ```json
 {
@@ -782,36 +1101,55 @@ Requer scope/operation `events.forward`.
 }
 ```
 
-`recipients` exige ao menos um email e nao aceita duplicados.
+Campos:
 
-As tres rotas de acao retornam `202` com:
+| Campo | Obrigatorio | Descricao |
+| --- | --- | --- |
+| `owner_email` | Nao | Deve bater com a conta dona quando informado |
+| `comment` | Nao | Comentario do encaminhamento |
+| `recipients` | Sim | Lista com ao menos um destinatario |
+| `recipients[].email` | Sim | Email valido, sem duplicidade |
+| `recipients[].name` | Nao | Nome amigavel |
+
+Resposta `202`:
 
 ```json
 {
   "success": true,
   "data": {
     "sync_job_id": "00000000-0000-4000-8000-000000000000",
-    "operation": "graph_event_respond",
+    "operation": "graph_event_forward",
     "status": "pending"
   }
 }
 ```
 
-Erros especificos das acoes incluem evento sem link Graph ativo, ator sem
-participacao adequada, tentativa de responder como organizador, cancelamento
-por nao organizador, destinatarios invalidos e `422 VALIDATION_FAILED`.
+Erros especificos: evento sem link Graph ativo, evento sem contexto de
+organizador/participantes, destinatarios duplicados ou invalidos,
+`owner_email` divergente, evento fora do grant ou `422 VALIDATION_FAILED`.
 
 ### `GET /api/events/{eventId}/telemetry`
 
-Requer scope `sync.read` e operation `telemetry.read`. Disponivel para eventos
-External Partner ou eventos sincronizados com link Graph.
+Retorna diagnostico operacional local do evento para suporte: publicacao,
+diagnosticos, link Graph, ultimos jobs, erros, auditoria e linha do tempo.
+Payloads sensiveis sao sanitizados.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
 
 Query opcional:
 
-- `limit`: `1` a `100`, padrao `20`;
-- `include_payload`: padrao `false`;
-- `include_audit`: padrao `true`;
-- `include_errors`: padrao `true`.
+| Parametro | Padrao | Descricao |
+| --- | --- | --- |
+| `limit` | `20` | Entre `1` e `100` |
+| `include_payload` | `false` | Inclui payload sanitizado dos jobs |
+| `include_audit` | `true` | Inclui logs de auditoria |
+| `include_errors` | `true` | Inclui integration errors |
 
 Resposta `200`:
 
@@ -822,7 +1160,6 @@ Resposta `200`:
     "event": {},
     "publication": {},
     "publication_diagnostics": {},
-    "reconciliation": {},
     "event_link": {},
     "sync_jobs": [],
     "integration_errors": [],
@@ -841,34 +1178,35 @@ Resposta `200`:
 }
 ```
 
-Payloads sao sanitizados. Retorna `404` quando o evento nao existe, esta fora
-do grant ou nao e elegivel para telemetry.
+Erros especificos: `404 CALENDAR_EVENT_NOT_FOUND` para evento inexistente,
+inacessivel ou nao elegivel para telemetry; `403 FORBIDDEN` para falta de
+`sync.read` ou `telemetry.read`.
 
 ### `GET /api/calendar-view`
 
-Requer scope/operation `events.read`. Consulta exclusivamente o read model local
-e nunca chama Graph em tempo real.
+Consulta janela consolidada para tela de calendario. Use esta rota para montar
+calendarios externos com payload enxuto e leitura local.
 
-Query obrigatoria:
-
-- `starts_at`;
-- `ends_at`, posterior a `starts_at`.
-
-Filtros opcionais: `calendar_account_id`, `owner_email`, `team_code` e
-`sector_code`.
-
-Parametro opcional de performance:
-
-- `projection=calendar`: retorna apenas os campos essenciais para desenhar uma
-  tela de calendario (`id`, conta, titulo, datas, status, localizacao e
-  snapshot organizacional). Use esta opcao em sistemas externos que precisam
-  listar eventos em calendario.
-- Sem `projection`, ou com `projection=full`, a rota preserva o contrato
-  completo com campos tecnicos como metadata, participantes, recorrencia,
-  publicacao e diagnosticos.
+Headers:
 
 ```http
-GET /api/calendar-view?starts_at=2026-06-01T00:00:00-03:00&ends_at=2026-07-01T00:00:00-03:00&owner_email=usuario%40empresa.com&projection=calendar
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Query:
+
+| Parametro | Obrigatorio | Descricao |
+| --- | --- | --- |
+| `starts_at` | Sim | Inicio da janela em ISO 8601 |
+| `ends_at` | Sim | Fim da janela, posterior a `starts_at` |
+| `calendar_account_id` | Nao | UUID local da conta |
+| `owner_email` | Nao | Email da conta |
+| `team_code`, `sector_code` | Nao | Filtros de snapshot organizacional |
+
+```http
+GET /api/calendar-view?starts_at=2026-06-01T00:00:00-03:00&ends_at=2026-07-01T00:00:00-03:00&owner_email=usuario%40empresa.com
 ```
 
 Resposta `200`:
@@ -879,31 +1217,73 @@ Resposta `200`:
   "data": {
     "starts_at": "2026-06-01T00:00:00-03:00",
     "ends_at": "2026-07-01T00:00:00-03:00",
-    "items": []
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-000000000000",
+        "calendar_account_id": "11111111-1111-4111-8111-111111111111",
+        "owner_email": "usuario@empresa.com",
+        "source_system": "external_partner",
+        "title": "Reuniao de projeto",
+        "starts_at": "2026-06-12T13:00:00-03:00",
+        "ends_at": "2026-06-12T14:00:00-03:00",
+        "timezone": "America/Sao_Paulo",
+        "is_all_day": false,
+        "status": "active",
+        "show_as": "busy",
+        "location": {
+          "display_name": "Sala principal"
+        },
+        "team_code": "2a5177bd-5739-4702-8e48-7a6d2455c08b",
+        "team_name": "Equipe A",
+        "sector_code": "6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa",
+        "sector_name": "Setor Suporte"
+      }
+    ]
   }
 }
 ```
 
-Os itens seguem o contrato canonico. Grants sao aplicados automaticamente.
-Conta, equipe ou setor inexistente retorna `404`; filtro existente sem eventos
-no periodo produz janela vazia. Intervalo invalido retorna
-`422 VALIDATION_FAILED`.
+Esta rota retorna apenas campos de exibicao. Para participantes, metadata,
+recorrencia, publicacao e diagnosticos, use `GET /api/events` ou
+`GET /api/events/{eventId}`.
+
+Erros especificos: `404 CALENDAR_ACCOUNT_NOT_FOUND`, `TEAM_NOT_FOUND` ou
+`SECTOR_NOT_FOUND` quando o filtro informado nao existe; `422 VALIDATION_FAILED`
+para intervalo invalido. Filtro existente sem eventos retorna janela vazia.
 
 ## Sincronizacao
 
-### Requisitos de autorizacao
+### Matriz rapida de sync
 
-`GET /api/sync-status` exige scope/operation `sync.read`. As demais rotas desta
-secao exigem scope `sync.admin` e a operation indicada.
+| Metodo | Rota | Scope | Operation | Body |
+| --- | --- | --- | --- | --- |
+| `GET` | `/api/sync-status` | `sync.read` | `sync.read` | Nao |
+| `DELETE` | `/api/sync/accounts/{calendarAccountId}` | `sync.admin` | `sync.account.archive` | Nao |
+| `POST` | `/api/sync/accounts/{calendarAccountId}/full` | `sync.admin` | `sync.full` | Nao |
+| `POST` | `/api/sync/accounts/{calendarAccountId}/incremental` | `sync.admin` | `sync.incremental` | Nao |
+| `POST` | `/api/sync/accounts/{calendarAccountId}/range` | `sync.admin` | `sync.range` | Sim |
+| `POST` | `/api/sync/accounts/{calendarAccountId}/recover` | `sync.admin` | `sync.recover` | Opcional |
+| `POST` | `/api/sync/jobs/{syncJobId}/reprocess` | `sync.admin` | `sync.job.reprocess` | Nao |
 
-Por padrao, operacoes administrativas de sync exigem
-`trusted_application_user` com escrita sobre a conta alvo. Token tecnico
-`trusted_application` pode ficar bloqueado mesmo contendo `sync.admin`.
+`{calendarAccountId}` aceita UUID interno ou `owner_email` URL-encoded. Por
+padrao, operacoes administrativas de sync exigem `trusted_application_user` com
+escrita sobre a conta alvo. Token tecnico `trusted_application` pode ficar
+bloqueado mesmo contendo `sync.admin`.
 
 ### `GET /api/sync-status`
 
-Query opcional: `owner_email`, `team_code` e `sector_code`. A resposta e
-automaticamente restrita aos grants do ator.
+Consulta status agregado de sync por conta e jobs reprocessaveis. A resposta e
+sempre restrita aos grants do ator.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Query opcional: `owner_email`, `team_code` e `sector_code`.
 
 Resposta `200`:
 
@@ -922,7 +1302,7 @@ Resposta `200`:
 
 ### Resposta padrao de operacao aceita
 
-Full, incremental e reprocessamento retornam `202`:
+Full, incremental, range e reprocessamento retornam `202` com o novo job:
 
 ```json
 {
@@ -937,30 +1317,64 @@ Full, incremental e reprocessamento retornam `202`:
 
 Erros comuns dessas rotas:
 
-- `404 CALENDAR_ACCOUNT_NOT_REGISTERED`: conta nao cadastrada;
-- `404` para job inexistente;
-- `403 FORBIDDEN`: escrita, scope ou operation insuficiente;
-- `409` ou erro de estado quando a operacao nao pode ser executada;
-- `429` para rate limit interno.
+| HTTP | Codigo | Quando ocorre |
+| --- | --- | --- |
+| `403` | `FORBIDDEN` | Scope, operation, perfil ou grant insuficiente |
+| `404` | `CALENDAR_ACCOUNT_NOT_REGISTERED` | Conta nao cadastrada no microservico |
+| `404` | sync job inexistente | Job nao existe ou esta invisivel para o ator |
+| `409` | erro de estado | Operacao nao pode ser executada ou reprocessada |
+| `422` | `VALIDATION_FAILED` | Body invalido nas rotas com body |
+| `429` | rate limit | Limite interno excedido |
 
 ### `POST /api/sync/accounts/{calendarAccountId}/full`
 
-Exige operation `sync.full`. Nao possui body. Busca novamente o estado completo
-da conta, atualiza o snapshot local e os checkpoints aplicaveis.
+Solicita full sync da conta. Busca novamente o estado completo no Graph,
+atualiza snapshot local e checkpoints aplicaveis.
 
-Resposta: operacao aceita com `operation: sync_full_account`.
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Body: nao possui.
+
+Resposta `202`: operacao aceita com `operation: sync_full_account`.
 
 ### `POST /api/sync/accounts/{calendarAccountId}/incremental`
 
-Exige operation `sync.incremental`. Nao possui body. Usa o checkpoint delta da
-conta para buscar alteracoes desde o ultimo sync.
+Solicita incremental sync. Usa o checkpoint delta da conta para buscar
+alteracoes desde o ultimo sync.
 
-Resposta: operacao aceita com `operation: sync_incremental_account`.
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Body: nao possui.
+
+Resposta `202`: operacao aceita com `operation: sync_incremental_account`.
 
 ### `POST /api/sync/accounts/{calendarAccountId}/range`
 
-Exige operation `sync.range`. Busca o calendarView Graph no intervalo informado,
+Solicita sync por intervalo. Busca o calendarView Graph no periodo informado,
 sem alterar o checkpoint delta.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
+
+Body:
 
 ```json
 {
@@ -984,12 +1398,20 @@ Resposta `202`:
 }
 ```
 
-Intervalo ausente ou invalido retorna `422 VALIDATION_FAILED`.
-
 ### `DELETE /api/sync/accounts/{calendarAccountId}`
 
-Exige operation `sync.account.archive`. Nao possui body. Desabilita sync e
-aplica soft delete sem remover o historico operacional.
+Arquiva uma Conta Outlook. Desabilita sync e aplica soft delete sem remover o
+historico operacional.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Body: nao possui.
 
 Resposta `200`:
 
@@ -1009,9 +1431,18 @@ Resposta `200`:
 
 ### `POST /api/sync/accounts/{calendarAccountId}/recover`
 
-Exige operation `sync.recover`. Nao chama Graph nem apaga eventos, links ou
-checkpoints. Limpa buckets internos de rate limit e pode encerrar jobs ativos
-travados.
+Recupera estado operacional local de sync. Nao chama Graph e nao apaga eventos,
+links ou checkpoints. Pode limpar buckets de rate limit interno e marcar jobs
+ativos antigos como failed.
+
+Headers:
+
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+Content-Type: application/json
+```
 
 Body opcional:
 
@@ -1050,14 +1481,53 @@ Resposta `200`:
 
 ### `POST /api/sync/jobs/{syncJobId}/reprocess`
 
-Exige operation `sync.job.reprocess`. Nao possui body. O ator precisa ter
-escrita sobre a conta vinculada ao job.
+Solicita reprocessamento de um sync job. O ator precisa ter escrita sobre a
+conta vinculada ao job.
 
-Resposta `202`: operacao aceita, com o novo `sync_job_id`, a operation original
-e status `pending`.
+Headers:
 
-Retorna `404` para job inexistente ou invisivel ao ator e erro de estado quando
-o job nao e reprocessavel.
+```http
+Authorization: Bearer <token-opaco-local>
+X-Source-System: external_partner
+Accept: application/json
+```
+
+Body: nao possui.
+
+Resposta `202`: operacao aceita com novo `sync_job_id`, operation original e
+status `pending`.
+
+Erros especificos: `404` para job inexistente ou invisivel ao ator; `409` ou
+erro de estado quando o job nao e reprocessavel.
+
+## Comportamento assincrono e persistencia
+
+Toda escrita voltada ao Graph segue o mesmo fluxo operacional:
+
+1. request HTTP validado;
+2. handler/service de aplicacao;
+3. persistencia local do evento ou da solicitacao;
+4. criacao de `sync_job`;
+5. execucao assincrona pelo worker;
+6. chamada ao Microsoft Graph quando aplicavel;
+7. persistencia em `event_links`, `audit_logs` e, em falha permanente,
+   `integration_errors`;
+8. atualizacao do `calendar_event_read_models`, quando a operacao altera estado
+   local projetavel.
+
+Persistencia esperada por tipo de operacao:
+
+| Operacao | Persistencia principal |
+| --- | --- |
+| create/update/delete | `calendar_events`, `calendar_event_read_models`, `event_links`, `sync_jobs`, `audit_logs` |
+| respond | `sync_jobs`, `audit_logs`, `event_links`, `response_status` no evento e no read model |
+| cancel | `sync_jobs`, `audit_logs`, `event_links`, `status=cancelled` |
+| forward | `sync_jobs`, `audit_logs`, `event_links`; nao altera `attendees` |
+| sync full/incremental/range | `sync_jobs`, `sync_checkpoints`, `calendar_events`, `calendar_event_read_models`, snapshots da conta |
+
+Use `publication`, `publication_diagnostics`, `GET /api/events/{eventId}/telemetry`,
+`GET /api/sync-status` ou o painel administrativo para acompanhar a conclusao
+das operacoes assincronas.
 
 ## Fluxos recomendados
 
@@ -1095,485 +1565,6 @@ Ao investigar uma falha, registre de forma sanitizada:
 
 Nao registre `Authorization`, `client_secret`, tokens Entra/Graph, token opaco
 local ou hashes.
-
-
-## Guia completo da API operacional
-
-## Objetivo
-
-Este guia consolida a parte da API mais usada pelos consumidores internos para a cobertura completa de eventos do Graph no fluxo `external_partner`. Ele complementa a OpenAPI com contexto operacional, comportamento assincrono e persistencia local.
-
-## Visao geral da cobertura atual
-
-O microservico nao expoe o contrato bruto do Microsoft Graph. Todas as rotas usam um modelo canonico interno e publicam para o Graph por jobs assincronos quando o evento pertence ao consumidor `external_partner`.
-
-A API cobre:
-
-- criacao, atualizacao, exclusao e leitura de eventos `source_system=external_partner`
-- leitura detalhada por `GET /api/events/{eventId}`
-- RSVP por `respond`
-- cancelamento por `cancel`
-- encaminhamento por `forward`
-- convidados, local principal, lista de locais, reuniao online e recorrencia da serie mestre
-- preservacao desses campos no sync incremental vindo do Graph
-
-Fora do escopo operacional atual:
-
-- anexos
-- rotas dedicadas de ocorrencias e instancias de recorrencia
-- webhooks/subscriptions
-
-## Matriz rapida de rotas
-
-| Rota | Metodo | Scope | Consumidor autorizado |
-| --- | --- | --- | --- |
-| `/api/events` | `POST` | `events.write` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}` | `PATCH` | `events.write` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}` | `DELETE` | `events.write` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events` | `GET` | `events.read` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}` | `GET` | `events.read` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}/telemetry` | `GET` | `sync.read` + `telemetry.read` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}/respond` | `POST` | `events.respond` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}/cancel` | `POST` | `events.cancel` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/events/{eventId}/forward` | `POST` | `events.forward` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/calendar-view` | `GET` | `events.read` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync-status` | `GET` | `sync.read` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync/accounts/{calendarAccountId}/full` | `POST` | `sync.admin` + `sync.full` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync/accounts/{calendarAccountId}/incremental` | `POST` | `sync.admin` + `sync.incremental` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync/accounts/{calendarAccountId}/range` | `POST` | `sync.admin` + `sync.range` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync/accounts/{calendarAccountId}/recover` | `POST` | `sync.admin` + `sync.recover` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync/accounts/{calendarAccountId}` | `DELETE` | `sync.admin` + `sync.account.archive` | Qualquer consumer com scopes, operations e grants compativeis |
-| `/api/sync/jobs/{syncJobId}/reprocess` | `POST` | `sync.admin` + `sync.job.reprocess` | Qualquer consumer com scopes, operations e grants compativeis |
-
-## Contrato enriquecido de eventos
-
-Campos enriquecidos relevantes para o fluxo do Graph:
-
-- `description_format`: `text` ou `html`
-- `response_requested`: controla RSVP esperado
-- `allow_new_time_proposals`: permite sugestao de novo horario
-- `hide_attendees`: oculta lista de participantes
-- `importance`: `low`, `normal`, `high`
-- `sensitivity`: `normal`, `personal`, `private`, `confidential`
-- `show_as`: `free`, `tentative`, `busy`, `oof`, `working_elsewhere`, `unknown`
-- `location`: local principal
-- `locations`: colecao completa de locais
-- `attendees`: convidados
-- `is_online_meeting`: indica reuniao online
-- `online_meeting_provider`: provedor de reuniao
-- `online_meeting`: dados retornados pelo Graph, como `join_url`
-- `recurrence`: serie mestre recorrente
-- `response_status`: estado de RSVP do mailbox vinculado
-- `organizer`: organizador canonico
-- `is_organizer`: se a conta vinculada e a organizadora
-- `publication`: vinculo com o Graph baseado em `event_links`
-
-`publication` usa o formato:
-
-```json
-{
-  "provider": "microsoft_graph",
-  "provider_event_id": "AAMkAG...",
-  "status": "linked",
-  "last_synced_at": "2026-04-07T10:30:00-03:00"
-}
-```
-
-## Escrita canonica de eventos
-
-### `POST /api/events`
-
-Use para criar evento do External Partner com publicacao assincrona no Graph.
-
-Aceita token local em modo dual. Para operacoes de lider/usuario, use `grant_type=trusted_application_user`; a permissao vem do perfil da `calendar_account` do ator e do calendario alvo. `source_system` e contexto/auditoria e nao amplia permissao.
-
-Exemplo:
-
-```json
-{
-  "owner_email": "employee@example.com",
-  "title": "Reuniao global semanal",
-  "description": "<p>Pauta semanal.</p>",
-  "description_format": "html",
-  "starts_at": "2026-04-10T09:00:00-03:00",
-  "ends_at": "2026-04-10T10:00:00-03:00",
-  "timezone": "America/Sao_Paulo",
-  "is_all_day": false,
-  "response_requested": true,
-  "allow_new_time_proposals": true,
-  "hide_attendees": false,
-  "importance": "high",
-  "sensitivity": "normal",
-  "show_as": "busy",
-  "location": {
-    "display_name": "Sala principal"
-  },
-  "locations": [
-    {
-      "display_name": "Sala principal"
-    },
-    {
-      "display_name": "Sala backup"
-    }
-  ],
-  "attendees": [
-    {
-      "email": "guest.one@example.com",
-      "name": "Guest One",
-      "type": "required"
-    }
-  ],
-  "is_online_meeting": true,
-  "online_meeting_provider": "teams_for_business",
-  "recurrence": {
-    "pattern": {
-      "type": "weekly",
-      "interval": 1,
-      "days_of_week": ["friday"]
-    },
-    "range": {
-      "type": "end_date",
-      "start_date": "2026-04-10",
-      "end_date": "2026-05-29",
-      "recurrence_time_zone": "America/Sao_Paulo"
-    }
-  },
-  "external_reference": "external-partner-create-1",
-  "idempotency_key": "external-partner-create-1",
-  "metadata": {
-    "source": "manual-test",
-    "graph_publication_profile": "default"
-  }
-}
-```
-
-Comportamento interno:
-
-- valida payload e escopo
-- resolve a `calendar_account`
-- persiste evento canonico
-- agenda job de criacao no Graph
-- retorna o recurso local imediatamente
-
-### `PATCH /api/events/{eventId}`
-
-Use para alterar campos canonicos de um evento ja existente. Campos omitidos permanecem inalterados. `attendees: []` remove convidados. `locations: []` limpa a lista de locais. `location: null` remove o local principal.
-
-Aceita token local em modo dual. Para `trusted_application_user`, o ator precisa ter permissao de escrita sobre o calendario alvo do evento. A API nao exige igualdade entre `source_system` do ator e do evento como fronteira principal; regras funcionais de Graph e origem continuam preservadas.
-
-### `DELETE /api/events/{eventId}`
-
-Use para solicitar a exclusao do evento. Para eventos sem publicacao Graph ativa, a remocao local pode ser aplicada imediatamente conforme as regras de seguranca do evento.
-
-Aceita somente token local. Para `trusted_application_user`, o ator precisa ter permissao de delete sobre o calendario alvo. Tokens locais `trusted_application` tecnicos sao restritos para escrita por padrao.
-
-Para `source_system=external_partner` com `event_link` Microsoft Graph ativo, o DELETE nao remove imediatamente o evento da listagem canonica ativa. A API agenda um job `graph_event_delete` e o evento continua consultavel com `publication_diagnostics.operation_state=pending` enquanto o worker ainda nao confirmou a exclusao no Graph. Se a chamada ao Graph falhar, o evento permanece consultavel e `publication_diagnostics.operation_state` passa a indicar `failed` ou `retrying`, conforme a falha registrada. So depois de sucesso no Graph o worker faz o soft delete local, marca o read model como deletado e atualiza o `event_link` para `deleted`.
-
-Para `source_system=external_partner`, eventos organizados pela conta dona e com participantes
-exigem confirmacao explicita: `DELETE /api/events/{eventId}?force_delete=true`.
-Sem essa confirmacao, use `POST /api/events/{eventId}/cancel` quando a intencao for
-cancelamento Outlook com notificacao aos participantes.
-
-## Leitura canonica
-
-### `GET /api/events`
-
-Usada para listagem operacional local. A rota nao consulta o Graph online. Ela le o modelo local e pode retornar `publication` quando existir `event_link`.
-
-Quando `owner_email` e informado, a rota filtra somente uma `calendar_account` ja existente. Se a conta nao existir, retorna lista vazia; GET nao cria `calendar_account`, nao resolve grupos Entra ID e nao chama Microsoft Graph.
-
-### `GET /api/events/{eventId}`
-
-Usada para detalhe completo do evento. Retorna `publication`, `response_status`, `organizer`, `location`, `locations`, `attendees`, `online_meeting` e `recurrence`.
-
-### `GET /api/events/{eventId}/telemetry`
-
-Endpoint operacional para suporte e observabilidade de eventos `source_system=external_partner`.
-
-Scope: `sync.read`
-
-Operacao: `telemetry.read`
-
-Regras:
-
-- consumidores em modo dual: `external_partner` e `hr_system`;
-- `trusted_application_user` usa o escopo do perfil da `calendar_account` autenticada;
-- `trusted_application` tecnico exige grant explicito `sync.read` + `telemetry.read`;
-- leitura 100% local;
-- nao chama Microsoft Graph nem Entra ID;
-- nao cria `calendar_account`;
-- retorna 404 para evento inexistente, inacessivel ou de outro `source_system`;
-- funciona para evento soft-deletado quando ainda existe no banco;
-- sanitiza mensagens de erro, payloads e metadados para nao expor bearer token, assinatura, secrets ou headers sensiveis.
-
-Parametros opcionais:
-
-- `limit`: padrao `20`, maximo `100`;
-- `include_payload`: padrao `false`; quando `true`, ainda retorna payload sanitizado;
-- `include_audit`: padrao `true`;
-- `include_errors`: padrao `true`.
-
-Blocos retornados:
-
-- `event`: dados base do evento;
-- `publication`: resumo atual de publicacao;
-- `publication_diagnostics`: diagnostico local atual;
-- `event_link`: vinculo Microsoft Graph, quando existir;
-- `sync_jobs`: ultimos jobs Graph correlacionados por `payload.event_id` ou `payload.calendar_event_id`;
-- `integration_errors`: ultimos erros persistidos para o evento;
-- `audit_logs`: ultimos logs de auditoria do evento;
-- `timeline`: linha do tempo consolidada em ordem decrescente;
-- `summary`: estado atual, flags de pendencia/falha e `recommended_action`.
-
-Exemplo resumido:
-
-```json
-{
-  "success": true,
-  "data": {
-    "event": {
-      "id": "22222222-2222-4222-8222-222222222222",
-      "source_system": "external_partner",
-      "status": "active",
-      "owner_email": "calendar.owner@example.test",
-      "calendar_account_id": "11111111-1111-4111-8111-111111111111",
-      "title": "Reuniao global",
-      "starts_at": "2026-04-08T10:00:00-03:00",
-      "ends_at": "2026-04-08T11:00:00-03:00",
-      "timezone": "America/Sao_Paulo",
-      "deleted_at": null
-    },
-    "summary": {
-      "current_state": "pending",
-      "has_active_graph_link": true,
-      "has_pending_operation": true,
-      "has_failed_operation": false,
-      "last_success_at": "2026-04-08T09:55:00-03:00",
-      "last_failure_at": null,
-      "recommended_action": "wait_for_worker"
-    }
-  }
-}
-```
-
-### `GET /api/calendar-view`
-
-Usada para leitura consolidada por faixa de data e filtros organizacionais. Ela continua sendo leitura local, sem round trip online ao Graph para montar a resposta.
-
-Para External Partner, `team_code` e `sector_code` sao snapshots locais resolvidos a partir dos grupos Entra ID do usuario durante bootstrap e sync full/incremental/range. Eles nao sao consultados online no Graph durante a leitura. `team_code` e `sector_code` guardam IDs estaveis dos grupos; `team_name` e `sector_name` guardam os `displayName` correspondentes.
-
-Quando `owner_email` e informado, a rota filtra somente uma `calendar_account` ja existente. Se a conta nao existir, retorna lista vazia; GET nao cria `calendar_account`, nao resolve grupos Entra ID e nao chama Microsoft Graph.
-
-## Novas rotas de acao sobre eventos do Graph
-
-### `POST /api/events/{eventId}/respond`
-
-Objetivo: responder convite como a propria conta vinculada ao evento.
-
-Scope: `events.respond`
-
-Operacao: `events.respond`. Em token local humano (`trusted_application_user`), exige perfil com escrita sobre a conta vinculada ao evento. Token local tecnico (`trusted_application`) fica bloqueado para esta acao por padrao. O job Graph continua com `source_system=external_partner`; o `source_system` do chamador fica em auditoria.
-
-Body:
-
-```json
-{
-  "action": "tentative",
-  "comment": "Posso participar com ajuste.",
-  "send_response": true,
-  "proposed_new_time": {
-    "starts_at": "2026-04-10T11:00:00-03:00",
-    "ends_at": "2026-04-10T12:00:00-03:00",
-    "timezone": "America/Sao_Paulo"
-  }
-}
-```
-
-Regras:
-
-- `accept`, `decline` e `tentative` sao suportados
-- `proposed_new_time` so e valido para `decline` e `tentative`
-- a rota cria `sync_job` pendente e auditoria de requisicao
-- o worker chama o provider do Graph e atualiza `response_status`
-
-### `POST /api/events/{eventId}/cancel`
-
-Objetivo: cancelar a reuniao no Graph a partir do contexto do organizador.
-
-Scope: `events.cancel`
-
-Operacao: `events.cancel`. Em token local humano (`trusted_application_user`), exige perfil com escrita sobre a conta vinculada ao evento. Cancelamento e acao de organizador, nao delete local. O job Graph continua com `source_system=external_partner`; o `source_system` do chamador fica em auditoria.
-
-Body:
-
-```json
-{
-  "comment": "Cancelado por ajuste de planejamento."
-}
-```
-
-Comportamento:
-
-- cria `sync_job` pendente
-- registra auditoria
-- o worker chama o Graph
-- o evento local passa a `status=cancelled`
-
-### `POST /api/events/{eventId}/forward`
-
-Objetivo: encaminhar um convite existente pelo Microsoft Graph/Outlook para novos destinatarios. Esta rota nao adiciona participantes ao evento canonico, nao altera `attendees` e nao reprojeta o read model como mudanca de participantes. Para adicionar ou remover participantes do evento local e sincronizar essa mudanca com o Graph, use `PATCH /api/events/{eventId}` atualizando `attendees`.
-
-Scope: `events.forward`
-
-Operacao: `events.forward`. Em token local humano (`trusted_application_user`), exige perfil com escrita sobre a conta vinculada ao evento. Token local tecnico (`trusted_application`) fica bloqueado por padrao. O job Graph continua com `source_system=external_partner`; o `source_system` do chamador fica em auditoria.
-
-Body:
-
-```json
-{
-  "comment": "Encaminhando convite pelo Outlook.",
-  "recipients": [
-    {
-      "email": "destinatario.encaminhado@example.com",
-      "name": "Destinatario Encaminhado"
-    }
-  ]
-}
-```
-
-Comportamento:
-
-- cria `sync_job` pendente
-- registra auditoria
-- o worker chama o Graph
-- o evento permanece ativo
-- `attendees` permanece inalterado em `calendar_events` e `calendar_event_read_models`
-
-## Comportamento assincrono e persistencia
-
-Toda escrita voltada ao Graph segue o mesmo fluxo:
-
-1. request HTTP validado
-2. handler/service de application
-3. persistencia local do evento ou da solicitacao
-4. criacao de `sync_job`
-5. job assincrono
-6. chamada ao Graph
-7. persistencia em `event_links`, `audit_logs` e, em falha permanente, `integration_errors`
-8. atualizacao do `calendar_event_read_models`, quando a operacao altera estado local projetavel
-
-Persistencia esperada por tipo de operacao:
-
-- create/update/delete: `calendar_events`, `calendar_event_read_models`, `event_links`, `sync_jobs`, `audit_logs`
-- respond: `sync_jobs`, `audit_logs`, `event_links`, `response_status` no evento e no read model
-- cancel: `sync_jobs`, `audit_logs`, `event_links`, `status=cancelled`
-- forward: `sync_jobs`, `audit_logs`, `event_links`
-
-## Seguranca e erros
-
-Cabecalho obrigatorio:
-
-```text
-Authorization: Bearer <token_opaco_emitido_pelo_microservico>
-```
-
-Direcao alvo: `X-Source-System` pode ser enviado como contexto auxiliar, mas a identidade do consumidor vem do token opaco emitido pelo proprio microservico depois de `POST /api/auth/token`.
-
-Estado atual validado: `GET /api/events`, `GET /api/events/{eventId}`, `GET /api/calendar-view`, `GET /api/sync-status`, escritas principais (`POST/PATCH/DELETE /api/events`), acoes Graph (`respond`, `cancel`, `forward`), `GET /api/events/{eventId}/telemetry` e as rotas administrativas `/api/sync*` aceitam token opaco local emitido por `/api/auth/token`. JWT Entra M2M de consumidor nao e aceito nas rotas operacionais.
-
-Em runtime, as politicas tecnicas continuam vindo das tabelas `api_consumers`, `api_consumer_scopes`, `api_consumer_operations` e `api_consumer_grants`. Para `trusted_application_user`, os escopos de leitura e escrita vem do perfil da `calendar_account` autenticada. `source_system` segue como contexto e nao amplia permissao.
-
-Comandos de base para credenciais locais:
-
-```bash
-php artisan auth:service-credentials:create external_partner --json
-php artisan auth:service-credentials:list
-php artisan auth:service-credentials:revoke <credential_id> --reason=rotation
-```
-
-Login operacional local tecnico:
-
-```http
-POST /api/auth/token
-Content-Type: application/json
-
-{
-  "grant_type": "trusted_application",
-  "credential_id": "external_partner-xxxxxxxxxxxxxxxx",
-  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
-  "source_system": "external_partner"
-}
-```
-
-Use `POST /api/auth/token` para login tecnico operacional.
-
-Para operacoes feitas por lider/usuario, use `grant_type=trusted_application_user`. O microservico valida a integracao local e o token Microsoft/Entra do usuario em `user_assertion`, resolve a `calendar_account` e emite um token opaco proprio com permissoes derivadas de `calendar_access_profile_id`.
-
-Exemplo:
-
-```json
-{
-  "grant_type": "trusted_application_user",
-  "credential_id": "hr_system-xxxxxxxxxxxxxxxx",
-  "client_secret": "__SECRET_EXIBIDO_APENAS_NA_CRIACAO__",
-  "source_system": "hr_system",
-  "user_assertion": {
-    "provider": "microsoft_entra",
-    "token_type": "id_token",
-    "token": "__TOKEN_MICROSOFT_DO_USUARIO__"
-  }
-}
-```
-
-O token retornado ja pode ser usado nas rotas operacionais migradas, incluindo leitura, escrita principal, acoes Graph, telemetry operacional e sync administrativo. Para `/api/sync*`, use `trusted_application_user` quando a chamada representa acao de lider/operador; o ator precisa ter escrita sobre a `calendar_account` alvo. Token local tecnico `trusted_application` fica bloqueado para executar sync por padrao.
-
-Rotas de sessao local ja disponiveis:
-
-```http
-GET  /api/auth/me
-POST /api/auth/refresh
-POST /api/auth/logout
-```
-
-`refresh` deve substituir o token antigo pelo token novo. `logout` revoga somente a sessao atual. O `client_secret` da integracao e usado apenas em `POST /api/auth/token`, nao nas chamadas seguintes.
-
-HR System e External Partner devem seguir o mesmo modelo de permissao para lideres/operadores. O microservico decide se a chamada pode criar, atualizar ou deletar eventos em calendarios de terceiros por grants, nao pelo valor de `source_system`.
-
-As listagens tambem aplicam autorizacao por recurso. Em `GET /api/events`, `GET /api/calendar-view` e `GET /api/sync-status`, o backend intersecta os filtros do caller com o escopo do ator autenticado. Para anterior/`trusted_application`, esse escopo vem de grants do consumer; para `trusted_application_user`, vem do perfil da `calendar_account` do lider/operador. Filtros de query string apenas restringem; nunca ampliam acesso.
-
-Erros comuns:
-
-- `401 INTERNAL_AUTHENTICATION_REQUIRED`
-- `401 ENTRA_JWT_INVALID_SIGNATURE`
-- `401 ENTRA_JWT_CONSUMER_NOT_MAPPED`
-- `403 INTERNAL_AUTHORIZATION_SCOPE_REQUIRED`
-- `404 CALENDAR_EVENT_NOT_FOUND`
-- `422 VALIDATION_FAILED`
-- `422 GRAPH_EVENT_LINK_NOT_FOUND`
-
-## Matriz final de cobertura
-
-| Capacidade | Estado |
-| --- | --- |
-| CRUD enriquecido | Coberto |
-| `GET /api/events/{eventId}` | Coberto |
-| RSVP | Coberto |
-| Cancelamento | Coberto |
-| Forward | Coberto |
-| `location` e `locations` | Coberto |
-| `online_meeting` | Coberto |
-| Serie mestre recorrente | Coberto |
-| Ocorrencias detalhadas | Parcialmente coberto |
-| Anexos | Fora do escopo |
-| Webhooks/subscriptions | Fora do escopo |
-
-## Documentos relacionados
-
-- `docs/INTEGRATION_GUIDE.md`
-- `docs/INTEGRATION_GUIDE.md`
-- `docs/FUNCTIONALITIES.md`
-- `docs/DEPLOYMENT.md`
-- `docs/api/openapi.yaml`
 
 
 ## Fluxo de token operacional de usuario
