@@ -424,4 +424,3 @@ Se voce trocar `DB_PASSWORD` depois de ja existir volume local do Postgres, atua
 - `docs/INTEGRATION_GUIDE.md`
 - `docs/FUNCTIONALITIES.md`
 - `docs/INTEGRATION_GUIDE.md`
-- `docs/operations/test-external-partner.md`

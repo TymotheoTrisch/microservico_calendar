@@ -1563,7 +1563,6 @@ Erros comuns:
 - `docs/INTEGRATION_GUIDE.md`
 - `docs/FUNCTIONALITIES.md`
 - `docs/DEPLOYMENT.md`
-- `docs/operations/test-external-partner.md`
 - `docs/api/openapi.yaml`
 
 

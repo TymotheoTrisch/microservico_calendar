@@ -24,6 +24,15 @@ Microservico empresarial para integracao de eventos e calendarios. A plataforma 
 A documentacao foi consolidada em poucos arquivos grandes para facilitar
 manutencao e leitura sem perder a referencia tecnica detalhada.
 
+Ordem recomendada de leitura:
+
+1. [Arquitetura](docs/ARCHITECTURE.md)
+2. [Funcionalidades tecnicas](docs/FUNCTIONALITIES.md)
+3. [Seguranca](docs/SECURITY.md)
+4. [Integracao externa](docs/INTEGRATION_GUIDE.md)
+5. [Painel admin](docs/ADMIN_PANEL.md)
+6. [Deploy e operacao](docs/DEPLOYMENT.md)
+
 - [Arquitetura](docs/ARCHITECTURE.md)
 - [Seguranca](docs/SECURITY.md)
 - [Funcionalidades tecnicas](docs/FUNCTIONALITIES.md)

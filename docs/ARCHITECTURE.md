@@ -188,13 +188,6 @@ Orientado por recorte local de leitura:
 - `audit_logs`: trilha operacional e de seguranca
 - `integration_errors`: registro de falhas externas relevantes
 
-## Leitura recomendada depois desta
-
-- Arquitetura detalhada: [Arquitetura](ARCHITECTURE.md)
-- Modelo de dominio: [Modelo de dominio](ARCHITECTURE.md#modelo-de-dominio-e-dados)
-- Guia da API: [Integracao externa](INTEGRATION_GUIDE.md)
-- Sincronizacao: [Funcionalidades tecnicas](FUNCTIONALITIES.md#sincronizacao)
-
 
 ## Arquitetura do sistema
 
@@ -377,11 +370,13 @@ Esses dados ficam em `calendar_accounts` e sao replicados no read model para evi
 - Jobs sao idempotentes e seguros para retry.
 - O scheduler interno cuida do incremental recorrente.
 
-## Historico de implementacao
+## Como continuar a leitura
 
-Os documentos em [docs/architecture](/docs/architecture) descrevem somente a
-arquitetura atual. Historico detalhado de implementacao deve ser consultado no
-Git e nos pull requests.
+Depois da arquitetura, leia [Funcionalidades Tecnicas](FUNCTIONALITIES.md) para
+entender autenticacao operacional, sincronizacao, telemetria e reconciliacao.
+Use [Integracao Externa](INTEGRATION_GUIDE.md) para contratos HTTP e exemplos de
+payload, [Seguranca](SECURITY.md) para controles de acesso e
+[Deploy e Operacao](DEPLOYMENT.md) para ambiente produtivo.
 
 
 ## Modelo de dominio e dados
