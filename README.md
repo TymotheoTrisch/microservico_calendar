@@ -21,15 +21,19 @@ Microservico empresarial para integracao de eventos e calendarios. A plataforma 
 
 ## Documentacao
 
-- [Indice geral](docs/INDEX.md)
+A documentacao foi consolidada em poucos arquivos grandes para facilitar
+manutencao e leitura sem perder a referencia tecnica detalhada.
+
 - [Arquitetura](docs/ARCHITECTURE.md)
 - [Seguranca](docs/SECURITY.md)
-- [Guia de integracao](docs/INTEGRATION_GUIDE.md)
-- [Operacao](docs/OPERATIONS.md)
-- [Deploy](docs/DEPLOYMENT.md)
+- [Funcionalidades tecnicas](docs/FUNCTIONALITIES.md)
+- [Deploy e operacao](docs/DEPLOYMENT.md)
+- [Integracao externa](docs/INTEGRATION_GUIDE.md)
 - [Painel admin](docs/ADMIN_PANEL.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [OpenAPI](docs/api/openapi.yaml)
+
+Para instalar ou atualizar no servidor a partir do Git, use o guia de
+[Deploy e operacao](docs/DEPLOYMENT.md).
 
 ## Comandos Rapidos
 
