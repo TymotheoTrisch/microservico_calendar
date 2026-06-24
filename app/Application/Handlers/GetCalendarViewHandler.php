@@ -19,12 +19,15 @@ class GetCalendarViewHandler
     ) {
     }
 
-    public function handle(CalendarEventQueryFilters $filters): CalendarViewOutput
+    public function handle(CalendarEventQueryFilters $filters, bool $includePublicationDetails = true): CalendarViewOutput
     {
         /** @var array<int, CanonicalCalendarEvent> $items */
         $items = $this->repository->search($filters);
-        $items = $this->eventPublicationResolver->attachToCanonicalEvents($items);
-        $items = $this->eventPublicationDiagnosticsResolver->attachToCanonicalEvents($items);
+
+        if ($includePublicationDetails) {
+            $items = $this->eventPublicationResolver->attachToCanonicalEvents($items);
+            $items = $this->eventPublicationDiagnosticsResolver->attachToCanonicalEvents($items);
+        }
 
         return new CalendarViewOutput(
             startsAt: $filters->startsAt?->format(DateTimeInterface::ATOM) ?? '',

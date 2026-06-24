@@ -1,17 +1,17 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Clipboard, ExternalLink, KeyRound, ShieldCheck } from 'lucide-react';
-import { acquireOperationalUserIdToken, isAdminEntraConfigured } from '../auth/msalClient';
 import { adminApi } from '../api/adminApi';
+import { acquireOperationalUserIdToken, isAdminEntraConfigured } from '../auth/msalClient';
 import { exchangeOperationalUserToken, swaggerUrl, type OperationalUserTokenResult } from '../api/operationalAuthApi';
 import { PageHeader } from '../shared/components/PageHeader';
-import { ErrorState } from '../shared/components/States';
+import { ErrorState, LoadingState } from '../shared/components/States';
 import { Button } from '../shared/components/ui/Button';
 import { Card } from '../shared/components/ui/Card';
 import type { AdminConsumer } from '../types/admin';
 
 export function OperationalUserTokenTestPage() {
-  const [sourceSystem, setSourceSystem] = useState('');
+  const [consumerId, setConsumerId] = useState('');
   const [credentialId, setCredentialId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [result, setResult] = useState<OperationalUserTokenResult | null>(null);
@@ -22,32 +22,40 @@ export function OperationalUserTokenTestPage() {
   const consumersQuery = useQuery({
     queryKey: ['admin-consumers', 'operational-token-test'],
     queryFn: () => adminApi.consumers({ page: 1, per_page: 100, status: 'enabled' }),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30000,
   });
-  const consumerOptions = useMemo(() => {
-    const bySourceSystem = new Map<string, { value: string; label: string }>();
-
-    for (const consumer of consumersQuery.data?.items ?? []) {
-      if (typeof consumer.source_system !== 'string' || consumer.source_system.trim() === '') {
-        continue;
-      }
-
-      bySourceSystem.set(consumer.source_system, {
-        value: consumer.source_system,
-        label: consumerLabel(consumer),
-      });
-    }
-
-    return Array.from(bySourceSystem.values()).sort((left, right) => left.label.localeCompare(right.label, 'pt-BR', { numeric: true }));
-  }, [consumersQuery.data?.items]);
+  const consumers = useMemo(() => consumersQuery.data?.items ?? [], [consumersQuery.data?.items]);
+  const selectedConsumer = useMemo(() => consumers.find((consumer) => consumer.id === consumerId) ?? null, [consumerId, consumers]);
+  const credentialsQuery = useQuery({
+    queryKey: ['admin-consumer-credentials', consumerId, 'operational-token-test'],
+    queryFn: () => adminApi.consumerCredentials(consumerId),
+    enabled: consumerId !== '',
+    staleTime: 30000,
+  });
+  const credentials = useMemo(
+    () => (credentialsQuery.data ?? []).filter((credential) => credential.status === 'active'),
+    [credentialsQuery.data],
+  );
+  const selectedCredential = useMemo(
+    () => credentials.find((credential) => credential.credential_id === credentialId) ?? null,
+    [credentialId, credentials],
+  );
 
   useEffect(() => {
-    if (sourceSystem !== '' && consumerOptions.some((option) => option.value === sourceSystem)) {
-      return;
-    }
+    if (consumerId || consumers.length === 0) return;
 
-    setSourceSystem(consumerOptions[0]?.value ?? '');
-  }, [consumerOptions, sourceSystem]);
+    setConsumerId(consumers[0].id);
+  }, [consumerId, consumers]);
+
+  useEffect(() => {
+    setCredentialId('');
+  }, [consumerId]);
+
+  useEffect(() => {
+    if (credentialId || credentials.length === 0) return;
+
+    setCredentialId(credentials[0].credential_id);
+  }, [credentialId, credentials]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,11 +65,19 @@ export function OperationalUserTokenTestPage() {
     setIsSubmitting(true);
 
     try {
+      const trimmedCredentialId = credentialId.trim();
+      const trimmedClientSecret = clientSecret.trim();
+      const secretHint = selectedCredential?.secret_hint?.replace(/^\.\.\./, '') ?? '';
+
+      if (secretHint && !trimmedClientSecret.endsWith(secretHint)) {
+        throw new Error(`O client secret informado nao corresponde ao hint da credencial selecionada (${selectedCredential?.secret_hint}).`);
+      }
+
       const assertion = await acquireOperationalUserIdToken();
       const issued = await exchangeOperationalUserToken({
-        credentialId,
-        clientSecret,
-        sourceSystem,
+        credentialId: trimmedCredentialId,
+        clientSecret: trimmedClientSecret,
+        sourceSystem: selectedConsumer?.source_system,
         idToken: assertion.idToken,
         assertionUsername: assertion.username,
       });
@@ -122,30 +138,50 @@ export function OperationalUserTokenTestPage() {
               <span className="text-sm font-medium text-ink">Sistema consumidor</span>
               <select
                 className="mt-1 h-10 w-full rounded-md border border-border bg-white px-3 text-sm"
-                value={sourceSystem}
-                onChange={(event) => setSourceSystem(event.target.value)}
-                disabled={consumersQuery.isLoading || consumerOptions.length === 0}
+                value={consumerId}
+                onChange={(event) => setConsumerId(event.target.value)}
+                disabled={consumersQuery.isLoading || consumers.length === 0}
                 required
               >
                 {consumersQuery.isLoading ? <option value="">Carregando consumers...</option> : null}
-                {!consumersQuery.isLoading && consumerOptions.length === 0 ? <option value="">Nenhum consumer ativo encontrado</option> : null}
-                {consumerOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
+                {!consumersQuery.isLoading && consumers.length === 0 ? <option value="">Nenhum consumer ativo encontrado</option> : null}
+                {consumers.map((consumer) => (
+                  <option key={consumer.id} value={consumer.id}>
+                    {consumerLabel(consumer)}
                   </option>
                 ))}
               </select>
             </label>
+            {consumersQuery.isLoading ? <LoadingState label="Carregando consumers..." /> : null}
+            {consumersQuery.isError ? <ErrorState message={consumersQuery.error.message} /> : null}
+            {consumersQuery.isSuccess && consumers.length === 0 ? (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Nenhum consumer ativo encontrado para emitir token operacional.
+              </p>
+            ) : null}
             <label className="block">
               <span className="text-sm font-medium text-ink">Credential ID</span>
-              <input
+              <select
                 className="mt-1 h-10 w-full rounded-md border border-border bg-white px-3 text-sm"
                 value={credentialId}
                 onChange={(event) => setCredentialId(event.target.value)}
-                autoComplete="off"
+                disabled={credentialsQuery.isLoading || credentials.length === 0}
                 required
-              />
+              >
+                {credentials.map((credential) => (
+                  <option key={credential.id} value={credential.credential_id}>
+                    {credential.secret_hint ? `${credential.credential_id} (${credential.secret_hint})` : credential.credential_id}
+                  </option>
+                ))}
+              </select>
             </label>
+            {credentialsQuery.isLoading ? <LoadingState label="Carregando credenciais do consumer..." /> : null}
+            {credentialsQuery.isError ? <ErrorState message={credentialsQuery.error.message} /> : null}
+            {consumerId && credentialsQuery.isSuccess && credentials.length === 0 ? (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Este consumer nao possui credencial ativa. Crie uma credencial em Consumers antes de emitir o token.
+              </p>
+            ) : null}
             <label className="block">
               <span className="text-sm font-medium text-ink">Client secret local</span>
               <input
@@ -156,13 +192,18 @@ export function OperationalUserTokenTestPage() {
                 autoComplete="off"
                 required
               />
+              {selectedCredential?.secret_hint ? (
+                <span className="mt-1 block text-xs text-slate-500">
+                  A credencial selecionada deve usar um secret que termina com {selectedCredential.secret_hint}.
+                </span>
+              ) : null}
             </label>
             {!entraConfigured ? (
               <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
                 A aquisição Microsoft exige HTTPS ou localhost e configuração VITE_ADMIN_ENTRA_*.
               </p>
             ) : null}
-            <Button className="w-full" type="submit" disabled={isSubmitting || !entraConfigured || consumersQuery.isLoading || sourceSystem === ''}>
+            <Button className="w-full" type="submit" disabled={isSubmitting || !entraConfigured || !selectedConsumer || !credentialId}>
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               {isSubmitting ? 'Autenticando e validando...' : 'Entrar com Microsoft e emitir token'}
             </Button>
@@ -193,7 +234,7 @@ export function OperationalUserTokenTestPage() {
                   O valor copiado em <strong>Copiar token</strong> e o bearer operacional correto para Swagger, Postman ou outro sistema integrado.
                 </p>
                 <p className="mt-2">
-                  Use com <code>Authorization: Bearer &lt;token&gt;</code> e envie <code>X-Source-System</code> com o mesmo consumer selecionado neste teste.
+                  Use com <code>Authorization: Bearer &lt;token&gt;</code> e envie <code>X-Source-System</code> com o source system retornado abaixo.
                 </p>
               </div>
               <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
@@ -228,7 +269,7 @@ export function OperationalUserTokenTestPage() {
               <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-600">
                 <li>Entre com Microsoft nesta tela para provar a identidade do usuario.</li>
                 <li>O painel chama uma rota admin protegida, e o backend emite o token operacional com a credencial local da integracao.</li>
-                <li>Copie o token opaco retornado e use esse valor no Swagger ou no sistema consumidor.</li>
+                <li>Copie o token opaco retornado e use esse valor no Swagger ou na aplicação integrada.</li>
                 <li>Nao reutilize o token do Entra do login do painel como bearer operacional.</li>
               </ol>
             </Card>

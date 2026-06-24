@@ -107,11 +107,9 @@ class EventPublicationResolver
             ->where('provider', $provider)
             ->whereIn('job_type', SyncJobType::graphEventValues())
             ->where(function ($query) use ($eventIds): void {
-                foreach ($eventIds as $eventId) {
-                    $query
-                        ->orWhere('payload->event_id', $eventId)
-                        ->orWhere('payload->calendar_event_id', $eventId);
-                }
+                $query
+                    ->whereIn('payload->event_id', $eventIds)
+                    ->orWhereIn('payload->calendar_event_id', $eventIds);
             })
             ->latest('created_at')
             ->get();

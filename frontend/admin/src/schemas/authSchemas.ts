@@ -55,6 +55,7 @@ export const loginResponseSchema = z.object({
 export const meResponseSchema = z.object({
   data: z.object({
     user: adminUserSchema,
+    expires_at: z.string().optional().nullable(),
   }),
   meta: z.object({
     request_id: z.string().optional().nullable(),

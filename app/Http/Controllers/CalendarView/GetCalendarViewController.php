@@ -29,7 +29,10 @@ class GetCalendarViewController extends Controller
             sourceSystem: (string) $request->attributes->get('source_system', 'unknown'),
         );
         $filterExistenceValidator->validate($filters);
-        $view = $handler->handle($consumerAuthorizationService->applyReadConstraints($consumer, $filters));
+        $view = $handler->handle(
+            $consumerAuthorizationService->applyReadConstraints($consumer, $filters),
+            includePublicationDetails: $request->projection() !== 'calendar',
+        );
 
         return response()->json([
             'success' => true,

@@ -237,6 +237,7 @@ class AdminApiTest extends TestCase
 
     public function test_sessions_can_be_listed_refreshed_and_revoked(): void
     {
+        config()->set('admin.auth.session_refresh_rotation_window_minutes', 120);
         $token = $this->adminToken();
 
         $refresh = $this->withAdminSession($token)
@@ -261,6 +262,31 @@ class AdminApiTest extends TestCase
         $this->withAdminSession($refresh)
             ->getJson('/api/admin/dashboard')
             ->assertUnauthorized();
+    }
+
+    public function test_admin_refresh_keeps_current_session_when_it_is_not_near_expiration(): void
+    {
+        config()->set('admin.auth.session_refresh_rotation_window_minutes', 15);
+        $token = $this->adminToken();
+        $sessionId = DB::table('admin_sessions')->whereNull('revoked_at')->value('id');
+
+        $refresh = $this->withAdminSession($token)
+            ->postJson('/api/admin/auth/refresh')
+            ->assertOk()
+            ->assertJsonPath('data.token', '')
+            ->assertJsonPath('data.user.email', 'admin@local')
+            ->json('data.expires_at');
+
+        $this->assertIsString($refresh);
+        $this->assertSame(1, DB::table('admin_sessions')->whereNull('revoked_at')->count());
+        $this->assertDatabaseHas('admin_sessions', [
+            'id' => $sessionId,
+            'revoked_at' => null,
+        ]);
+
+        $this->withAdminSession($token)
+            ->getJson('/api/admin/dashboard')
+            ->assertOk();
     }
 
     public function test_admin_login_records_forwarded_client_ip(): void

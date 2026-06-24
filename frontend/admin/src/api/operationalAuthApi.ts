@@ -31,7 +31,7 @@ export type OperationalUserTokenResult = z.infer<typeof operationalTokenResponse
 type ExchangeInput = {
   credentialId: string;
   clientSecret: string;
-  sourceSystem: string;
+  sourceSystem?: string;
   idToken: string;
   assertionUsername: string;
 };
@@ -39,9 +39,9 @@ type ExchangeInput = {
 export async function exchangeOperationalUserToken(input: ExchangeInput): Promise<OperationalUserTokenResult> {
   try {
     const response = await httpClient.post('/security/operational-token-test', {
-      credential_id: input.credentialId,
-      client_secret: input.clientSecret,
-      source_system: input.sourceSystem,
+      credential_id: input.credentialId.trim(),
+      client_secret: input.clientSecret.trim(),
+      ...(input.sourceSystem ? { source_system: input.sourceSystem } : {}),
       user_assertion: {
         provider: 'microsoft_entra',
         token_type: 'id_token',
@@ -54,7 +54,7 @@ export async function exchangeOperationalUserToken(input: ExchangeInput): Promis
     });
     const token = operationalTokenResponseSchema.parse(response.data).data;
 
-    if (!token.validated || token.consumer.source_system !== input.sourceSystem) {
+    if (!token.validated || (input.sourceSystem !== undefined && token.consumer.source_system !== input.sourceSystem)) {
       throw new Error('O token emitido nao passou na validacao operacional da sessao.');
     }
 

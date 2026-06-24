@@ -15,12 +15,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let mounted = true;
 
-    refreshAdminSession(() => adminApi.refresh())
+    adminApi.resumeSession()
       .then((nextSession) => {
         if (!mounted) {
           return;
         }
 
+        saveAdminSession(nextSession);
         setSession(nextSession);
       })
       .catch(() => {

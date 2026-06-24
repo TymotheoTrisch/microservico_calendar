@@ -113,6 +113,7 @@ async function refreshStoredSession() {
 function isAuthenticationEndpoint(url?: string): boolean {
   return url === '/auth/login'
     || url === '/auth/entra-login'
+    || url === '/auth/me'
     || url === '/auth/refresh';
 }
 

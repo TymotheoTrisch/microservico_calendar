@@ -45,6 +45,7 @@ return [
         'token_ttl_minutes' => (int) env('ADMIN_TOKEN_TTL_MINUTES', env('ADMIN_SESSION_TTL_MINUTES', 480)),
         'session_ttl_minutes' => (int) env('ADMIN_SESSION_TTL_MINUTES', env('ADMIN_TOKEN_TTL_MINUTES', 480)),
         'session_refresh_grace_minutes' => (int) env('ADMIN_SESSION_REFRESH_GRACE_MINUTES', 15),
+        'session_refresh_rotation_window_minutes' => (int) env('ADMIN_SESSION_REFRESH_ROTATION_WINDOW_MINUTES', 15),
         'last_seen_write_interval_seconds' => (int) env('ADMIN_SESSION_LAST_SEEN_WRITE_INTERVAL_SECONDS', 60),
         'expose_token_in_response' => $parseBoolean(env('ADMIN_EXPOSE_TOKEN_IN_RESPONSE', false), false),
         'allow_authorization_header' => $parseBoolean(env('ADMIN_ALLOW_AUTHORIZATION_HEADER', false), false),

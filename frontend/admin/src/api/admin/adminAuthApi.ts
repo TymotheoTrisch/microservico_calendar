@@ -66,6 +66,25 @@ export const adminAuthApi = {
     }
   },
 
+  async resumeSession(): Promise<AuthSession> {
+    try {
+      const response = await httpClient.get('/auth/me');
+      const parsed = meResponseSchema.parse(response.data);
+
+      if (!parsed.data.expires_at) {
+        throw new Error('A Admin API nao retornou a expiracao da sessao atual.');
+      }
+
+      return {
+        token: null,
+        expiresAt: parsed.data.expires_at,
+        user: parsed.data.user,
+      };
+    } catch (error) {
+      throwAdminApiException(error);
+    }
+  },
+
   async me(): Promise<AuthSession['user']> {
     try {
       const response = await httpClient.get('/auth/me');

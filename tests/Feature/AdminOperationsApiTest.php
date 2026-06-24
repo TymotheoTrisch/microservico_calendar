@@ -847,7 +847,7 @@ class AdminOperationsApiTest extends TestCase
             ->postJson('/api/admin/security/operational-token-test', [
                 'credential_id' => $credential['credential_id'],
                 'client_secret' => $credential['secret'],
-                'source_system' => 'home_office',
+                'source_system' => 'calendar_global',
                 'user_assertion' => [
                     'provider' => 'microsoft_entra',
                     'token_type' => 'id_token',
@@ -857,6 +857,7 @@ class AdminOperationsApiTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.auth_mode', 'trusted_application_user')
+            ->assertJsonPath('data.consumer.source_system', 'home_office')
             ->assertJsonPath('data.validated', true)
             ->assertJsonPath('data.assertion_username', 'leader@example.test')
             ->assertJsonStructure(['data' => ['token', 'expires_at', 'ttl_seconds']]);
@@ -873,6 +874,32 @@ class AdminOperationsApiTest extends TestCase
             'operation_type' => 'admin_operational_token_test_issued',
             'status' => 'success',
         ]);
+    }
+
+    public function test_admin_operational_token_tool_infers_source_system_from_credential(): void
+    {
+        config()->set('admin.auth.operational_token_test.enabled', true);
+
+        $credential = $this->persistConsumerWithCredential('home_office');
+        $claims = $this->operationalClaims();
+        $this->persistOperationalCalendarAccount($claims);
+        $this->fakeOperationalUserValidator(['valid-admin-tool-id-token' => $claims]);
+
+        $this->withAdminSession($this->adminToken())
+            ->postJson('/api/admin/security/operational-token-test', [
+                'credential_id' => $credential['credential_id'],
+                'client_secret' => $credential['secret'],
+                'user_assertion' => [
+                    'provider' => 'microsoft_entra',
+                    'token_type' => 'id_token',
+                    'token' => 'valid-admin-tool-id-token',
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.auth_mode', 'trusted_application_user')
+            ->assertJsonPath('data.consumer.consumer_id', 'home_office')
+            ->assertJsonPath('data.consumer.source_system', 'home_office')
+            ->assertJsonPath('data.validated', true);
     }
 
     public function test_recover_account_requires_permission(): void

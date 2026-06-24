@@ -34,7 +34,15 @@ class GetCalendarViewRequest extends FormRequest
             'owner_email' => ['sometimes', 'email', 'max:190'],
             'team_code' => ['sometimes', 'string', 'max:80'],
             'sector_code' => ['sometimes', 'string', 'max:80'],
+            'projection' => ['sometimes', 'string', 'in:full,calendar'],
         ];
+    }
+
+    public function projection(): string
+    {
+        $projection = $this->validated('projection');
+
+        return is_string($projection) && $projection !== '' ? $projection : 'full';
     }
 
     public function toFilters(

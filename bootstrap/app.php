@@ -12,6 +12,7 @@ use App\Http\Middleware\AuthorizeAdminPermission;
 use App\Http\Middleware\AuthorizeInternalConsumer;
 use App\Http\Middleware\AuthorizeInternalOperation;
 use App\Http\Middleware\AuthorizeInternalScope;
+use App\Http\Middleware\ProfileApiRequest;
 use App\Http\Middleware\AuthorizeSyncAdministration;
 use App\Http\Middleware\SetRequestContext;
 use App\Http\Middleware\ValidateInternalRequestOrigin;
@@ -39,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 | SymfonyRequest::HEADER_X_FORWARDED_PROTO,
         );
         $middleware->api(prepend: [SetRequestContext::class]);
+        $middleware->api(append: [ProfileApiRequest::class]);
         $middleware->alias([
             'operational.auth' => AuthenticateOperationalRequest::class,
             'app.auth' => AuthenticateAppSession::class,

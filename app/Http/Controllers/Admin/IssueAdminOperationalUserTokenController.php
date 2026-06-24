@@ -6,6 +6,7 @@ use App\Application\Auth\Exceptions\ServiceLoginException;
 use App\Application\Auth\Services\OperationalAuthTokenService;
 use App\Application\Admin\Actions\AdminSecurityAuditService;
 use App\Http\Controllers\Controller;
+use App\Infrastructure\Persistence\Models\ApiConsumerCredentialModel;
 use App\Support\Http\AdminApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,20 +44,22 @@ final class IssueAdminOperationalUserTokenController extends Controller
         $validated = $request->validate([
             'credential_id' => ['required', 'string', 'max:160'],
             'client_secret' => ['required', 'string'],
-            'source_system' => ['required', 'string', 'max:100', 'regex:/^[a-z0-9][a-z0-9_.-]*$/'],
+            'source_system' => ['sometimes', 'nullable', 'string', 'max:100', 'regex:/^[a-z0-9][a-z0-9_.-]*$/'],
             'user_assertion' => ['required', 'array'],
             'user_assertion.provider' => ['required', 'string', Rule::in(['microsoft_entra'])],
             'user_assertion.token_type' => ['required', 'string', Rule::in(['id_token', 'access_token'])],
             'user_assertion.token' => ['required', 'string'],
             'assertion_username' => ['sometimes', 'nullable', 'string', 'max:190'],
         ]);
+        $sourceSystem = $this->sourceSystemForCredential($validated['credential_id'])
+            ?? (string) ($validated['source_system'] ?? 'unknown');
 
         try {
             $result = $this->tokens->issue([
                 'grant_type' => 'trusted_application_user',
                 'credential_id' => $validated['credential_id'],
                 'client_secret' => $validated['client_secret'],
-                'source_system' => $validated['source_system'],
+                'source_system' => $sourceSystem,
                 'user_assertion' => $validated['user_assertion'],
                 'context' => [
                     'purpose' => 'admin_operational_token_test',
@@ -74,7 +77,8 @@ final class IssueAdminOperationalUserTokenController extends Controller
                 $exception->getMessage(),
                 [
                     'credential_id' => $validated['credential_id'],
-                    'source_system' => $validated['source_system'],
+                    'source_system' => $sourceSystem,
+                    'source_system_input' => $validated['source_system'] ?? null,
                     'assertion_username' => $validated['assertion_username'] ?? null,
                     'user_assertion_provider' => $validated['user_assertion']['provider'] ?? null,
                     'user_assertion_token_type' => $validated['user_assertion']['token_type'] ?? null,
@@ -104,6 +108,7 @@ final class IssueAdminOperationalUserTokenController extends Controller
                 'credential_id' => $validated['credential_id'],
                 'consumer_id' => $result->consumerId,
                 'source_system' => $result->sourceSystem,
+                'source_system_input' => $validated['source_system'] ?? null,
                 'auth_mode' => $result->authMode,
                 'assertion_username' => $validated['assertion_username'] ?? null,
                 'user_assertion_provider' => $validated['user_assertion']['provider'] ?? null,
@@ -123,5 +128,22 @@ final class IssueAdminOperationalUserTokenController extends Controller
         }
 
         return ! in_array(app()->environment(), (array) config('admin.auth.operational_token_test.blocked_environments', []), true);
+    }
+
+    private function sourceSystemForCredential(string $credentialId): ?string
+    {
+        /** @var ApiConsumerCredentialModel|null $credential */
+        $credential = ApiConsumerCredentialModel::query()
+            ->with('consumer')
+            ->where('credential_id', $credentialId)
+            ->first();
+
+        if ($credential === null || $credential->consumer === null) {
+            return null;
+        }
+
+        $sourceSystem = trim((string) $credential->consumer->getAttribute('source_system'));
+
+        return $sourceSystem !== '' ? $sourceSystem : null;
     }
 }

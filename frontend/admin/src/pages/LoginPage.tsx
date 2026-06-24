@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import { adminLoginRequest, getAdminMsalClient, isAdminEntraConfigured } from '../auth/msalClient';
@@ -28,6 +28,7 @@ export function LoginPage() {
   const auth = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const redirectHandled = useRef(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -41,13 +42,15 @@ export function LoginPage() {
     || new URLSearchParams(location.hash.replace(/^#/, '')).has('access_token')
     || new URLSearchParams(location.hash.replace(/^#/, '')).has('id_token');
   const entraConfigured = isAdminEntraConfigured();
+  const loginWithEntra = auth.loginWithEntra;
 
   useEffect(() => {
-    if (!entraConfigured) {
+    if (!entraConfigured || redirectHandled.current) {
       return;
     }
 
     let cancelled = false;
+    redirectHandled.current = true;
 
     async function completeMicrosoftRedirect() {
       try {
@@ -77,7 +80,7 @@ export function LoginPage() {
           throw new Error('Microsoft Entra ID nao retornou access token para a Admin API.');
         }
 
-        await auth.loginWithEntra(accessToken);
+        await loginWithEntra(accessToken);
 
         if (!cancelled) {
           const targetPath = window.sessionStorage.getItem(postLoginPathKey) ?? from;
@@ -100,7 +103,7 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [auth, entraConfigured, from, navigate]);
+  }, [entraConfigured, from, loginWithEntra, navigate]);
 
   if (auth.isAuthenticated && !hasMicrosoftRedirectResponse) {
     return <Navigate to="/admin/dashboard" replace />;

@@ -1058,6 +1058,9 @@ paths:
         `trusted_application_user` sem chamar `/api/auth/token` diretamente do browser.
         O backend usa a credencial local e a assercao Entra recebidas, emite o token
         opaco operacional e retorna o segredo apenas como token de saida da ferramenta.
+        O `source_system` operacional e inferido do consumer vinculado ao
+        `credential_id`; o campo homonimo no payload existe apenas para compatibilidade
+        com versoes antigas do painel e nao e usado como fonte de verdade.
         A rota tambem depende de `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED` e fica
         desabilitada por padrao em producao.
       security:
@@ -1068,7 +1071,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [credential_id, client_secret, source_system, user_assertion]
+              required: [credential_id, client_secret, user_assertion]
               properties:
                 credential_id:
                   type: string
@@ -1077,6 +1080,10 @@ paths:
                   format: password
                 source_system:
                   type: string
+                  deprecated: true
+                  description: >
+                    Compatibilidade com versoes antigas do painel. A rota admin infere
+                    o source_system pela credencial e ignora divergencias neste campo.
                 assertion_username:
                   type: string
                   nullable: true
@@ -2883,6 +2890,10 @@ paths:
         `sector_code` ou ambos, sem exigir email.
         Para Internal Admin, esses codes sao IDs de grupos Entra ID resolvidos por snapshot
         local durante cadastro explicito/sync. A combinacao usa AND.
+        Para telas de calendario externas, use `projection=calendar` para receber apenas os
+        campos essenciais de exibicao e evitar o custo de publicar diagnosticos, metadata,
+        participantes e historico tecnico. Sem esse parametro, a resposta completa continua
+        sendo retornada por compatibilidade.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/StartsAtRequiredQuery'
@@ -2891,6 +2902,17 @@ paths:
         - $ref: '#/components/parameters/OwnerEmailQuery'
         - $ref: '#/components/parameters/TeamCodeQuery'
         - $ref: '#/components/parameters/SectorCodeQuery'
+        - name: projection
+          in: query
+          required: false
+          description: >
+            Use `calendar` para uma resposta enxuta voltada a renderizacao de calendario.
+            O valor padrao `full` preserva o contrato completo com campos tecnicos,
+            publicacao e diagnosticos.
+          schema:
+            type: string
+            enum: [full, calendar]
+            default: full
       responses:
         '200':
           description: Janela consolidada local

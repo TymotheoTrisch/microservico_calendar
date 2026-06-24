@@ -1,35 +1,92 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from '../auth/useAuth';
 import { AuthLayout } from '../layouts/AuthLayout';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { ProtectedRoute } from './ProtectedRoute';
 import { LoadingState } from '../shared/components/States';
 import type { AdminPermission } from '../types/auth';
 
-const AuditLogsPage = lazy(() => import('../pages/AuditLogsPage').then((module) => ({ default: module.AuditLogsPage })));
-const ChangePasswordPage = lazy(() => import('../pages/ChangePasswordPage').then((module) => ({ default: module.ChangePasswordPage })));
-const ConsumersPage = lazy(() => import('../pages/ConsumersPage').then((module) => ({ default: module.ConsumersPage })));
-const DashboardPage = lazy(() => import('../pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
-const EntraConfigurationPage = lazy(() => import('../pages/EntraConfigurationPage').then((module) => ({ default: module.EntraConfigurationPage })));
-const EventDetailsPage = lazy(() => import('../pages/EventDetailsPage').then((module) => ({ default: module.EventDetailsPage })));
-const EventsPage = lazy(() => import('../pages/EventsPage').then((module) => ({ default: module.EventsPage })));
-const GraphAccountsPage = lazy(() => import('../pages/GraphAccountsPage').then((module) => ({ default: module.GraphAccountsPage })));
-const HealthPage = lazy(() => import('../pages/HealthPage').then((module) => ({ default: module.HealthPage })));
-const IntegrationErrorsPage = lazy(() => import('../pages/IntegrationErrorsPage').then((module) => ({ default: module.IntegrationErrorsPage })));
-const JobDetailsPage = lazy(() => import('../pages/JobDetailsPage').then((module) => ({ default: module.JobDetailsPage })));
-const JobsPage = lazy(() => import('../pages/JobsPage').then((module) => ({ default: module.JobsPage })));
-const LoginPage = lazy(() => import('../pages/LoginPage').then((module) => ({ default: module.LoginPage })));
-const NotFoundPage = lazy(() => import('../pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })));
-const OperationalUserTokenTestPage = lazy(() => import('../pages/OperationalUserTokenTestPage').then((module) => ({ default: module.OperationalUserTokenTestPage })));
-const OrganizationPage = lazy(() => import('../pages/OrganizationPage').then((module) => ({ default: module.OrganizationPage })));
-const ReconciliationDetailsPage = lazy(() => import('../pages/ReconciliationDetailsPage').then((module) => ({ default: module.ReconciliationDetailsPage })));
-const ReconciliationPage = lazy(() => import('../pages/ReconciliationPage').then((module) => ({ default: module.ReconciliationPage })));
-const SecurityJwtInspectPage = lazy(() => import('../pages/SecurityJwtInspectPage').then((module) => ({ default: module.SecurityJwtInspectPage })));
-const SecurityRolesPage = lazy(() => import('../pages/SecurityRolesPage').then((module) => ({ default: module.SecurityRolesPage })));
-const SecuritySessionsPage = lazy(() => import('../pages/SecuritySessionsPage').then((module) => ({ default: module.SecuritySessionsPage })));
-const SyncStatusPage = lazy(() => import('../pages/SyncStatusPage').then((module) => ({ default: module.SyncStatusPage })));
+type LazyPage = ReturnType<typeof lazy> & {
+  preload: () => Promise<{ default: ComponentType }>;
+};
+
+function lazyPage(loader: () => Promise<{ default: ComponentType }>): LazyPage {
+  const component = lazy(loader) as LazyPage;
+  component.preload = loader;
+
+  return component;
+}
+
+const AuditLogsPage = lazyPage(() => import('../pages/AuditLogsPage').then((module) => ({ default: module.AuditLogsPage })));
+const ChangePasswordPage = lazyPage(() => import('../pages/ChangePasswordPage').then((module) => ({ default: module.ChangePasswordPage })));
+const ConsumersPage = lazyPage(() => import('../pages/ConsumersPage').then((module) => ({ default: module.ConsumersPage })));
+const DashboardPage = lazyPage(() => import('../pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const EntraConfigurationPage = lazyPage(() => import('../pages/EntraConfigurationPage').then((module) => ({ default: module.EntraConfigurationPage })));
+const EventDetailsPage = lazyPage(() => import('../pages/EventDetailsPage').then((module) => ({ default: module.EventDetailsPage })));
+const EventsPage = lazyPage(() => import('../pages/EventsPage').then((module) => ({ default: module.EventsPage })));
+const GraphAccountsPage = lazyPage(() => import('../pages/GraphAccountsPage').then((module) => ({ default: module.GraphAccountsPage })));
+const HealthPage = lazyPage(() => import('../pages/HealthPage').then((module) => ({ default: module.HealthPage })));
+const IntegrationErrorsPage = lazyPage(() => import('../pages/IntegrationErrorsPage').then((module) => ({ default: module.IntegrationErrorsPage })));
+const JobDetailsPage = lazyPage(() => import('../pages/JobDetailsPage').then((module) => ({ default: module.JobDetailsPage })));
+const JobsPage = lazyPage(() => import('../pages/JobsPage').then((module) => ({ default: module.JobsPage })));
+const LoginPage = lazyPage(() => import('../pages/LoginPage').then((module) => ({ default: module.LoginPage })));
+const NotFoundPage = lazyPage(() => import('../pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })));
+const OperationalUserTokenTestPage = lazyPage(() => import('../pages/OperationalUserTokenTestPage').then((module) => ({ default: module.OperationalUserTokenTestPage })));
+const OrganizationPage = lazyPage(() => import('../pages/OrganizationPage').then((module) => ({ default: module.OrganizationPage })));
+const ReconciliationDetailsPage = lazyPage(() => import('../pages/ReconciliationDetailsPage').then((module) => ({ default: module.ReconciliationDetailsPage })));
+const ReconciliationPage = lazyPage(() => import('../pages/ReconciliationPage').then((module) => ({ default: module.ReconciliationPage })));
+const SecurityJwtInspectPage = lazyPage(() => import('../pages/SecurityJwtInspectPage').then((module) => ({ default: module.SecurityJwtInspectPage })));
+const SecurityRolesPage = lazyPage(() => import('../pages/SecurityRolesPage').then((module) => ({ default: module.SecurityRolesPage })));
+const SecuritySessionsPage = lazyPage(() => import('../pages/SecuritySessionsPage').then((module) => ({ default: module.SecuritySessionsPage })));
+const SyncStatusPage = lazyPage(() => import('../pages/SyncStatusPage').then((module) => ({ default: module.SyncStatusPage })));
+
+const adminPages = [
+  DashboardPage,
+  EventsPage,
+  EventDetailsPage,
+  GraphAccountsPage,
+  OrganizationPage,
+  SyncStatusPage,
+  JobsPage,
+  JobDetailsPage,
+  ReconciliationPage,
+  ReconciliationDetailsPage,
+  IntegrationErrorsPage,
+  AuditLogsPage,
+  ConsumersPage,
+  EntraConfigurationPage,
+  SecurityRolesPage,
+  SecuritySessionsPage,
+  SecurityJwtInspectPage,
+  OperationalUserTokenTestPage,
+];
 
 export function AdminRoutes() {
+  const auth = useAuth();
+
+  useEffect(() => {
+    if (!auth.isAuthenticated) return undefined;
+
+    const preload = () => {
+      void Promise.allSettled(adminPages.map((page) => page.preload()));
+    };
+    const windowWithIdle = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+
+    if (windowWithIdle.requestIdleCallback) {
+      const handle = windowWithIdle.requestIdleCallback(preload, { timeout: 1500 });
+
+      return () => windowWithIdle.cancelIdleCallback?.(handle);
+    }
+
+    const timeout = window.setTimeout(preload, 500);
+
+    return () => window.clearTimeout(timeout);
+  }, [auth.isAuthenticated]);
+
   return (
     <Suspense fallback={<LoadingState label="Carregando modulo..." />}>
       <Routes>

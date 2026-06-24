@@ -92,7 +92,7 @@ final class AdminSessionService
             }
 
             $this->touchSessionIfStale($session);
-            $request?->attributes->set('admin_session_id', $session->id);
+            $this->attachSessionAttributes($request, $session);
 
             return $this->actorFactory->fromCalendarAccount($account);
         }
@@ -108,7 +108,7 @@ final class AdminSessionService
         }
 
         $this->touchSessionIfStale($session);
-        $request?->attributes->set('admin_session_id', $session->id);
+        $this->attachSessionAttributes($request, $session);
 
         return $this->actorFactory->fromUser($user);
     }
@@ -143,6 +143,10 @@ final class AdminSessionService
 
         if ((string) $user->status !== 'active' || $user->disabled_at !== null) {
             return null;
+        }
+
+        if (! $this->shouldRotateOnRefresh($session)) {
+            return $this->sessionPayload($session, $user);
         }
 
         return DB::transaction(function () use ($session, $user, $request): array {
@@ -223,5 +227,40 @@ final class AdminSessionService
     private function ttlMinutes(): int
     {
         return max(5, (int) config('admin.auth.session_ttl_minutes', config('admin.auth.token_ttl_minutes', 480)));
+    }
+
+    private function attachSessionAttributes(?Request $request, AdminSessionModel $session): void
+    {
+        if ($request === null) {
+            return;
+        }
+
+        $request->attributes->set('admin_session_id', $session->id);
+        $request->attributes->set('admin_session_expires_at', $this->dateTimeFormatter->format($session->expires_at));
+    }
+
+    private function shouldRotateOnRefresh(AdminSessionModel $session): bool
+    {
+        $windowMinutes = max(0, (int) config('admin.auth.session_refresh_rotation_window_minutes', 15));
+
+        if ($windowMinutes === 0) {
+            return false;
+        }
+
+        return $session->expires_at === null || $session->expires_at->lessThanOrEqualTo(now()->addMinutes($windowMinutes));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sessionPayload(AdminSessionModel $session, AdminUserModel $user): array
+    {
+        return [
+            'token' => '',
+            'expires_at' => $this->dateTimeFormatter->format($session->expires_at),
+            'user' => ($session->calendarAccount instanceof CalendarAccountModel && (string) $session->getAttribute('auth_mode') === 'entra_calendar_account'
+                ? $this->actorFactory->fromCalendarAccount($session->calendarAccount)
+                : $this->actorFactory->fromUser($user, (string) ($session->getAttribute('auth_mode') ?: 'local_bootstrap')))->toArray(),
+        ];
     }
 }

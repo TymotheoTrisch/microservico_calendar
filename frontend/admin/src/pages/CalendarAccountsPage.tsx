@@ -43,7 +43,6 @@ export function CalendarAccountsPage() {
     queryKey: ['admin-calendar-accounts', filters],
     queryFn: () => adminApi.calendarAccounts(filters),
     staleTime: 15000,
-    refetchOnWindowFocus: 'always',
   });
   const organizationQuery = useQuery({
     queryKey: ['admin-calendar-accounts-organization-options'],

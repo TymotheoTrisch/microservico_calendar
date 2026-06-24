@@ -56,6 +56,7 @@ final class AdminAuthController extends Controller
 
         return AdminApiResponse::data($request, [
             'user' => $actor instanceof AdminActor ? $actor->toArray() : null,
+            'expires_at' => $request->attributes->get('admin_session_expires_at'),
         ]);
     }
 

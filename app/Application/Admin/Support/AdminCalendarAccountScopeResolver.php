@@ -7,6 +7,7 @@ use App\Infrastructure\Persistence\Models\AdminCalendarAccessProfileModel;
 use App\Infrastructure\Persistence\Models\CalendarAccountModel;
 use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class AdminCalendarAccountScopeResolver
 {
@@ -59,7 +60,7 @@ final class AdminCalendarAccountScopeResolver
             return $query;
         }
 
-        return $query->whereIn($column, $this->readableEventsQuery($actor)->select('id'));
+        return $this->applyIdSubqueryScope($query, $column, $this->readableEventsQuery($actor));
     }
 
     public function canReadEvent(string $eventId, ?AdminActor $actor = null): bool
@@ -161,8 +162,8 @@ final class AdminCalendarAccountScopeResolver
 
         if ($this->actorHasPlatformAdminRole($actor)) {
             return [
-                'can_read' => $this->canReadAccount((string) $targetAccount->getAttribute('id'), $actor),
-                'can_operate' => $this->canWriteAccount((string) $targetAccount->getAttribute('id'), $actor),
+                'can_read' => true,
+                'can_operate' => true,
                 'reason' => 'Acesso global concedido pela role tecnica platform_admin.',
                 'source' => 'platform_admin',
             ];
@@ -341,7 +342,7 @@ final class AdminCalendarAccountScopeResolver
                 return $query->whereRaw('1 = 0');
             }
 
-            return $query->whereIn($column, $this->accountScopeQueryForSource($source, $profile, $mode)->select('id'));
+            return $this->applyIdSubqueryScope($query, $column, $this->accountScopeQueryForSource($source, $profile, $mode));
         }
 
         if ($this->actorHasPlatformAdminRole($actor)) {
@@ -364,6 +365,28 @@ final class AdminCalendarAccountScopeResolver
         $actor = request()?->attributes->get('admin_actor');
 
         return $actor instanceof AdminActor ? $actor : null;
+    }
+
+    /**
+     * @param  Builder<CalendarAccountModel|CalendarEventModel>  $subquery
+     */
+    private function applyIdSubqueryScope(Builder $query, string $column, Builder $subquery): Builder
+    {
+        if (! str_contains($column, '->')) {
+            return $query->whereIn($column, $subquery->select('id'));
+        }
+
+        return $query->whereIn(DB::raw($this->jsonTextSelector($column)), $subquery->selectRaw('cast(id as text)'));
+    }
+
+    private function jsonTextSelector(string $column): string
+    {
+        [$root, $key] = explode('->', $column, 2);
+
+        $root = preg_replace('/[^A-Za-z0-9_]/', '', $root) ?: 'payload';
+        $key = preg_replace('/[^A-Za-z0-9_]/', '', $key) ?: 'id';
+
+        return sprintf('"%s"->>\'%s\'', $root, $key);
     }
 
     private function actorHasPlatformAdminRole(?AdminActor $actor): bool

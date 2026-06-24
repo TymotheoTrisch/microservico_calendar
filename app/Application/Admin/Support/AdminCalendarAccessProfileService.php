@@ -19,6 +19,9 @@ final class AdminCalendarAccessProfileService
         'platform_admin_all',
     ];
 
+    /** @var array<string, int> */
+    private array $assignedAccountsCountCache = [];
+
     public function __construct(private readonly AdminSchemaInspector $schema)
     {
     }
@@ -158,7 +161,11 @@ final class AdminCalendarAccessProfileService
             return 0;
         }
 
-        return CalendarAccountModel::query()
+        if (array_key_exists($profileId, $this->assignedAccountsCountCache)) {
+            return $this->assignedAccountsCountCache[$profileId];
+        }
+
+        return $this->assignedAccountsCountCache[$profileId] = CalendarAccountModel::query()
             ->where('calendar_access_profile_id', $profileId)
             ->count();
     }
