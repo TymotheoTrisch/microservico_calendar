@@ -55,7 +55,6 @@ return new class extends Migration
 
             $table->foreign('api_consumer_id')->references('id')->on('api_consumers')->nullOnDelete();
             $table->foreign('calendar_account_id')->references('id')->on('calendar_accounts')->nullOnDelete();
-            $table->foreign('parent_session_id')->references('id')->on('auth_sessions')->nullOnDelete();
             $table->index('api_consumer_id');
             $table->index('calendar_account_id');
             $table->index('expires_at');
@@ -63,6 +62,10 @@ return new class extends Migration
             $table->index('session_chain_id');
             $table->index('revoked_at');
             $table->index('source_system');
+        });
+
+        Schema::table('auth_sessions', function (Blueprint $table): void {
+            $table->foreign('parent_session_id')->references('id')->on('auth_sessions')->nullOnDelete();
         });
     }
 

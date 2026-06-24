@@ -50,7 +50,7 @@ export function AdminApiErrorDialog({ error, onClose }: AdminApiErrorDialogProps
         {Object.keys(info.details).length > 0 ? (
           <div>
             <h3 className="mb-2 text-sm font-semibold text-ink">Detalhes</h3>
-            <pre className="max-h-72 overflow-auto rounded-md border border-border bg-slate-950 p-3 text-xs text-slate-50">{JSON.stringify(info.details, null, 2)}</pre>
+            <pre className="max-h-72 overflow-auto rounded-md border border-border bg-white p-3 text-xs text-ink">{JSON.stringify(info.details, null, 2)}</pre>
           </div>
         ) : null}
       </div>
