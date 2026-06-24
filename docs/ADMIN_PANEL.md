@@ -1,4 +1,65 @@
-# Manual do Painel Administrativo
+# Painel Administrativo
+
+Documento central do painel administrativo. Consolida funcionalidades, telas, objetivos, seguranca, diagnostico, arquitetura do painel e orientacoes praticas para suporte.
+
+
+## Visao pratica do painel
+
+## Objetivo
+
+O painel admin oferece uma interface operacional para suporte, seguranca e administracao da plataforma sem depender de consultas manuais ao banco ou ao Microsoft Graph.
+
+## Funcionalidades
+
+- Dashboard operacional.
+- Consumers, credenciais, grants, scopes e operations.
+- Contas de calendario e perfis de acesso.
+- Eventos, detalhe de evento e calendar view.
+- Sync status.
+- Jobs e reprocessamento.
+- Audit logs.
+- Integration errors.
+- Reconciliation e alertas.
+- Security roles e sessoes administrativas.
+- Teste administrativo de token operacional para suporte controlado.
+
+## Seguranca No Painel
+
+- Admin API usa sessao administrativa opaca.
+- Cada rota exige permissao explicita.
+- O teste de token operacional deve estar bloqueado em producao.
+- O frontend nao deve armazenar secrets.
+- `sessionStorage` pode guardar apenas caminho pos-login.
+- Erros de API devem exibir `request_id` quando disponivel para suporte.
+
+## Fluxos Operacionais
+
+### Consumers
+
+Use para cadastrar sistemas externos, origem, credenciais e permissoes. Desativar um consumer bloqueia emissao e uso de sessoes operacionais.
+
+### Eventos
+
+Use para suporte de listagem, detalhe, diagnostico de publicacao, telemetry e reprocessamento relacionado ao evento.
+
+### Jobs
+
+Use para acompanhar estados pendente, processando, concluido, falho e reprocessavel. Jobs Graph usam nomes `graph_event_*`.
+
+### Reconciliation
+
+Use para encontrar divergencias locais entre evento, link de provider, jobs e checkpoints. Acoes automaticas so devem rodar quando marcadas como seguras.
+
+## Troubleshooting Rapido
+
+- Erro de contrato da API: conferir schema Zod, resposta da Admin API e `request_id`.
+- Sem permissao: revisar role administrativa.
+- Falha de credencial: criar nova credencial e guardar o secret uma unica vez.
+- Job falho: abrir detalhe, verificar erro sanitizado e reprocessar se permitido.
+- Falha Graph: revisar credentials, permissoes Microsoft Graph, tenant e rate limit.
+
+
+## Guia completo do painel
 
 ## 1. Objetivo
 
@@ -91,7 +152,7 @@ VITE_OPERATIONAL_API_BASE_URL=/api
 VITE_SWAGGER_URL=/swagger
 ```
 
-No App Registration usado como recurso da Admin API, configure **Expose an API** com um scope delegado chamado `access_as_user`. O valor completo pedido pelo frontend deve ser exatamente o App ID URI desse recurso mais `/access_as_user`, por exemplo `api://7180f3f3-8bc4-494c-a2ad-1666027b2fca/access_as_user`. Se o Entra retornar `AADSTS650053`, o resource indicado no scope nao possui esse scope exposto ou o frontend esta apontando para o App Registration errado.
+No App Registration usado como recurso da Admin API, configure **Expose an API** com um scope deanterior chamado `access_as_user`. O valor completo pedido pelo frontend deve ser exatamente o App ID URI desse recurso mais `/access_as_user`, por exemplo `api://7180f3f3-8bc4-494c-a2ad-1666027b2fca/access_as_user`. Se o Entra retornar `AADSTS650053`, o resource indicado no scope nao possui esse scope exposto ou o frontend esta apontando para o App Registration errado.
 
 Redirect URIs que devem existir no App Registration SPA do painel:
 
@@ -141,7 +202,7 @@ Por seguranca, o backend tambem protege essa rota com `admin.tokens.manage`, rat
 Crie ou rotacione a credencial local usada no teste com:
 
 ```powershell
-docker compose exec -T app php artisan auth:service-credentials:create calendar_global --json
+docker compose exec -T app php artisan auth:service-credentials:create external_partner --json
 ```
 
 O `client_secret` e exibido somente na criacao. Ele nao e o secret do App Registration Microsoft.
@@ -159,7 +220,7 @@ Checklist para o TI no App Registration usado pelo SPA do painel:
 - o App Registration deve pertencer ao mesmo tenant configurado em `APP_AUTH_ENTRA_TENANT_ID`;
 - em **Authentication**, adicionar a plataforma **Single-page application (SPA)** e a redirect URI exata do painel, como `http://localhost:5173/admin/login` ou a URL HTTPS de producao;
 - permitir contas conforme a politica do tenant e, se o Enterprise Application exigir atribuicao, atribuir os usuarios que executarao o teste;
-- conceder os scopes delegados OIDC `openid`, `profile` e `email`;
+- conceder os scopes deanteriors OIDC `openid`, `profile` e `email`;
 - garantir que o token emitido tenha email utilizavel (`email`, `preferred_username` ou `upn`);
 - informar o **Application (client) ID** do SPA para incluir em `APP_AUTH_ENTRA_ALLOWED_AUDIENCES`.
 
@@ -433,7 +494,7 @@ Mostra:
 
 O painel nao trata `admin_users` como usuarios Outlook. `admin_users` sao identidades tecnicas locais/bootstrap; `calendar_accounts` sao as mailboxes/calendarios Outlook operacionais e tambem a entidade funcional de governanca. A governanca de leitura/escrita e resolvida por `calendar_accounts.calendar_access_profile_id`, com `panel_access_enabled` controlando login humano via Entra.
 
-O cadastro da Conta Outlook pode ser criado pelo painel em `POST /api/admin/calendar-accounts`; essa rota cria a conta local geral da plataforma, associa o perfil de calendario e solicita um sync completo inicial. O painel nao diferencia Calendar Global e Home Office no cadastro da conta. O cadastro existente e atualizado por `PATCH /api/admin/calendar-accounts/{id}`. Essa rota ajusta `sync_enabled`, `panel_access_enabled`, `panel_access_status`, `calendar_access_profile` e `panel_access_notes` sem executar sync. As rotas `sync-full`, `sync-incremental`, `sync-range` e `recover` ficam restritas a criar jobs operacionais. A listagem normal mostra contas com `sync_enabled=true`; use o filtro de status para ver contas inativas.
+O cadastro da Conta Outlook pode ser criado pelo painel em `POST /api/admin/calendar-accounts`; essa rota cria a conta local geral da plataforma, associa o perfil de calendario e solicita um sync completo inicial. O painel nao diferencia External Partner e HR System no cadastro da conta. O cadastro existente e atualizado por `PATCH /api/admin/calendar-accounts/{id}`. Essa rota ajusta `sync_enabled`, `panel_access_enabled`, `panel_access_status`, `calendar_access_profile` e `panel_access_notes` sem executar sync. As rotas `sync-full`, `sync-incremental`, `sync-range` e `recover` ficam restritas a criar jobs operacionais. A listagem normal mostra contas com `sync_enabled=true`; use o filtro de status para ver contas inativas.
 
 ### Jobs e reprocessamento
 
@@ -525,7 +586,7 @@ Acoes seguras:
 - marcar revisao manual;
 - recalcular diagnostics localmente.
 
-Acoes proibidas nesta fase:
+Acoes proibidas No modelo atual:
 
 - recriar evento no Graph sem link confiavel;
 - sobrescrever evento local com dados Graph sem correlacao segura;
@@ -759,7 +820,7 @@ O painel nao chama Graph diretamente. Ele diagnostica o estado local produzido p
 - Nao colocar segredos no frontend.
 - Nao usar client_credentials no navegador.
 - Nao consumir rotas `/api/events` ou `/api/sync*` pelo frontend admin.
-- No Swagger, para `/api/admin/*`, usar token opaco de sessao admin retornado pelo login administrativo. Para rotas operacionais, a direcao alvo e usar token opaco do microservico retornado por `/api/auth/token`; o token Entra `client_credentials` deve ser tratado apenas como legado enquanto a migracao operacional nao for concluida.
+- No Swagger, para `/api/admin/*`, usar token opaco de sessao admin retornado pelo login administrativo. Para rotas operacionais, a direcao alvo e usar token opaco do microservico retornado por `/api/auth/token`; o token Entra `client_credentials` deve ser tratado apenas como anterior somente quando explicitamente documentado para o ambiente.
 - Toda rota admin sensivel deve exigir `admin.auth` e permissao explicita.
 - Reprocessamento de job deve ficar restrito a `admin.jobs.retry`.
 
@@ -787,7 +848,7 @@ Verifique:
 - `ADMIN_ENTRA_EXPECTED_AUDIENCE`;
 - redirect URI configurada no App Registration SPA;
 - scope usado por `VITE_ADMIN_ENTRA_SCOPE`;
-- se o App Registration de recurso expoe o scope delegado `access_as_user`;
+- se o App Registration de recurso expoe o scope deanterior `access_as_user`;
 - se existe `calendar_accounts.owner_email` ativo igual ao email do token;
 - se `panel_access_enabled=true`, `panel_access_status=active` e ha perfil de calendario na conta.
 
@@ -807,3 +868,32 @@ Pode ser ausencia real de dados locais. As telas de leitura nao executam bootstr
 
 1. Exportacao de diagnostico sanitizado para suporte.
 2. Relatorios operacionais consolidados por conta/equipe/setor.
+
+
+## Governanca tecnica do painel
+
+O painel administrativo e uma SPA React em `frontend/admin`, servida separadamente da Admin API Laravel em `/api/admin/*`. A interface organiza operacao, suporte e seguranca em telas especializadas, mas a autorizacao definitiva permanece no backend por `admin.auth` e `admin.permission`. O frontend usa permissao de rota e permissao de menu apenas para orientar a navegacao e reduzir a exposicao visual de acoes indisponiveis.
+
+A arquitetura do painel segue tres limites principais. A pasta `src/api` concentra chamadas HTTP e normalizacao de erro, sempre usando o cliente compartilhado. A pasta `src/features` agrupa componentes e regras reutilizaveis por dominio, como eventos, contas, calendario e autorizacao. A pasta `src/shared` guarda componentes transversais, formatadores e estados reutilizaveis. Paginas em `src/pages` devem compor esses blocos e evitar concentrar regras complexas de negocio.
+
+As respostas relevantes da Admin API devem ser validadas na fronteira do frontend com schemas TypeScript/Zod quando houver risco de contrato externo inconsistente. Erros de contrato devem ser tratados como falha operacional clara, com mensagem acionavel para suporte. Erros de API devem preservar `request_id`, `error_code`, mensagem e detalhes sanitizados para permitir diagnostico interno sem expor tokens, secrets ou payloads sensiveis.
+
+O painel usa sessao administrativa separada da autenticacao operacional. A sessao preferencial e baseada em cookie `HttpOnly`, enviada com `withCredentials`; tokens Microsoft Entra, tokens Graph, client secrets e tokens operacionais nao devem ser persistidos no browser. `sessionStorage` pode guardar apenas estado nao sensivel, como caminho de retorno pos-login, quando necessario.
+
+As telas devem ser densas, previsiveis e orientadas a operacao. Listagens precisam carregar resumos leves, manter paginacao no backend e abrir detalhes sob demanda para payloads grandes. Telas como Eventos, Jobs, Reconciliacao, Integration Errors e Audit Logs devem priorizar filtros claros, estados de erro legiveis, request IDs e caminhos objetivos de reprocessamento ou investigacao.
+
+## Qualidade e desempenho
+
+O painel deve preservar lazy loading de rotas, budget de bundle e componentes compartilhados para tabelas, filtros, modais e estados de erro. Paginas grandes devem ser divididas gradualmente em features testaveis quando acumularem regra de acesso, transformacao de payload, filtros ou modais complexos.
+
+Listagens administrativas devem evitar consultas por item no backend. Para contas, eventos, jobs, reconciliacao e auditoria, a Admin API deve retornar dados de lista ja agregados o suficiente para a tela, deixando payloads caros e metadados extensos para endpoints de detalhe. O frontend nao deve compensar filtros ausentes carregando grandes volumes para filtrar no browser.
+
+Testes recomendados para evolucao do painel incluem validacao de permissoes de menu e rotas, schemas de contrato, estados de erro, modais com texto longo, refresh de sessao, chamadas concorrentes e smoke visual autenticado em desktop e mobile. Antes de release relevante, valide login, dashboard, consumers, contas, eventos, calendario, jobs, erros de integracao, auditoria, reconciliacao e seguranca.
+
+## Riscos operacionais a observar
+
+O painel depende de worker e scheduler para varias acoes aparentarem progresso real. Reprocessamento de job, full sync, incremental sync, range sync, recover, reidratacao e acoes Graph podem ser aceitos pela API, mas so concluem quando a fila `sync` esta ativa. A interface deve diferenciar operacao aceita, pendente, processando, concluida, falha e em retry.
+
+Payloads exibidos em Jobs, Integration Errors, Telemetry e Audit Logs devem continuar sanitizados pelo backend. A interface pode melhorar legibilidade e exportacao de diagnostico, mas nao deve tentar dessanitizar dados nem exibir headers sensiveis. Qualquer ferramenta de inspecao de token deve permanecer restrita, auditada e sem persistir token bruto.
+
+As telas de seguranca e consumers alteram configuracoes sensiveis. Criacao de credencial deve exibir o `client_secret` bruto somente no momento da criacao; depois disso o painel deve mostrar apenas identificador, hint, status e metadados seguros. Desativar consumer, credencial, usuario, role ou perfil deve deixar claro o impacto operacional antes da confirmacao.
