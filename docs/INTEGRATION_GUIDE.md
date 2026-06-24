@@ -1185,7 +1185,8 @@ inacessivel ou nao elegivel para telemetry; `403 FORBIDDEN` para falta de
 ### `GET /api/calendar-view`
 
 Consulta janela consolidada para tela de calendario. Use esta rota para montar
-calendarios externos com payload enxuto e leitura local.
+calendarios externos quando precisar do contrato canonico completo em leitura
+local.
 
 Headers:
 
@@ -1222,30 +1223,56 @@ Resposta `200`:
         "id": "00000000-0000-4000-8000-000000000000",
         "calendar_account_id": "11111111-1111-4111-8111-111111111111",
         "owner_email": "usuario@empresa.com",
+        "team_code": "2a5177bd-5739-4702-8e48-7a6d2455c08b",
+        "team_name": "Equipe A",
+        "sector_code": "6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa",
+        "sector_name": "Setor Suporte",
+        "leader_email": null,
+        "organization_resolution_status": "resolved",
+        "authority": "external",
         "source_system": "external_partner",
         "title": "Reuniao de projeto",
+        "description": null,
         "starts_at": "2026-06-12T13:00:00-03:00",
         "ends_at": "2026-06-12T14:00:00-03:00",
         "timezone": "America/Sao_Paulo",
         "is_all_day": false,
         "status": "active",
+        "idempotency_key": "external-123",
+        "external_reference": "crm-123",
+        "metadata": {},
+        "description_format": "text",
+        "response_requested": true,
+        "allow_new_time_proposals": false,
+        "hide_attendees": false,
+        "importance": "normal",
+        "sensitivity": "normal",
         "show_as": "busy",
         "location": {
           "display_name": "Sala principal"
         },
-        "team_code": "2a5177bd-5739-4702-8e48-7a6d2455c08b",
-        "team_name": "Equipe A",
-        "sector_code": "6a3d0e3e-1122-4d53-bfc2-35dd5bc39afa",
-        "sector_name": "Setor Suporte"
+        "locations": [],
+        "attendees": [],
+        "is_online_meeting": false,
+        "online_meeting_provider": "unknown",
+        "online_meeting": null,
+        "recurrence": null,
+        "response_status": null,
+        "organizer": null,
+        "is_organizer": null,
+        "publication": {},
+        "publication_diagnostics": {},
+        "created_at": "2026-06-12T12:00:00+00:00",
+        "updated_at": "2026-06-12T12:00:00+00:00",
+        "deleted_at": null
       }
     ]
   }
 }
 ```
 
-Esta rota retorna apenas campos de exibicao. Para participantes, metadata,
-recorrencia, publicacao e diagnosticos, use `GET /api/events` ou
-`GET /api/events/{eventId}`.
+Os itens usam o mesmo contrato canonico de evento retornado por `GET /api/events`,
+com participantes, metadata, recorrencia, publicacao e diagnosticos locais.
 
 Erros especificos: `404 CALENDAR_ACCOUNT_NOT_FOUND`, `TEAM_NOT_FOUND` ou
 `SECTOR_NOT_FOUND` quando o filtro informado nao existe; `422 VALIDATION_FAILED`

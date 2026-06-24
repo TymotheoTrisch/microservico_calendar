@@ -2890,9 +2890,8 @@ paths:
         `sector_code` ou ambos, sem exigir email.
         Para Internal Admin, esses codes sao IDs de grupos Entra ID resolvidos por snapshot
         local durante cadastro explicito/sync. A combinacao usa AND.
-        A resposta contem somente os campos essenciais para renderizacao de calendario.
-        Para leitura completa com participantes, metadata, publicacao e diagnosticos,
-        use `GET /api/events` ou `GET /api/events/{eventId}`.
+        A resposta usa o contrato canonico completo do evento, incluindo metadata,
+        participantes, publicacao e diagnosticos locais quando disponiveis.
       parameters:
         - $ref: '#/components/parameters/SourceSystemHeader'
         - $ref: '#/components/parameters/StartsAtRequiredQuery'
@@ -4944,64 +4943,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/CalendarViewEvent'
-    CalendarViewEvent:
-      type: object
-      required:
-        - id
-        - calendar_account_id
-        - owner_email
-        - source_system
-        - title
-        - starts_at
-        - ends_at
-        - timezone
-        - is_all_day
-        - status
-      properties:
-        id:
-          type: string
-          format: uuid
-        calendar_account_id:
-          type: string
-          format: uuid
-          nullable: true
-        owner_email:
-          type: string
-          format: email
-          nullable: true
-        source_system:
-          type: string
-        title:
-          type: string
-        starts_at:
-          type: string
-          format: date-time
-        ends_at:
-          type: string
-          format: date-time
-        timezone:
-          type: string
-        is_all_day:
-          type: boolean
-        status:
-          $ref: '#/components/schemas/CalendarEventStatus'
-        show_as:
-          $ref: '#/components/schemas/EventShowAs'
-        location:
-          $ref: '#/components/schemas/EventLocationInput'
-        team_code:
-          type: string
-          nullable: true
-        team_name:
-          type: string
-          nullable: true
-        sector_code:
-          type: string
-          nullable: true
-        sector_name:
-          type: string
-          nullable: true
+            $ref: '#/components/schemas/CanonicalCalendarEvent'
     CalendarViewEnvelope:
       type: object
       required: [success, data]

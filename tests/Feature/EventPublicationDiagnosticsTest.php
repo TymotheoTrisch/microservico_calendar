@@ -159,8 +159,7 @@ class EventPublicationDiagnosticsTest extends TestCase
             ->getJson('/api/calendar-view?starts_at=2026-04-08T00:00:00-03:00&ends_at=2026-04-09T00:00:00-03:00')
             ->assertOk()
             ->assertJsonPath('data.items.0.id', $event['id'])
-            ->assertJsonMissingPath('data.items.0.publication')
-            ->assertJsonMissingPath('data.items.0.publication_diagnostics');
+            ->assertJsonPath('data.items.0.publication_diagnostics.state', 'pending');
 
         Http::assertNothingSent();
     }
