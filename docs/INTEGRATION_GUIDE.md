@@ -857,8 +857,18 @@ Query obrigatoria:
 Filtros opcionais: `calendar_account_id`, `owner_email`, `team_code` e
 `sector_code`.
 
+Parametro opcional de performance:
+
+- `projection=calendar`: retorna apenas os campos essenciais para desenhar uma
+  tela de calendario (`id`, conta, titulo, datas, status, localizacao e
+  snapshot organizacional). Use esta opcao em sistemas externos que precisam
+  listar eventos em calendario.
+- Sem `projection`, ou com `projection=full`, a rota preserva o contrato
+  completo com campos tecnicos como metadata, participantes, recorrencia,
+  publicacao e diagnosticos.
+
 ```http
-GET /api/calendar-view?starts_at=2026-06-01T00:00:00-03:00&ends_at=2026-07-01T00:00:00-03:00&owner_email=usuario%40empresa.com
+GET /api/calendar-view?starts_at=2026-06-01T00:00:00-03:00&ends_at=2026-07-01T00:00:00-03:00&owner_email=usuario%40empresa.com&projection=calendar
 ```
 
 Resposta `200`:
