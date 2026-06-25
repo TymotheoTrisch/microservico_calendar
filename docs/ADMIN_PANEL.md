@@ -27,7 +27,8 @@ O painel admin oferece uma interface operacional para suporte, seguranca e admin
 
 - Admin API usa sessao administrativa opaca.
 - Cada rota exige permissao explicita.
-- O teste de token operacional deve estar bloqueado em producao.
+- O teste de token operacional fica disponivel em producao para usuarios com
+  `admin.tokens.manage`.
 - O frontend nao deve armazenar secrets.
 - `sessionStorage` pode guardar apenas caminho pos-login.
 - Erros de API devem exibir `request_id` quando disponivel para suporte.
@@ -197,7 +198,7 @@ Acesse `/admin/security/operational-token-test`. Informe o `source_system`, o `c
 
 O painel nao persiste nem exibe o `id_token`, o token opaco ou o `client_secret`. O segredo e limpo do formulario apos uma emissao bem-sucedida. Essa tela e uma ferramenta de teste; uma integracao de producao deve guardar e usar sua credencial no backend consumidor.
 
-Por seguranca, o backend tambem protege essa rota com `admin.tokens.manage`, rate limit proprio e a flag `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED`. Em `APP_ENV=production`, a flag deve permanecer desligada salvo durante uma janela operacional controlada.
+Por seguranca, o backend tambem protege essa rota com `admin.tokens.manage`, rate limit proprio, auditoria e a flag `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED`. Em `APP_ENV=production`, a ferramenta fica disponivel para suporte interno autorizado; desligue a flag apenas quando a operacao precisar suspender temporariamente esse teste.
 
 Crie ou rotacione a credencial local usada no teste com:
 

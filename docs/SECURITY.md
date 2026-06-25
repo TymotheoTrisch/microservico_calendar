@@ -56,14 +56,18 @@ Rate limits de auth usam hash de IP e hash de identidade sensivel, sem token bru
 
 ## Endpoint Administrativo De Token Operacional
 
-O teste administrativo de token operacional deve estar bloqueado em producao:
+O teste administrativo de token operacional fica disponivel no painel de
+producao para usuarios com permissao `admin.tokens.manage`:
 
 ```env
-ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=false
-ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS=production
+ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=true
+ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS=
 ```
 
-Esse endpoint existe para suporte interno controlado, exige permissao administrativa e nao deve substituir o fluxo real do sistema integrador.
+Esse endpoint existe para suporte interno controlado, exige permissao
+administrativa, aplica rate limit e auditoria, e nao deve substituir o fluxo
+real do sistema integrador. Para desligar a ferramenta em uma janela especifica,
+configure `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=false`.
 
 ## Sanitizacao
 
@@ -98,8 +102,8 @@ Auditoria registra sucesso, falha, ator, entidade, status e metadados sanitizado
 - `APP_KEY` forte.
 - `.env` fora do Git.
 - PostgreSQL e Redis persistentes.
-- `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=false`.
-- `ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS=production`.
+- `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=true`, quando a operacao precisar da
+  tela de teste auth usuario em producao.
 - TLS/proxy configurado.
 - Backup e restore testados.
 - Workers e scheduler ativos.
