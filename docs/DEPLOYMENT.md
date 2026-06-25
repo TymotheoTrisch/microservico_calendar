@@ -134,6 +134,7 @@ docker compose -f docker-compose.prod.yml exec -T app php -m | grep -i xdebug
 docker compose -f docker-compose.prod.yml exec -T app php artisan route:list --path=api/admin
 docker compose -f docker-compose.prod.yml logs --tail=200 app
 docker compose -f docker-compose.prod.yml logs --tail=200 worker
+curl http://localhost:48080/swagger/openapi.yaml
 ```
 
 Esperado:
@@ -145,6 +146,8 @@ Esperado:
 - OPcache ativo;
 - `opcache.validate_timestamps=Off`;
 - Xdebug ausente.
+- Swagger de producao disponivel em `/swagger/`, servindo o contrato operacional
+  publico sem rotas `/api/admin/*`.
 
 ## Smoke test
 
