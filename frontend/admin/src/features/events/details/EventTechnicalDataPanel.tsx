@@ -261,6 +261,9 @@ function PublicationDetail({ detail }: { detail: AdminEventDetail }) {
           <CompactFieldGrid entries={extraEntries} />
         </TechnicalGroup>
       ) : null}
+      <div className="xl:col-span-2">
+        <JsonPreview title="JSON completo da publicação" data={publication} defaultOpen layout="rows" />
+      </div>
     </div>
   );
 }
