@@ -36,7 +36,7 @@ final class AdminEventDetailQuery
         $latestAuditLog = $this->relatedRecords->latestAuditLog($eventId, $event);
 
         return [
-            'event' => $this->mapper->fullEvent($event),
+            'event' => $this->mapper->fullEventFromModel($model, $event),
             'publication' => $event->publication,
             'publication_diagnostics' => $event->publicationDiagnostics,
             'event_link' => $eventLink !== null ? $this->mapper->eventLink($eventLink) : null,

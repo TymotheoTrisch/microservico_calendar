@@ -8,9 +8,10 @@ type JsonPreviewProps = {
   data: unknown;
   defaultOpen?: boolean;
   layout?: 'grid' | 'rows';
+  raw?: boolean;
 };
 
-export function JsonPreview({ title, data, defaultOpen = false, layout = 'grid' }: JsonPreviewProps) {
+export function JsonPreview({ title, data, defaultOpen = false, layout = 'grid', raw = false }: JsonPreviewProps) {
   const [open, setOpen] = useState(defaultOpen);
 
   return (
@@ -23,10 +24,18 @@ export function JsonPreview({ title, data, defaultOpen = false, layout = 'grid' 
       </div>
       {open ? (
         <div className="max-h-[32rem] overflow-auto p-4">
-          <StructuredValue value={data} layout={layout} />
+          {raw ? <RawJson value={data} /> : <StructuredValue value={data} layout={layout} />}
         </div>
       ) : null}
     </section>
+  );
+}
+
+function RawJson({ value }: { value: unknown }) {
+  return (
+    <pre className="whitespace-pre-wrap break-words rounded-md bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-50">
+      {JSON.stringify(value ?? null, null, 2)}
+    </pre>
   );
 }
 

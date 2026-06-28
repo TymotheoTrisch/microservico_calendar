@@ -166,7 +166,7 @@ function EventCompleteDetail({ detail }: { detail: AdminEventDetail }) {
 }
 
 function EventJsonDetail({ detail }: { detail: AdminEventDetail }) {
-  return <JsonPreview title="Retorno completo do evento" data={detail.event} defaultOpen layout="rows" />;
+  return <JsonPreview title="Retorno completo do evento" data={detail.event} defaultOpen raw />;
 }
 
 function DiagnosticsDetail({ detail }: { detail: AdminEventDetail }) {
@@ -262,7 +262,7 @@ function PublicationDetail({ detail }: { detail: AdminEventDetail }) {
         </TechnicalGroup>
       ) : null}
       <div className="xl:col-span-2">
-        <JsonPreview title="JSON completo da publicação" data={publication} defaultOpen layout="rows" />
+        <JsonPreview title="JSON completo da publicação" data={publication} defaultOpen raw />
       </div>
     </div>
   );
