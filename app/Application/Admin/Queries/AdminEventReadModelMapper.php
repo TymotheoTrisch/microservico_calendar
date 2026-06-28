@@ -3,6 +3,7 @@
 namespace App\Application\Admin\Queries;
 
 use App\Infrastructure\Persistence\Models\AuditLogModel;
+use App\Infrastructure\Persistence\Models\CalendarEventModel;
 use App\Infrastructure\Persistence\Models\EventLinkModel;
 use App\Infrastructure\Persistence\Models\IntegrationErrorModel;
 use App\Infrastructure\Persistence\Models\SyncJobModel;
@@ -81,6 +82,17 @@ final class AdminEventReadModelMapper
     /**
      * @return array<string, mixed>
      */
+    public function fullEventFromModel(CalendarEventModel $model, object $event): array
+    {
+        return [
+            ...$this->sensitiveDataSanitizer->maskArray($this->normalizeModelAttributes($model)),
+            ...$this->fullEvent($event),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     public function eventLink(EventLinkModel $eventLink): array
     {
         return [
@@ -150,5 +162,21 @@ final class AdminEventReadModelMapper
         return $value instanceof DateTimeInterface || is_string($value)
             ? $this->dateTimeFormatter->format($value)
             : null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function normalizeModelAttributes(CalendarEventModel $model): array
+    {
+        $attributes = $model->attributesToArray();
+
+        foreach ($attributes as $key => $value) {
+            if ($value instanceof DateTimeInterface) {
+                $attributes[$key] = $this->formatDate($value);
+            }
+        }
+
+        return $attributes;
     }
 }

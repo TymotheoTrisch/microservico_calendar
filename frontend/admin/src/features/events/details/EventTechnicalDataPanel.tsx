@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { CalendarDays, ClipboardList, Code2, Link2 } from 'lucide-react';
 import { EventStatusBadge, OperationStateBadge, PublicationStateBadge, SourceSystemBadge } from '../EventBadges';
 import { StatusBadge } from '../../../shared/components/StatusBadge';
+import { JsonPreview } from '../../../shared/components/JsonPreview';
 import type { AdminEventDetail } from '../../../types/admin';
 import {
   formatDate,
@@ -20,6 +21,7 @@ import {
 
 const technicalTabs: Array<{ key: TechnicalTab; label: string; description: string; icon: typeof CalendarDays }> = [
   { key: 'event', label: 'Evento completo', description: 'Campos funcionais e complementares', icon: CalendarDays },
+  { key: 'event_json', label: 'JSON do evento', description: 'Retorno completo do evento', icon: Code2 },
   { key: 'identifiers', label: 'Identificadores técnicos', description: 'IDs e chaves de correlação', icon: Link2 },
   { key: 'diagnostics', label: 'Diagnóstico da publicação', description: 'Estado calculado da publicação', icon: ClipboardList },
   { key: 'publication', label: 'Publicação completa', description: 'Resumo persistido do vínculo externo', icon: Code2 },
@@ -64,6 +66,7 @@ export function TechnicalDataPanel({ detail }: { detail: AdminEventDetail }) {
           </div>
           {activeTab === 'identifiers' ? <IdentifiersDetail detail={detail} /> : null}
           {activeTab === 'event' ? <EventCompleteDetail detail={detail} /> : null}
+          {activeTab === 'event_json' ? <EventJsonDetail detail={detail} /> : null}
           {activeTab === 'diagnostics' ? <DiagnosticsDetail detail={detail} /> : null}
           {activeTab === 'publication' ? <PublicationDetail detail={detail} /> : null}
         </div>
@@ -162,6 +165,10 @@ function EventCompleteDetail({ detail }: { detail: AdminEventDetail }) {
   );
 }
 
+function EventJsonDetail({ detail }: { detail: AdminEventDetail }) {
+  return <JsonPreview title="Retorno completo do evento" data={detail.event} defaultOpen raw />;
+}
+
 function DiagnosticsDetail({ detail }: { detail: AdminEventDetail }) {
   const diagnostics = toRecord(detail.publication_diagnostics);
   const flags = Array.isArray(diagnostics.flags) ? diagnostics.flags.map(String) : [];
@@ -254,6 +261,9 @@ function PublicationDetail({ detail }: { detail: AdminEventDetail }) {
           <CompactFieldGrid entries={extraEntries} />
         </TechnicalGroup>
       ) : null}
+      <div className="xl:col-span-2">
+        <JsonPreview title="JSON completo da publicação" data={publication} defaultOpen raw />
+      </div>
     </div>
   );
 }

@@ -78,7 +78,7 @@ final readonly class AdminReconciliationFindingsQuery
                 $inner->whereRaw('lower(finding_code) like ?', [$search])
                     ->orWhereRaw('lower(recommended_action) like ?', [$search])
                     ->orWhereRaw('lower(owner_email) like ?', [$search])
-                    ->orWhereRaw('lower(message) like ?', [$search]);
+                    ->orWhereRaw('lower(cast(evidence as text)) like ?', [$search]);
             });
         }
 
