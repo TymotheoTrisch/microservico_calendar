@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Application\Contracts\GraphCategoryProvisionerInterface;
+use App\Application\Contracts\EventLinkRepositoryInterface;
 use App\Application\Contracts\GraphEventProviderInterface;
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
 use App\Application\Services\CalendarAccountGraphSyncExecutionService;
 use App\Application\Services\GraphEventSyncOperationService;
+use App\Domain\CalendarEvent\Entities\EventLink;
 use App\Integrations\MicrosoftGraph\Clients\MicrosoftGraphCalendarClient;
 use App\Integrations\MicrosoftGraph\DTOs\GraphCreateEventRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphDeleteEventRequest;
@@ -26,6 +28,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Tests\TestCase;
 
 class GraphEventLinkSafetyTest extends TestCase
@@ -1558,6 +1561,202 @@ class GraphEventLinkSafetyTest extends TestCase
         ]);
     }
 
+    public function test_range_sync_reuses_provider_link_when_previous_graph_event_was_soft_deleted(): void
+    {
+        Queue::fake();
+        $accountId = $this->createCalendarAccount();
+        $deletedEventId = (string) Str::uuid();
+        DB::table('calendar_events')->insert([
+            'id' => $deletedEventId,
+            'calendar_account_id' => $accountId,
+            'owner_email' => 'owner@example.test',
+            'authority' => 'microsoft_graph',
+            'source_system' => 'microsoft_graph',
+            'external_reference' => 'graph-range-soft-deleted',
+            'title' => 'Old deleted Outlook title',
+            'description' => null,
+            'starts_at' => '2026-04-08 10:00:00',
+            'ends_at' => '2026-04-08 11:00:00',
+            'timezone' => 'America/Sao_Paulo',
+            'is_all_day' => false,
+            'location' => json_encode([]),
+            'attendees' => json_encode([]),
+            'organizer' => null,
+            'response_status' => null,
+            'recurrence' => null,
+            'online_meeting' => null,
+            'metadata' => json_encode([]),
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->linkEventToGraph($deletedEventId, 'graph-range-soft-deleted', 'deleted');
+        DB::table('calendar_events')->where('id', $deletedEventId)->update([
+            'deleted_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $syncJob = $this->createSyncJobForAccount('sync_range_account', $accountId, [
+            'calendar_account_id' => $accountId,
+            'starts_at' => '2026-04-01T00:00:00-03:00',
+            'ends_at' => '2026-04-30T23:59:59-03:00',
+        ]);
+        $this->graphProvider->rangeItems = [
+            $this->graphEvent('graph-range-soft-deleted', 'Reimported Outlook title'),
+        ];
+
+        $this->app->make(CalendarAccountGraphSyncExecutionService::class)
+            ->executeRange(
+                calendarAccountId: $accountId,
+                syncJobId: $syncJob->id,
+                sourceSystem: 'calendar_global',
+                startsAt: '2026-04-01T00:00:00-03:00',
+                endsAt: '2026-04-30T23:59:59-03:00',
+            );
+
+        $this->assertSame(1, DB::table('event_links')->where('provider_event_id', 'graph-range-soft-deleted')->count());
+        $newEventId = DB::table('event_links')->where('provider_event_id', 'graph-range-soft-deleted')->value('calendar_event_id');
+        $this->assertNotSame($deletedEventId, $newEventId);
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $newEventId,
+            'title' => 'Reimported Outlook title',
+            'deleted_at' => null,
+        ]);
+        $this->assertDatabaseHas('sync_jobs', [
+            'id' => $syncJob->id,
+            'job_type' => 'sync_range_account',
+            'status' => 'completed',
+            'processed_count' => 1,
+        ]);
+    }
+
+    public function test_range_sync_reuses_active_graph_event_without_link_instead_of_creating_duplicate(): void
+    {
+        Queue::fake();
+        $accountId = $this->createCalendarAccount();
+        $orphanEventId = (string) Str::uuid();
+        DB::table('calendar_events')->insert([
+            'id' => $orphanEventId,
+            'calendar_account_id' => $accountId,
+            'owner_email' => 'owner@example.test',
+            'authority' => 'microsoft_graph',
+            'source_system' => 'microsoft_graph',
+            'external_reference' => 'graph-range-orphan',
+            'title' => 'Orphan Outlook title',
+            'description' => null,
+            'starts_at' => '2026-04-08 10:00:00',
+            'ends_at' => '2026-04-08 11:00:00',
+            'timezone' => 'America/Sao_Paulo',
+            'is_all_day' => false,
+            'location' => json_encode([]),
+            'attendees' => json_encode([]),
+            'organizer' => null,
+            'response_status' => null,
+            'recurrence' => null,
+            'online_meeting' => null,
+            'metadata' => json_encode([]),
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $syncJob = $this->createSyncJobForAccount('sync_range_account', $accountId, [
+            'calendar_account_id' => $accountId,
+            'starts_at' => '2026-04-01T00:00:00-03:00',
+            'ends_at' => '2026-04-30T23:59:59-03:00',
+        ]);
+        $this->graphProvider->rangeItems = [
+            $this->graphEvent('graph-range-orphan', 'Graph title after retry'),
+        ];
+
+        $this->app->make(CalendarAccountGraphSyncExecutionService::class)
+            ->executeRange(
+                calendarAccountId: $accountId,
+                syncJobId: $syncJob->id,
+                sourceSystem: 'calendar_global',
+                startsAt: '2026-04-01T00:00:00-03:00',
+                endsAt: '2026-04-30T23:59:59-03:00',
+            );
+
+        $this->assertDatabaseCount('calendar_events', 1);
+        $this->assertSame(1, DB::table('event_links')->where('provider_event_id', 'graph-range-orphan')->count());
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $orphanEventId,
+            'title' => 'Graph title after retry',
+            'external_reference' => 'graph-range-orphan',
+            'deleted_at' => null,
+        ]);
+        $this->assertDatabaseHas('event_links', [
+            'calendar_event_id' => $orphanEventId,
+            'provider' => 'microsoft_graph',
+            'provider_event_id' => 'graph-range-orphan',
+            'link_status' => 'updated',
+        ]);
+    }
+
+    public function test_range_sync_rolls_back_created_event_when_event_link_upsert_fails(): void
+    {
+        Queue::fake();
+        $accountId = $this->createCalendarAccount();
+        $syncJob = $this->createSyncJobForAccount('sync_range_account', $accountId, [
+            'calendar_account_id' => $accountId,
+            'starts_at' => '2026-04-01T00:00:00-03:00',
+            'ends_at' => '2026-04-30T23:59:59-03:00',
+        ]);
+        $this->graphProvider->rangeItems = [
+            $this->graphEvent('graph-link-upsert-fails', 'Should not be orphaned'),
+        ];
+
+        $this->app->bind(EventLinkRepositoryInterface::class, fn (): EventLinkRepositoryInterface => new class implements EventLinkRepositoryInterface {
+            public function findByEventAndProvider(string $calendarEventId, string $provider): ?EventLink
+            {
+                return null;
+            }
+
+            public function findByProviderEventId(string $provider, string $providerEventId): ?EventLink
+            {
+                return null;
+            }
+
+            public function findByEventIdsAndProvider(array $calendarEventIds, string $provider): array
+            {
+                return [];
+            }
+
+            public function upsert(
+                string $calendarEventId,
+                string $provider,
+                string $providerEventId,
+                string $linkStatus,
+                ?string $lastSyncedAt = null,
+            ): EventLink {
+                throw new RuntimeException('Simulated event link failure.');
+            }
+        });
+
+        try {
+            $this->app->make(CalendarAccountGraphSyncExecutionService::class)
+                ->executeRange(
+                    calendarAccountId: $accountId,
+                    syncJobId: $syncJob->id,
+                    sourceSystem: 'calendar_global',
+                    startsAt: '2026-04-01T00:00:00-03:00',
+                    endsAt: '2026-04-30T23:59:59-03:00',
+                );
+
+            $this->fail('Expected event link upsert failure.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Simulated event link failure.', $exception->getMessage());
+        }
+
+        $this->assertDatabaseMissing('calendar_events', [
+            'external_reference' => 'graph-link-upsert-fails',
+        ]);
+        $this->assertDatabaseMissing('calendar_event_read_models', [
+            'provider_event_id' => 'graph-link-upsert-fails',
+        ]);
+    }
+
     public function test_range_sync_hydrates_incomplete_graph_payload_before_saving(): void
     {
         $accountId = $this->createCalendarAccount();
@@ -1819,14 +2018,14 @@ class GraphEventLinkSafetyTest extends TestCase
         return $this->app->make(SyncJobWriteRepositoryInterface::class)->findById($syncJobId);
     }
 
-    private function linkEventToGraph(string $eventId, string $providerEventId): void
+    private function linkEventToGraph(string $eventId, string $providerEventId, string $linkStatus = 'linked'): void
     {
         DB::table('event_links')->insert([
             'id' => (string) Str::uuid(),
             'calendar_event_id' => $eventId,
             'provider' => 'microsoft_graph',
             'provider_event_id' => $providerEventId,
-            'link_status' => 'linked',
+            'link_status' => $linkStatus,
             'last_synced_at' => now(),
             'created_at' => now(),
             'updated_at' => now(),

@@ -8,6 +8,8 @@ use App\Domain\CalendarAccount\Entities\CalendarAccount;
 use App\Domain\CalendarEvent\Entities\CalendarEvent;
 use App\Domain\CalendarEvent\Entities\EventLink;
 use App\Integrations\MicrosoftGraph\DTOs\GraphEventResponse;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class GraphEventApplyService
 {
@@ -22,39 +24,45 @@ class GraphEventApplyService
 
     public function apply(CalendarAccount $account, string $sourceSystem, GraphEventResponse $graphEvent): GraphEventApplyResult
     {
+        $lockKey = sprintf('graph:event-apply:%s:%s', $account->id, hash('sha256', $graphEvent->providerEventId));
+
+        return Cache::lock($lockKey, 30)->block(
+            10,
+            fn (): GraphEventApplyResult => $this->applyWithProviderEventLock($account, $sourceSystem, $graphEvent),
+        );
+    }
+
+    private function applyWithProviderEventLock(CalendarAccount $account, string $sourceSystem, GraphEventResponse $graphEvent): GraphEventApplyResult
+    {
         $existingLink = $this->eventLinkRepository->findByProviderEventId('microsoft_graph', $graphEvent->providerEventId);
         $existingEvent = $existingLink !== null
             ? $this->calendarEventRepository->findById($existingLink->calendarEventId)
-            : $this->calendarEventRepository->findByExternalReference('microsoft_graph', $graphEvent->providerEventId);
-
-        if ($existingLink === null && $existingEvent === null) {
-            $ambiguousEvent = $this->calendarEventRepository->findByCalendarAccountAndExternalReference(
+            : $this->calendarEventRepository->findByCalendarAccountAndExternalReference(
                 $account->id,
                 $graphEvent->providerEventId,
             );
 
-            if ($ambiguousEvent !== null && $ambiguousEvent->sourceSystem !== 'microsoft_graph') {
-                $metadata = [
-                    'provider_event_id' => $graphEvent->providerEventId,
-                    'matched_source_system' => $ambiguousEvent->sourceSystem,
-                ];
-                $this->auditWriter->write(
-                    sourceSystem: $sourceSystem,
-                    operationType: 'graph_delta_ignored_ambiguous_external_reference',
-                    entityType: 'calendar_event',
-                    entityId: $ambiguousEvent->id,
-                    status: 'ignored',
-                    metadata: $metadata,
-                );
+        if ($existingLink === null && $existingEvent !== null && $existingEvent->sourceSystem !== 'microsoft_graph') {
+            $metadata = [
+                'provider_event_id' => $graphEvent->providerEventId,
+                'matched_source_system' => $existingEvent->sourceSystem,
+            ];
+            $this->auditWriter->write(
+                sourceSystem: $sourceSystem,
+                operationType: 'graph_delta_ignored_ambiguous_external_reference',
+                entityType: 'calendar_event',
+                entityId: $existingEvent->id,
+                status: 'ignored',
+                metadata: $metadata,
+            );
 
-                return new GraphEventApplyResult(
-                    processedCount: 0,
-                    action: 'ignored',
-                    calendarEventId: $ambiguousEvent->id,
-                    skipReason: 'ambiguous_external_reference',
-                    auditMetadata: $metadata,
-                );
-            }
+            return new GraphEventApplyResult(
+                processedCount: 0,
+                action: 'ignored',
+                calendarEventId: $existingEvent->id,
+                skipReason: 'ambiguous_external_reference',
+                auditMetadata: $metadata,
+            );
         }
 
         if ($this->shouldIgnoreReimportForDeletedInternalEvent($existingLink, $existingEvent, $graphEvent->providerEventId)) {
@@ -81,43 +89,45 @@ class GraphEventApplyService
         }
 
         if ($graphEvent->isDeleted) {
-            return $this->applyDeletedEvent($existingLink, $existingEvent, $graphEvent);
+            return DB::transaction(fn (): GraphEventApplyResult => $this->applyDeletedEvent($existingLink, $existingEvent, $graphEvent));
         }
 
-        $mapping = $this->eventImportMapper->map($account, $graphEvent, $existingEvent);
+        return DB::transaction(function () use ($account, $sourceSystem, $graphEvent, $existingEvent): GraphEventApplyResult {
+            $mapping = $this->eventImportMapper->map($account, $graphEvent, $existingEvent);
 
-        $savedEvent = $existingEvent === null
-            ? $this->calendarEventRepository->create($mapping->event)
-            : $this->calendarEventRepository->update($mapping->event);
+            $savedEvent = $existingEvent === null
+                ? $this->calendarEventRepository->create($mapping->event)
+                : $this->calendarEventRepository->update($mapping->event);
 
-        $this->eventLinkRepository->upsert(
-            calendarEventId: $savedEvent->id,
-            provider: 'microsoft_graph',
-            providerEventId: $graphEvent->providerEventId,
-            linkStatus: $existingEvent === null ? 'linked' : 'updated',
-            lastSyncedAt: now()->toAtomString(),
-        );
-
-        $this->calendarEventReadModelProjector->project($savedEvent);
-
-        if ($mapping->timezoneFallback) {
-            $this->auditWriter->write(
-                sourceSystem: $sourceSystem,
-                operationType: 'graph_timezone_unmapped',
-                entityType: 'calendar_event',
-                entityId: $savedEvent->id,
-                status: 'completed',
-                metadata: $mapping->timezoneAuditMetadata,
+            $this->eventLinkRepository->upsert(
+                calendarEventId: $savedEvent->id,
+                provider: 'microsoft_graph',
+                providerEventId: $graphEvent->providerEventId,
+                linkStatus: $existingEvent === null ? 'linked' : 'updated',
+                lastSyncedAt: now()->toAtomString(),
             );
-        }
 
-        return new GraphEventApplyResult(
-            processedCount: 1,
-            action: $existingEvent === null ? 'created' : 'updated',
-            calendarEventId: $savedEvent->id,
-            auditMetadata: $mapping->timezoneFallback ? $mapping->timezoneAuditMetadata : null,
-            projectedReadModel: true,
-        );
+            $this->calendarEventReadModelProjector->project($savedEvent);
+
+            if ($mapping->timezoneFallback) {
+                $this->auditWriter->write(
+                    sourceSystem: $sourceSystem,
+                    operationType: 'graph_timezone_unmapped',
+                    entityType: 'calendar_event',
+                    entityId: $savedEvent->id,
+                    status: 'completed',
+                    metadata: $mapping->timezoneAuditMetadata,
+                );
+            }
+
+            return new GraphEventApplyResult(
+                processedCount: 1,
+                action: $existingEvent === null ? 'created' : 'updated',
+                calendarEventId: $savedEvent->id,
+                auditMetadata: $mapping->timezoneFallback ? $mapping->timezoneAuditMetadata : null,
+                projectedReadModel: true,
+            );
+        });
     }
 
     private function applyDeletedEvent(?EventLink $existingLink, ?CalendarEvent $existingEvent, GraphEventResponse $graphEvent): GraphEventApplyResult

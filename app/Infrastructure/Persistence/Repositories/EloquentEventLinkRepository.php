@@ -57,17 +57,24 @@ class EloquentEventLinkRepository implements EventLinkRepositoryInterface
         ?string $lastSyncedAt = null,
     ): EventLink {
         $model = EventLinkModel::query()
-            ->where('calendar_event_id', $calendarEventId)
             ->where('provider', $provider)
+            ->where('provider_event_id', $providerEventId)
             ->first();
+
+        if ($model === null) {
+            $model = EventLinkModel::query()
+                ->where('calendar_event_id', $calendarEventId)
+                ->where('provider', $provider)
+                ->first();
+        }
 
         if ($model === null) {
             $model = new EventLinkModel();
             $model->id = (string) Str::uuid();
-            $model->calendar_event_id = $calendarEventId;
             $model->provider = $provider;
         }
 
+        $model->calendar_event_id = $calendarEventId;
         $model->provider_event_id = $providerEventId;
         $model->link_status = $linkStatus;
         $model->last_synced_at = $lastSyncedAt;
