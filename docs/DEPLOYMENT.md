@@ -67,15 +67,10 @@ git checkout main
 ### Qual `.env` usar
 
 - `.env.example`: base local/desenvolvimento completo.
-- `.env.production.example`: base recomendada para producao unica da plataforma.
-- `.env.calendar-global.production.example`: variante para deploy dedicado ao
-  Calendar Global, quando a operacao ainda separa esse runtime.
+- `.env.production.example`: base recomendada para producao da plataforma,
+  inclusive quando usar o compose dedicado do Calendar Global.
 - `frontend/admin/.env.example`: variaveis do Vite quando o painel admin roda
   fora do container/nginx principal.
-
-Se nao existir mais deploy dedicado do Calendar Global, mantenha apenas o fluxo
-com `.env.production.example` e remova a variante dedicada em uma limpeza
-separada.
 
 ## Variaveis essenciais de producao
 
@@ -202,7 +197,7 @@ docker compose -f docker-compose.prod.yml ps
 ```
 
 Para o compose Calendar Global, troque `docker-compose.prod.yml` por
-`docker-compose.calendar-global.prod.yml` e use o arquivo `.env` correspondente.
+`docker-compose.calendar-global.prod.yml`; ele tambem usa `.env.production`.
 
 ## Atualizacao
 
