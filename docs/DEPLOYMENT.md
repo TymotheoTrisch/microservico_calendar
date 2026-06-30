@@ -64,6 +64,14 @@ cd calendar-integration-service
 git checkout main
 ```
 
+### Qual `.env` usar
+
+- `.env.example`: base local/desenvolvimento completo.
+- `.env.production.example`: base recomendada para producao da plataforma,
+  inclusive quando usar o compose dedicado do Calendar Global.
+- `frontend/admin/.env.example`: variaveis do Vite quando o painel admin roda
+  fora do container/nginx principal.
+
 ## Variaveis essenciais de producao
 
 ```env
@@ -85,11 +93,96 @@ CACHE_STORE=redis
 QUEUE_CONNECTION=redis
 SESSION_DRIVER=redis
 
+ADMIN_AUTH_ENABLED=true
+ADMIN_AUTH_DRIVER=entra
+ADMIN_BOOTSTRAP_ENABLED=true
+ADMIN_BOOTSTRAP_EMAIL=<email-admin-emergencial>
+ADMIN_BOOTSTRAP_PASSWORD_HASH=<hash-bcrypt-da-senha>
+ADMIN_BOOTSTRAP_ROLES=platform_admin
+
+ADMIN_ENTRA_TENANT_ID=<tenant-id>
+ADMIN_ENTRA_CLIENT_ID=<client-id-do-spa-admin>
+ADMIN_ENTRA_EXPECTED_AUDIENCE=<client-id-ou-app-id-uri-da-admin-api>
+ADMIN_SESSION_COOKIE_SECURE=true
+
+ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=false
+ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS=production
+
+MICROSOFT_GRAPH_TENANT_ID=<tenant-id>
+MICROSOFT_GRAPH_CLIENT_ID=<client-id-do-app-graph>
+MICROSOFT_GRAPH_CLIENT_SECRET=<secret-do-app-graph>
+MICROSOFT_GRAPH_SCOPE=https://graph.microsoft.com/.default
 ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=true
 ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS=
 ```
 
 Nao deixe secrets, tokens, certificados ou senhas versionados no repositorio.
+
+### Como preencher o bootstrap admin
+
+O bootstrap e o acesso local de primeira carga/emergencia. O `.env` deve guardar
+somente o hash da senha, nunca a senha em claro.
+
+Gere o hash no container:
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm app php artisan tinker --execute="echo Hash::make('SENHA_FORTE_AQUI'), PHP_EOL;"
+```
+
+Depois preencha:
+
+```env
+ADMIN_BOOTSTRAP_EMAIL=admin-operacao@empresa.com
+ADMIN_BOOTSTRAP_PASSWORD_HASH='$2y$...'
+```
+
+Com o banco migrado, sincronize roles e crie o usuario bootstrap persistido
+quando preferir operar por comando:
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T app php artisan admin:sync-roles
+docker compose -f docker-compose.prod.yml exec -T app php artisan admin:bootstrap-user --email=admin-operacao@empresa.com --name="Admin Operacao" --password="<senha-forte>" --role=platform_admin --active=1
+```
+
+### Dados necessarios para usar o sistema
+
+Antes do primeiro smoke test, tenha estes dados definidos:
+
+- infraestrutura: dominio publico, `APP_URL`, `APP_KEY`, senha PostgreSQL,
+  senha Redis e politica de backup;
+- Microsoft Graph app-only: tenant ID, client ID, client secret e admin consent;
+- painel admin/Entra: tenant ID, client ID do SPA, App ID URI ou audience da
+  Admin API, redirect URI publica terminando em `/admin/login` e scope
+  `access_as_user`;
+- bootstrap admin: email de emergencia, hash bcrypt da senha e role
+  `platform_admin`;
+- consumidores operacionais: `consumer_id`, scopes, operations, grants,
+  `credential_id` e `client_secret` local gerado pelo comando
+  `auth:service-credentials:create`;
+- contas Outlook: `owner_email`, calendario alvo quando houver
+  `provider_calendar_id`, perfil de acesso administrativo e flags
+  `sync_enabled`/`panel_access_enabled` conforme a operacao;
+- organizacao: regra de resolucao por prefixos de grupos Entra ou regras em
+  `ENTRA_ORG_GROUP_CLASSIFICATION_RULES`.
+
+### Permissoes Microsoft necessarias
+
+O app usado pelo backend para Microsoft Graph usa client credentials e precisa
+de **Application permissions** com admin consent:
+
+| Permissao | Uso |
+| --- | --- |
+| `Calendars.ReadWrite` | criar, atualizar, excluir, ler `calendarView` e executar delta sync |
+| `MailboxSettings.ReadWrite` | listar/criar categorias Outlook em `masterCategories` |
+| `GroupMember.Read.All` | resolver equipe/setor pelos grupos Entra do usuario |
+
+O painel admin usa login humano via SPA. No App Registration da Admin API,
+configure **Expose an API** com o scope `access_as_user`; no App Registration
+SPA, configure redirect URI para o painel e permita OIDC `openid`, `profile` e
+`email`. O `VITE_ADMIN_ENTRA_SCOPE` deve apontar para
+`api://<admin-api-app-id-ou-uri>/access_as_user`.
+
+Detalhes e matriz rota-permissao ficam em `docs/SECURITY.md`.
 
 ## Primeiro deploy
 
@@ -106,7 +199,7 @@ docker compose -f docker-compose.prod.yml ps
 ```
 
 Para o compose Calendar Global, troque `docker-compose.prod.yml` por
-`docker-compose.calendar-global.prod.yml` e use o arquivo `.env` correspondente.
+`docker-compose.calendar-global.prod.yml`; ele tambem usa `.env.production`.
 
 ## Atualizacao
 

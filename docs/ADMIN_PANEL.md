@@ -179,9 +179,9 @@ Bootstrap por `.env` permanece apenas para emergencia/primeira carga:
 ```env
 ADMIN_AUTH_ENABLED=true
 ADMIN_BOOTSTRAP_ENABLED=true
-ADMIN_BOOTSTRAP_EMAIL=admin@local
+ADMIN_BOOTSTRAP_EMAIL=<email-admin-emergencial>
 ADMIN_BOOTSTRAP_NAME="Calendar Admin"
-ADMIN_BOOTSTRAP_PASSWORD_HASH=...
+ADMIN_BOOTSTRAP_PASSWORD_HASH=<hash-bcrypt-da-senha>
 ADMIN_BOOTSTRAP_ROLES=platform_admin
 ```
 
