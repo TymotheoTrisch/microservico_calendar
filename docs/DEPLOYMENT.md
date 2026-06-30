@@ -112,6 +112,8 @@ MICROSOFT_GRAPH_TENANT_ID=<tenant-id>
 MICROSOFT_GRAPH_CLIENT_ID=<client-id-do-app-graph>
 MICROSOFT_GRAPH_CLIENT_SECRET=<secret-do-app-graph>
 MICROSOFT_GRAPH_SCOPE=https://graph.microsoft.com/.default
+ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED=true
+ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS=
 ```
 
 Nao deixe secrets, tokens, certificados ou senhas versionados no repositorio.
@@ -225,6 +227,7 @@ docker compose -f docker-compose.prod.yml exec -T app php -m | grep -i xdebug
 docker compose -f docker-compose.prod.yml exec -T app php artisan route:list --path=api/admin
 docker compose -f docker-compose.prod.yml logs --tail=200 app
 docker compose -f docker-compose.prod.yml logs --tail=200 worker
+curl http://localhost:48080/swagger/openapi.yaml
 ```
 
 Esperado:
@@ -236,6 +239,8 @@ Esperado:
 - OPcache ativo;
 - `opcache.validate_timestamps=Off`;
 - Xdebug ausente.
+- Swagger de producao disponivel em `/swagger/`, servindo o contrato operacional
+  publico sem rotas `/api/admin/*`.
 
 ## Smoke test
 

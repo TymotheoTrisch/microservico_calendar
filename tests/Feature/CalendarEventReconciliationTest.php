@@ -390,6 +390,18 @@ class CalendarEventReconciliationTest extends TestCase
         );
     }
 
+    public function test_reconciliation_findings_can_be_searched_by_evidence_message(): void
+    {
+        $eventId = $this->seedEvent();
+        Artisan::call('calendar:reconcile-events', ['--apply' => true, '--event-id' => $eventId]);
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/reconciliation/findings?search=Microsoft%20Graph')
+            ->assertOk()
+            ->assertJsonPath('data.items.0.calendar_event_id', $eventId)
+            ->assertJsonPath('data.items.0.finding_code', 'missing_graph_link');
+    }
+
     public function test_admin_finding_detail_returns_happy_path_with_latest_job(): void
     {
         $eventId = $this->seedEvent();

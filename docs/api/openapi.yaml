@@ -1061,8 +1061,8 @@ paths:
         O `source_system` operacional e inferido do consumer vinculado ao
         `credential_id`; o campo homonimo no payload existe apenas para compatibilidade
         com versoes antigas do painel e nao e usado como fonte de verdade.
-        A rota tambem depende de `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED` e fica
-        desabilitada por padrao em producao.
+        A rota tambem depende de `ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED`; em
+        producao ela fica disponivel para usuarios administrativos autorizados.
       security:
         - adminSessionAuth: []
       requestBody:

@@ -261,6 +261,10 @@ class AdminEventsApiTest extends TestCase
             ->getJson('/api/admin/events/'.$event)
             ->assertOk()
             ->assertJsonPath('data.event.id', $event)
+            ->assertJsonPath('data.event.description_format', 'text')
+            ->assertJsonPath('data.event.importance', 'normal')
+            ->assertJsonPath('data.event.show_as', 'busy')
+            ->assertJsonPath('data.event.response_requested', true)
             ->assertJsonPath('data.publication.status', 'linked')
             ->assertJsonPath('data.publication_diagnostics.state', 'linked')
             ->assertJsonPath('data.summary.has_active_graph_link', true);

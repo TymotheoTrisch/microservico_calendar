@@ -77,10 +77,10 @@ return [
         ],
         'operational_token_test' => [
             'enabled' => $parseBoolean(
-                env('ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED', env('APP_ENV') === 'production' ? 'false' : 'true'),
-                env('APP_ENV') !== 'production',
+                env('ADMIN_OPERATIONAL_TOKEN_TEST_ENABLED', 'true'),
+                true,
             ),
-            'blocked_environments' => $parseList(env('ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS', 'production'), ['production']),
+            'blocked_environments' => $parseList(env('ADMIN_OPERATIONAL_TOKEN_TEST_BLOCKED_ENVIRONMENTS', ''), []),
         ],
         'auto_provision_enabled' => $parseBoolean(env('ADMIN_ENTRA_AUTO_PROVISION_ENABLED', false), false),
         'auto_provision_require_calendar_account' => $parseBoolean(env('ADMIN_ENTRA_AUTO_PROVISION_REQUIRE_CALENDAR_ACCOUNT', true), true),
