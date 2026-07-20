@@ -140,6 +140,13 @@ class EntraOrganizationGroupSyncTest extends TestCase
             'organization_resolution_source' => 'unresolved',
         ]);
         $this->assertNotNull(DB::table('calendar_accounts')->where('id', $event['calendar_account_id'])->value('external_identifiers'));
+
+        $externalIdentifiers = json_decode(
+            (string) DB::table('calendar_accounts')->where('id', $event['calendar_account_id'])->value('external_identifiers'),
+            true,
+        );
+        $this->assertSame('Equipe A', $externalIdentifiers['entra_group_conflict']['team_groups'][0]['name'] ?? null);
+        $this->assertSame('Equipe B', $externalIdentifiers['entra_group_conflict']['team_groups'][1]['name'] ?? null);
     }
 
     public function test_multiple_sector_memberships_mark_account_as_pending_conflict(): void

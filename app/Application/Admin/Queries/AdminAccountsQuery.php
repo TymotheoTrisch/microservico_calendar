@@ -20,6 +20,7 @@ final class AdminAccountsQuery extends AdminOperationsQuerySupport
         $accountIds = $accounts->pluck('id')->map(static fn ($id): string => (string) $id)->values()->all();
         $latestJobs = $this->latestJobsByAccount($accountIds);
         $checkpoints = $this->latestCheckpointsByAccount($accountIds);
+        $organizationGroupNames = $this->organizationGroupNames();
         $operatorAccounts = $includeGovernance
             ? CalendarAccountModel::query()
                 ->with('accessProfile')
@@ -30,7 +31,7 @@ final class AdminAccountsQuery extends AdminOperationsQuerySupport
             : collect();
 
         return [
-            'items' => $accounts->map(function (CalendarAccountModel $account) use ($operatorAccounts, $latestJobs, $checkpoints, $includeGovernance, $includePanelAccess): array {
+            'items' => $accounts->map(function (CalendarAccountModel $account) use ($operatorAccounts, $latestJobs, $checkpoints, $includeGovernance, $includePanelAccess, $organizationGroupNames): array {
             $accountId = (string) $account->getAttribute('id');
             $governance = $includeGovernance ? $this->calendarAccess->accountGovernance($account, null, $operatorAccounts, 5) : null;
             $panelAccess = $includePanelAccess ? $this->calendarAccess->panelAccess($account) : null;
@@ -69,6 +70,7 @@ final class AdminAccountsQuery extends AdminOperationsQuerySupport
             'organization_resolution_status' => $account->getAttribute('organization_resolution_status'),
             'organization_resolution_source' => $account->getAttribute('organization_resolution_source'),
             'organization_resolved_at' => $this->formatDate($account->getAttribute('organization_resolved_at')),
+            'organization_diagnostics' => $this->organizationDiagnostics($account, $organizationGroupNames),
             'created_at' => $this->formatDate($account->getAttribute('created_at')),
             'updated_at' => $this->formatDate($account->getAttribute('updated_at')),
             'deleted_at' => $this->formatDate($account->getAttribute('deleted_at')),
@@ -83,6 +85,113 @@ final class AdminAccountsQuery extends AdminOperationsQuerySupport
                 'last_page' => $perPage === null ? 1 : (int) max(1, ceil($total / $perPage)),
             ],
         ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function organizationGroupNames(): array
+    {
+        $names = [];
+
+        CalendarAccountModel::query()
+            ->select(['team_code', 'team_name', 'sector_code', 'sector_name'])
+            ->get()
+            ->each(static function (CalendarAccountModel $account) use (&$names): void {
+                foreach ([['team_code', 'team_name'], ['sector_code', 'sector_name']] as [$codeField, $nameField]) {
+                    $code = trim((string) $account->getAttribute($codeField));
+                    $name = trim((string) $account->getAttribute($nameField));
+
+                    if ($code !== '' && $name !== '') {
+                        $names[$code] = $name;
+                    }
+                }
+            });
+
+        return $names;
+    }
+
+    /**
+     * @param  array<string, string>  $knownNames
+     * @return array<string, mixed>
+     */
+    private function organizationDiagnostics(CalendarAccountModel $account, array $knownNames): array
+    {
+        $externalIdentifiers = $account->getAttribute('external_identifiers');
+        $externalIdentifiers = is_array($externalIdentifiers) ? $externalIdentifiers : [];
+        $conflict = is_array($externalIdentifiers['entra_group_conflict'] ?? null)
+            ? $externalIdentifiers['entra_group_conflict']
+            : [];
+        $lastSync = is_array($externalIdentifiers['entra_group_last_sync'] ?? null)
+            ? $externalIdentifiers['entra_group_last_sync']
+            : [];
+        $teamGroups = $this->diagnosticGroups($conflict, 'team', $knownNames);
+        $sectorGroups = $this->diagnosticGroups($conflict, 'sector', $knownNames);
+        $missingTeam = trim((string) $account->getAttribute('team_code')) === '';
+        $missingSector = trim((string) $account->getAttribute('sector_code')) === '';
+
+        if (count($teamGroups) > 1 || count($sectorGroups) > 1) {
+            $parts = [];
+            if (count($teamGroups) > 1) {
+                $parts[] = count($teamGroups).' equipes classificadas';
+            }
+            if (count($sectorGroups) > 1) {
+                $parts[] = count($sectorGroups).' setores candidatos';
+            }
+
+            $code = 'multiple_groups';
+            $message = 'Vinculo nao realizado: a conta pertence a '.implode(' e ', $parts).'. O TI deve manter apenas o grupo organizacional correto.';
+        } elseif ($missingTeam && $missingSector) {
+            $code = 'no_classified_groups';
+            $message = 'Vinculo nao realizado: nenhum grupo foi reconhecido como equipe ou setor pelas regras configuradas.';
+        } elseif ($missingTeam) {
+            $code = 'missing_team';
+            $message = 'Vinculo parcial: nenhum grupo foi reconhecido como equipe.';
+        } elseif ($missingSector) {
+            $code = 'missing_sector';
+            $message = 'Vinculo parcial: nenhum grupo foi reconhecido como setor.';
+        } else {
+            $code = 'resolved';
+            $message = 'Equipe e setor vinculados.';
+        }
+
+        return [
+            'code' => $code,
+            'message' => $message,
+            'has_multiple_groups' => $code === 'multiple_groups',
+            'team_groups' => $teamGroups,
+            'sector_groups' => $sectorGroups,
+            'groups_found' => isset($lastSync['groups_found']) ? (int) $lastSync['groups_found'] : null,
+            'sector_resolution_strategy' => $lastSync['sector_resolution_strategy'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $conflict
+     * @param  array<string, string>  $knownNames
+     * @return array<int, array{id: string, name: string}>
+     */
+    private function diagnosticGroups(array $conflict, string $type, array $knownNames): array
+    {
+        $groups = is_array($conflict[$type.'_groups'] ?? null) ? $conflict[$type.'_groups'] : [];
+        $groupsById = [];
+
+        foreach ($groups as $group) {
+            if (! is_array($group) || trim((string) ($group['id'] ?? '')) === '') {
+                continue;
+            }
+            $id = trim((string) $group['id']);
+            $groupsById[$id] = ['id' => $id, 'name' => trim((string) ($group['name'] ?? '')) ?: ($knownNames[$id] ?? $id)];
+        }
+
+        foreach ((array) ($conflict[$type.'_group_ids'] ?? []) as $groupId) {
+            $id = trim((string) $groupId);
+            if ($id !== '' && ! isset($groupsById[$id])) {
+                $groupsById[$id] = ['id' => $id, 'name' => $knownNames[$id] ?? $id];
+            }
+        }
+
+        return array_values($groupsById);
     }
 
     /**

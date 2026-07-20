@@ -76,14 +76,18 @@ const tone: Record<string, string> = {
 
 type StatusBadgeProps = {
   value: unknown;
+  title?: string;
 };
 
-export function StatusBadge({ value }: StatusBadgeProps) {
+export function StatusBadge({ title, value }: StatusBadgeProps) {
   const raw = String(value ?? 'not_applicable');
   const key = raw.toLowerCase();
 
   return (
-    <span className={cn('inline-flex rounded-md border px-2 py-1 text-xs font-medium', tone[key] ?? 'border-slate-200 bg-slate-50 text-slate-700')}>
+    <span
+      className={cn('inline-flex rounded-md border px-2 py-1 text-xs font-medium', title ? 'cursor-help' : '', tone[key] ?? 'border-slate-200 bg-slate-50 text-slate-700')}
+      title={title}
+    >
       {labels[key] ?? raw}
     </span>
   );

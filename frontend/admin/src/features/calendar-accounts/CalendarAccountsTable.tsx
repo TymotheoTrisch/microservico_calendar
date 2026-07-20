@@ -86,7 +86,9 @@ export function CalendarAccountsTable({
             <div className="min-w-44 text-xs text-slate-600">
               <p>{String(item.team_name ?? item.team_code ?? '-')}</p>
               <p>{String(item.sector_name ?? item.sector_code ?? '-')}</p>
-              <div className="mt-1"><StatusBadge value={item.organization_resolution_status} /></div>
+              <div className="mt-1">
+                <StatusBadge value={item.organization_resolution_status} title={organizationDiagnosticTitle(item)} />
+              </div>
             </div>
           ),
         },
@@ -138,4 +140,49 @@ export function CalendarAccountsTable({
       ]}
     />
   );
+}
+
+type OrganizationDiagnostics = {
+  code: string;
+  message: string;
+  team_groups: Array<{ id: string; name: string }>;
+  sector_groups: Array<{ id: string; name: string }>;
+};
+
+function organizationDiagnostics(item: CalendarAccountItem): OrganizationDiagnostics | null {
+  const value = item.organization_diagnostics;
+
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const diagnostics = value as Record<string, unknown>;
+  if (diagnostics.code === 'resolved' || typeof diagnostics.message !== 'string') return null;
+
+  return {
+    code: String(diagnostics.code ?? ''),
+    message: diagnostics.message,
+    team_groups: diagnosticGroups(diagnostics.team_groups),
+    sector_groups: diagnosticGroups(diagnostics.sector_groups),
+  };
+}
+
+function diagnosticGroups(value: unknown): Array<{ id: string; name: string }> {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((group) => {
+    if (!group || typeof group !== 'object' || Array.isArray(group)) return [];
+    const candidate = group as Record<string, unknown>;
+    const id = String(candidate.id ?? '');
+    return id ? [{ id, name: String(candidate.name ?? id) }] : [];
+  });
+}
+
+function organizationDiagnosticTitle(item: CalendarAccountItem): string | undefined {
+  const diagnostics = organizationDiagnostics(item);
+  if (!diagnostics) return undefined;
+
+  const groups = [
+    ...diagnostics.team_groups.map((group) => `Equipe: ${group.name} (${group.id})`),
+    ...diagnostics.sector_groups.map((group) => `Setor: ${group.name} (${group.id})`),
+  ];
+
+  return [diagnostics.message, ...groups].join('\n');
 }
