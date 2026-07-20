@@ -717,6 +717,32 @@ paths:
                             sector_code:
                               type: string
                               nullable: true
+                            organization_diagnostics:
+                              type: object
+                              description: Diagnostico local da resolucao organizacional, sem consulta online ao Graph.
+                              required: [code, message, has_multiple_groups, team_groups, sector_groups]
+                              properties:
+                                code:
+                                  type: string
+                                  enum: [resolved, multiple_groups, no_classified_groups, missing_team, missing_sector]
+                                message:
+                                  type: string
+                                has_multiple_groups:
+                                  type: boolean
+                                team_groups:
+                                  type: array
+                                  items:
+                                    $ref: '#/components/schemas/OrganizationGroupCandidate'
+                                sector_groups:
+                                  type: array
+                                  items:
+                                    $ref: '#/components/schemas/OrganizationGroupCandidate'
+                                groups_found:
+                                  type: integer
+                                  nullable: true
+                                sector_resolution_strategy:
+                                  type: string
+                                  nullable: true
                             panel_access_enabled:
                               type: boolean
                             panel_access_status:
@@ -3630,6 +3656,16 @@ components:
                 request_id: 2de1d883-0e66-47ad-a056-9acb0862f56c
                 details: []
   schemas:
+    OrganizationGroupCandidate:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          description: ID estavel do grupo no Entra ID.
+        name:
+          type: string
+          description: Nome do grupo na ultima resolucao, ou o ID para snapshots legados sem nome persistido.
     OperationalAuthTokenResponse:
       type: object
       required: [success, data]

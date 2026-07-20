@@ -253,6 +253,42 @@ class AdminOperationsApiTest extends TestCase
             ->assertJsonMissingPath('data.items.0.admin_governance');
     }
 
+    public function test_calendar_accounts_explain_organization_group_conflicts(): void
+    {
+        $accountId = $this->seedAccount(ownerEmail: 'organization.conflict@example.test');
+        DB::table('calendar_accounts')->where('id', $accountId)->update([
+            'team_code' => null,
+            'team_name' => null,
+            'sector_code' => null,
+            'sector_name' => null,
+            'organization_resolution_status' => 'pending',
+            'organization_resolution_source' => 'unresolved',
+            'external_identifiers' => json_encode([
+                'entra_group_conflict' => [
+                    'team_groups' => [['id' => 'team-a', 'name' => 'Equipe A']],
+                    'sector_groups' => [
+                        ['id' => 'sector-a', 'name' => 'Setor A'],
+                        ['id' => 'sector-b', 'name' => 'Setor B'],
+                    ],
+                ],
+                'entra_group_last_sync' => [
+                    'status' => 'conflict',
+                    'groups_found' => 7,
+                    'sector_resolution_strategy' => 'mail_enabled_security_group',
+                ],
+            ]),
+        ]);
+
+        $this->withAdminSession($this->adminToken())
+            ->getJson('/api/admin/calendar-accounts?owner_email=organization.conflict@example.test')
+            ->assertOk()
+            ->assertJsonPath('data.items.0.organization_diagnostics.code', 'multiple_groups')
+            ->assertJsonPath('data.items.0.organization_diagnostics.has_multiple_groups', true)
+            ->assertJsonPath('data.items.0.organization_diagnostics.team_groups.0.name', 'Equipe A')
+            ->assertJsonPath('data.items.0.organization_diagnostics.sector_groups.1.name', 'Setor B')
+            ->assertJsonPath('data.items.0.organization_diagnostics.groups_found', 7);
+    }
+
     public function test_admin_operations_require_permission(): void
     {
         config()->set('admin.auth.bootstrap_roles', ['developer_observer']);

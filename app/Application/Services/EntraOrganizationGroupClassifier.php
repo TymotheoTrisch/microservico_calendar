@@ -56,6 +56,8 @@ class EntraOrganizationGroupClassifier
                     'entra_group_conflict' => [
                         'team_group_ids' => array_map(static fn (EntraUserGroup $group): string => $group->id, $teams),
                         'sector_group_ids' => array_map(static fn (EntraUserGroup $group): string => $group->id, $sectors),
+                        'team_groups' => array_map($this->serializeGroup(...), $teams),
+                        'sector_groups' => array_map($this->serializeGroup(...), $sectors),
                     ],
                     'entra_group_last_sync' => [
                         'status' => 'conflict',
@@ -135,6 +137,18 @@ class EntraOrganizationGroupClassifier
         }
 
         return null;
+    }
+
+    /**
+     * @return array{id: string, name: string, mail: ?string}
+     */
+    private function serializeGroup(EntraUserGroup $group): array
+    {
+        return [
+            'id' => $group->id,
+            'name' => $group->displayName,
+            'mail' => $group->mail,
+        ];
     }
 
     /**

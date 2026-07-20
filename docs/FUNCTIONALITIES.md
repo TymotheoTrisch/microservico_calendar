@@ -827,6 +827,8 @@ Para cada grupo classificado:
 
 Se o usuario estiver em mais de uma equipe classificada, o snapshot fica `pending/unresolved` com conflito registrado nos metadados. O mesmo vale para multiplos setores classificados ou multiplos candidatos inferidos por `securityEnabled=true` e `mail` valido. O microservico nao escolhe automaticamente entre grupos concorrentes.
 
+A listagem administrativa de Contas Outlook retorna `organization_diagnostics` com a causa legivel da falta de vinculo e os grupos candidatos (`id` e `name`). A tela exibe esse diagnostico para orientar o ajuste pelo TI sem consultar o Graph durante a leitura.
+
 Se nenhum grupo classificado for encontrado, o snapshot fica `pending/unresolved`.
 
 Se a chamada ao Graph falhar, o snapshot existente da conta nao e limpo automaticamente. A falha e registrada em auditoria/log operacional e o sync de calendario continua, para evitar que um problema de resolucao organizacional bloqueie a importacao de eventos.
