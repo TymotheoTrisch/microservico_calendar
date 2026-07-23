@@ -6,6 +6,7 @@ use App\Application\Contracts\AuditLogRepositoryInterface;
 use App\Application\Contracts\CalendarAccountRepositoryInterface;
 use App\Application\Contracts\CalendarEventRepositoryInterface;
 use App\Application\Contracts\EventLinkRepositoryInterface;
+use App\Application\Contracts\GraphCategoryProvisionerInterface;
 use App\Application\Contracts\GraphEventActionProviderInterface;
 use App\Application\Contracts\GraphEventProviderInterface;
 use App\Application\Contracts\SyncJobWriteRepositoryInterface;
@@ -15,8 +16,11 @@ use App\Domain\CalendarEvent\Enums\CalendarEventStatus;
 use App\Domain\Shared\Entities\AuditLog;
 use App\Infrastructure\Security\SensitiveDataSanitizer;
 use App\Integrations\MicrosoftGraph\DTOs\GraphCancelEventRequest;
+use App\Integrations\MicrosoftGraph\DTOs\GraphCreateEventRequest;
+use App\Integrations\MicrosoftGraph\DTOs\GraphEnsureCategoryRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphForwardEventRequest;
 use App\Integrations\MicrosoftGraph\DTOs\GraphRespondToEventRequest;
+use App\Integrations\MicrosoftGraph\DTOs\GraphUpdateEventRequest;
 use App\Integrations\MicrosoftGraph\Exceptions\GraphPermanentException;
 use App\Integrations\MicrosoftGraph\Mappers\MicrosoftGraphEventMapper;
 use App\Support\Context\RequestContextStore;
@@ -33,6 +37,7 @@ class GraphEventSyncOperationService
         private readonly SyncJobWriteRepositoryInterface $syncJobWriteRepository,
         private readonly GraphEventProviderInterface $graphEventProvider,
         private readonly GraphEventActionProviderInterface $graphEventActionProvider,
+        private readonly GraphCategoryProvisionerInterface $graphCategoryProvisioner,
         private readonly MicrosoftGraphEventMapper $graphEventMapper,
         private readonly CalendarEventReadModelProjector $calendarEventReadModelProjector,
         private readonly AuditLogRepositoryInterface $auditLogRepository,
@@ -66,9 +71,10 @@ class GraphEventSyncOperationService
                 $this->failUnsafeCreateWithExistingLink($event, $existingLink);
             }
 
-            $response = $this->graphEventProvider->createAllDayEvent(
-                $this->graphEventMapper->toCreateRequest($event, $account),
-            );
+            $request = $this->graphEventMapper->toCreateRequest($event, $account);
+            $this->ensureCategoriesExist($request);
+
+            $response = $this->graphEventProvider->createAllDayEvent($request);
 
             $this->eventLinkRepository->upsert(
                 calendarEventId: $event->id,
@@ -103,9 +109,10 @@ class GraphEventSyncOperationService
                 $this->failMissingLinkForUpdate($event, $existingLink);
             }
 
-            $response = $this->graphEventProvider->updateEvent(
-                $this->graphEventMapper->toUpdateRequest($event, $account, $existingLink->providerEventId),
-            );
+            $request = $this->graphEventMapper->toUpdateRequest($event, $account, $existingLink->providerEventId);
+            $this->ensureCategoriesExist($request);
+
+            $response = $this->graphEventProvider->updateEvent($request);
 
             $this->eventLinkRepository->upsert(
                 calendarEventId: $event->id,
@@ -119,6 +126,23 @@ class GraphEventSyncOperationService
             $this->syncJobWriteRepository->markCompleted($syncJobId);
             $this->writeAudit($sourceSystem, 'graph_event_update', $event->id, 'completed');
         });
+    }
+
+    private function ensureCategoriesExist(GraphCreateEventRequest|GraphUpdateEventRequest $request): void
+    {
+        foreach (array_values(array_unique($request->categories ?? [])) as $category) {
+            $displayName = is_string($category) ? trim($category) : '';
+            if ($displayName === '') {
+                continue;
+            }
+
+            $this->graphCategoryProvisioner->ensureCategoryExists(new GraphEnsureCategoryRequest(
+                userId: $request->userId,
+                displayName: $displayName,
+                color: null,
+                sourceSystem: $request->sourceSystem,
+            ));
+        }
     }
 
     public function executeDelete(string $eventId, string $syncJobId, string $sourceSystem): void

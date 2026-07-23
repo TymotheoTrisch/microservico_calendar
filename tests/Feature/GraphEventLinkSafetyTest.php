@@ -36,14 +36,16 @@ class GraphEventLinkSafetyTest extends TestCase
     use RefreshDatabase;
 
     private RecordingGraphEventProvider $graphProvider;
+    private RecordingGraphCategoryProvisioner $categoryProvisioner;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->graphProvider = new RecordingGraphEventProvider();
+        $this->categoryProvisioner = new RecordingGraphCategoryProvisioner();
         $this->app->instance(GraphEventProviderInterface::class, $this->graphProvider);
-        $this->app->instance(GraphCategoryProvisionerInterface::class, new NoopGraphCategoryProvisioner());
+        $this->app->instance(GraphCategoryProvisionerInterface::class, $this->categoryProvisioner);
     }
 
     public function test_calendar_global_update_with_existing_event_link_uses_graph_update_not_create(): void
@@ -59,6 +61,7 @@ class GraphEventLinkSafetyTest extends TestCase
         $this->assertSame(0, $this->graphProvider->createCalls);
         $this->assertSame(1, $this->graphProvider->updateCalls);
         $this->assertSame('graph-existing-update', $this->graphProvider->lastUpdateRequest?->providerEventId);
+        $this->assertSame([['userId' => 'graph-owner-id', 'displayName' => 'Calendar Global']], $this->categoryProvisioner->requests);
         $this->assertDatabaseHas('event_links', [
             'calendar_event_id' => $event['id'],
             'provider' => 'microsoft_graph',
@@ -110,6 +113,7 @@ class GraphEventLinkSafetyTest extends TestCase
             ->executeCreate($event['id'], $syncJob->id, 'calendar_global');
 
         $this->assertSame(1, $this->graphProvider->createCalls);
+        $this->assertSame([['userId' => 'graph-owner-id', 'displayName' => 'Calendar Global']], $this->categoryProvisioner->requests);
         $this->assertDatabaseHas('event_links', [
             'calendar_event_id' => $event['id'],
             'provider' => 'microsoft_graph',
@@ -2393,9 +2397,16 @@ final class RecordingGraphEventProvider implements GraphEventProviderInterface
     }
 }
 
-final class NoopGraphCategoryProvisioner implements GraphCategoryProvisionerInterface
+final class RecordingGraphCategoryProvisioner implements GraphCategoryProvisionerInterface
 {
+    /** @var array<int, array{userId:string,displayName:string}> */
+    public array $requests = [];
+
     public function ensureCategoryExists(GraphEnsureCategoryRequest $request): void
     {
+        $this->requests[] = [
+            'userId' => $request->userId,
+            'displayName' => $request->displayName,
+        ];
     }
 }
